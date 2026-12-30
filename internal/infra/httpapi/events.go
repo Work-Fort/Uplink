@@ -53,6 +53,8 @@ func (s *server) eventRoutes() {
 
 // stream sends the events of a mailbox over a WebSocket.
 func (s *server) stream(w http.ResponseWriter, r *http.Request) {
+	s.streams.Add(1)
+	defer s.streams.Done()
 	var q uplinkv1.StreamMailboxEventsRequest
 	by, err := s.caller(r)
 	if err == nil {
@@ -75,9 +77,10 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 		return // it has answered
 	}
 	defer conn.CloseNow() //nolint:errcheck // closed already, or gone
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	// Clients have nothing to say. The reader goes on after cancel, for the
+	// client's answer to the close.
+	ctx, cancel := context.WithCancel(conn.CloseRead(context.WithoutCancel(r.Context())))
 	defer cancel()
-	ctx = conn.CloseRead(ctx) // clients have nothing to say
 	go func() {
 		ping := time.NewTicker(pingEvery)
 		defer ping.Stop()

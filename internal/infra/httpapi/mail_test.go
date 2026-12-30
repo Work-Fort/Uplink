@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
@@ -401,6 +403,43 @@ func TestDraftScenarios(t *testing.T) {
 	if len(v.Drafts.Scenarios) < 19 {
 		t.Error("scenarios are missing")
 	}
+}
+
+// fixedToken signs everyone in as one caller.
+type fixedToken struct{ domain.Caller }
+
+func (f fixedToken) Verify(string) (domain.Caller, error) { return f.Caller, nil }
+
+func TestSubmitAnswers(t *testing.T) {
+	t.Parallel()
+	dbtest.Each(t, func(t *testing.T, db string) {
+		by := domain.Caller{Kind: domain.KindUser, ID: "sub_ann", Issuer: "https://id.example.com"}
+		s := newScene(t, db, loadMail(t), fixedAuthority{by: {Read: true, Draft: true, Send: true}})
+		d, err := s.mail.CreateDraft(t.Context(), by, s.ids["mbx_dev"], domain.DraftContent{SenderIdentityID: s.ids["snd_1"], To: []domain.EmailAddress{{Address: "kim@example.org"}}})
+		check(t, err)
+		h := (&API{Mail: s.mail, Tokens: fixedToken{by}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
+		call := func(method, path, body string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(method, "/v1/mailboxes/"+d.MailboxID+path, strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer x")
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			return w
+		}
+		body := fmt.Sprintf(`{"expected_revision":"1","expected_snapshot_hash":%q,"confirm":true,"idempotency_key":"k"}`, d.SnapshotHash())
+		first, again := call("POST", "/drafts/"+d.ID+"/submit", body), call("POST", "/drafts/"+d.ID+"/submit", body)
+		if first.Code != 202 || again.Code != 202 || first.Body.String() != again.Body.String() {
+			t.Errorf("%d %s, then %d %s", first.Code, first.Body, again.Code, again.Body)
+		}
+		if w := call("POST", "/drafts/"+d.ID+"/submit", strings.Replace(body, `"k"`, `"other"`, 1)); w.Code != 409 || !strings.Contains(w.Body.String(), "state_conflict") {
+			t.Errorf("another key: %d %s", w.Code, w.Body)
+		}
+		check(t, s.sender.Once(t.Context()))
+		sub := read(t, first.Body.Bytes(), &uplinkv1.Submission{})
+		if w := call("GET", "/submissions/"+sub.Id, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "SUBMISSION_STATE_ACCEPTED") || strings.Contains(w.Body.String(), "synthetic") {
+			t.Errorf("%d %s", w.Code, w.Body) // with the provider's own ID
+		}
+	})
 }
 
 // ---- Bodies

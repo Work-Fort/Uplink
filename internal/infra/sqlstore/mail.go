@@ -924,7 +924,7 @@ func (s *Store) Events(ctx context.Context, mailboxID string, after int64, limit
 	}
 	// Read after the events, so that one that was removed meanwhile is noticed.
 	floor, err := q.eventFloor(ctx, mailboxID)
-	if err == nil && after < floor {
+	if err == nil && floor > 0 && after < floor {
 		return nil, domain.ErrCursorExpired
 	}
 	return out, err

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
@@ -44,7 +45,9 @@ type API struct {
 	Storage *app.Storage
 	// Stopping ends the open event streams. Nil never does.
 	Stopping <-chan struct{}
-	Version  string
+
+	streams sync.WaitGroup
+	Version string
 	// UI is the built web UI, rooted at its remoteEntry.js.
 	UI fs.FS
 	// MaxBody is the largest request body.
@@ -58,6 +61,20 @@ type server struct {
 	*API
 	certificate certificate
 	mux         *http.ServeMux
+}
+
+// Drain waits until the event streams have ended, which Shutdown of a server
+// doesn't, or until ctx ends.
+func (a *API) Drain(ctx context.Context) {
+	ended := make(chan struct{})
+	go func() {
+		a.streams.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-ctx.Done():
+	}
 }
 
 // Server returns the server of one listener. cert is nil where clients have no

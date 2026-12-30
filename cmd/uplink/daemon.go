@@ -98,18 +98,24 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	background.Go(func() { sweeper.Run(ctx) })
 	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store},
 		auth, adapters, secrets, pages, time.Now)
-	servers, err := listeners(cfg, &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy, Stopping: ctx.Done(),
+	api := &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy, Stopping: ctx.Done(),
 		Mail: app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store},
 			auth, objects, adapters, pages, time.Now, dispatcher.Wake),
 		Inbound: app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
 			auth, objects, mailhtml.Reader{}, pages, time.Now),
 		Events:  app.NewEvents(store, store, auth, pages),
 		Storage: app.NewStorage(store, store, auth, pages, time.Now),
-		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes})
+		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes}
+	servers, err := listeners(cfg, api)
 	if err != nil {
 		return err
 	}
-	return serve(ctx, servers)
+	err = serve(ctx, servers)
+	cancel()
+	last, done := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer done()
+	api.Drain(last)
+	return err
 }
 
 // objectStore returns nil when none is configured.

@@ -371,6 +371,39 @@ func TestDeliveries(t *testing.T) {
 	})
 }
 
+// An object counts once for the Fort, and once for each mailbox that has it, for
+// as long as one of them does.
+func TestSharedObjects(t *testing.T) {
+	each(t, func(f *fixture) {
+		ctx, a, b := f.Context(), f.mailbox(), f.mailbox()
+		f.fails(f.ExpectObject(ctx, "o/1", time.UnixMilli(1)), nil)
+		content := domain.MessageContent{Subject: "Hello", Attachments: []domain.StoredObject{{ObjectKey: "o/1", Filename: "a.txt", MediaType: "text/plain", SizeBytes: 1000, SHA256: "00"}}}
+		out := must(f.Deliver(ctx, content, []domain.Delivery{{MailboxID: a.ID, Direction: domain.Inbound, Folder: domain.FolderInbox}, {MailboxID: b.ID, Direction: domain.Inbound, Folder: domain.FolderInbox}}))(f)
+		file := func() (buckets []string) {
+			f.Helper()
+			f.fails(f.StoredObjects(ctx, func(o domain.StoredBytes) {
+				if o.Bytes == 1000 {
+					for _, r := range o.Buckets {
+						buckets = append(buckets, r.ID)
+					}
+				}
+			}), nil)
+			slices.Sort(buckets)
+			return buckets
+		}
+		want := []string{a.ID, b.ID}
+		slices.Sort(want)
+		f.equal(file(), want)
+		// There is no call that deletes a delivery yet.
+		f.fails(f.RawExec(ctx, "DELETE FROM attachments WHERE owner_id = '"+out[0].ID+"'"), nil)
+		f.fails(f.RawExec(ctx, "DELETE FROM deliveries WHERE id = '"+out[0].ID+"'"), nil)
+		f.equal(file(), []string{b.ID})
+		if g := must(f.Garbage(ctx, time.Now(), 9))(f); len(g) != 0 {
+			f.Errorf("an object in use is garbage: %+v", g)
+		}
+	})
+}
+
 func TestStoredContentIsImmutable(t *testing.T) {
 	each(t, func(f *fixture) {
 		m := f.mailbox()

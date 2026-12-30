@@ -832,6 +832,11 @@ func TestEventCursors(t *testing.T) {
 		ctx, other := f.Context(), f.mailbox("Other", "other@example.com")
 		f.access.allow(ann, other.ID, domain.PermMailboxRead)
 		f.access.allow(ben, f.box.ID, domain.PermMailboxRead)
+		_, empty, err := f.events.List(ctx, ann, other.ID, "", 0)
+		f.ok(err)
+		if _, _, err := f.events.List(ctx, ann, other.ID, empty, 0); err != nil {
+			f.Errorf("the cursor of a mailbox where nothing happened: %v", err)
+		}
 		f.draft(ann, "kim@example.org")
 		f.ok(f.in.Receive(ctx, f.conn.ID, inbound("team@example.com")))
 		all, next, err := f.events.List(ctx, ann, f.box.ID, "", 0)
