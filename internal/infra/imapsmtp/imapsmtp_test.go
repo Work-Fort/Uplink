@@ -462,3 +462,72 @@ func TestNoServer(t *testing.T) {
 		}
 	}
 }
+
+// ---- A whole inbox
+
+func TestInbox(t *testing.T) {
+	a := adapter(mailservertest.New(t))
+	section := func(change obj) obj {
+		s := mailservertest.Section(993, "implicit")
+		for k, v := range change {
+			s[k] = v
+		}
+		return s
+	}
+	inbox := func(sections obj) domain.InboxSource {
+		t.Helper()
+		s, err := a.Inbox(account(sections).Credential)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	base := inbox(obj{"imap": section(nil)})
+	if base.Protocol != domain.InboxIMAP || base.Host != mailservertest.Host || base.Port != 993 || base.Username != mailservertest.User || base.Folder != "INBOX" || len(base.AccountFingerprint) != 64 {
+		t.Errorf("%+v", base)
+	}
+	if got := inbox(obj{"imap": section(obj{"password": "another"}), "smtp": section(nil)}); got != base {
+		t.Errorf("a new password: %+v", got)
+	}
+	if got := inbox(obj{"imap": section(obj{"folder": "Archive"})}); got.AccountFingerprint != base.AccountFingerprint || got.Same(base) {
+		t.Errorf("a new folder: %+v", got)
+	}
+	for name, other := range map[string]obj{"port": {"imap": section(obj{"port": 994})}, "user": {"imap": section(obj{"username": "x"})}, "host": {"imap": section(obj{"host": "x"})}, "protocol": {"pop3": section(nil)}} {
+		if got := inbox(other); got.AccountFingerprint == base.AccountFingerprint || got.Same(base) {
+			t.Errorf("another %s: %+v", name, got)
+		}
+	}
+	if got := inbox(obj{"pop3": section(nil)}); got.Protocol != domain.InboxPOP3 || got.Folder != "" {
+		t.Errorf("%+v", got)
+	}
+	if _, err := a.Inbox(account(obj{"smtp": section(nil)}).Credential); !errors.Is(err, domain.ErrUnsupported) {
+		t.Error(err)
+	}
+	if _, err := a.Inbox(domain.NewSecret("synthetic")); err == nil || strings.Contains(err.Error(), "synthetic") {
+		t.Error(err)
+	}
+}
+
+// The position "" is before the oldest message.
+func TestPullFromTheStart(t *testing.T) {
+	n := mailservertest.New(t)
+	implicit := mailservertest.Options{Implicit: true}
+	imap, pop := n.IMAP("993", &mailservertest.IMAP{Options: implicit}), n.POP3("995", &mailservertest.POP3{Options: implicit})
+	a := adapter(n)
+	for name, sections := range map[string]obj{"imap": {"imap": mailservertest.Section(993, "implicit")}, "pop3": {"pop3": mailservertest.Section(995, "implicit")}} {
+		if r := pull(t, a, sections, at("")); len(r.Mail) != 0 || r.More {
+			t.Errorf("%s, empty: %+v", name, r)
+		}
+	}
+	imap.Add(raw("a@example.com", "one"), raw("a@example.com", "two"))
+	pop.Set(mailservertest.Stored{UIDL: "1", Raw: raw("a@example.com", "one")}, mailservertest.Stored{UIDL: "2", Raw: raw("a@example.com", "two")})
+	for name, sections := range map[string]obj{"imap": {"imap": mailservertest.Section(993, "implicit")}, "pop3": {"pop3": mailservertest.Section(995, "implicit")}} {
+		r := pull(t, a, sections, at(""))
+		if len(r.Mail) != 2 || r.More {
+			t.Errorf("%s: %+v", name, r)
+		}
+		if r = pull(t, a, sections, at(r.Checkpoint)); len(r.Mail) != 0 {
+			t.Errorf("%s, again: %+v", name, r)
+		}
+	}
+}
