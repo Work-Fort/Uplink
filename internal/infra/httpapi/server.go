@@ -43,6 +43,8 @@ type API struct {
 	Inbound *app.Inbound
 	Events  *app.Events
 	Storage *app.Storage
+	// Webhooks takes the events of providers.
+	Webhooks *app.Webhooks
 	// Stopping ends the open event streams. Nil never does.
 	Stopping <-chan struct{}
 
@@ -88,6 +90,7 @@ func (a *API) Server(addr string, cert func(*http.Request) (domain.Caller, error
 	s.mailRoutes()
 	s.eventRoutes()
 	s.storageRoutes()
+	s.webhookRoutes()
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { refuse(w, r, domain.ErrNotFound) })
 	return &http.Server{
 		Addr:              addr,

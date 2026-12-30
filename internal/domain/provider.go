@@ -225,7 +225,11 @@ type OutgoingMessage struct {
 var ErrRejected = errors.New("the provider refused the message")
 
 // ThrottledError is a provider that didn't take the message, but may later.
-type ThrottledError struct{ Until time.Time }
+type ThrottledError struct {
+	Until time.Time
+	// Quota says that the account's allowance is used up, and not just its rate.
+	Quota bool
+}
 
 func (*ThrottledError) Error() string { return "the provider asked to wait" }
 
@@ -248,6 +252,15 @@ type Submitter interface {
 	Submit(ctx context.Context, account Account, m OutgoingMessage) (SubmitResult, error)
 }
 
+// SubmissionFinder reads what became of a message that Uplink never got an answer
+// for, once an event names it.
+type SubmissionFinder interface {
+	EmailProvider
+	// FindSubmission returns the message and the IdempotencyKey that it was sent
+	// with, or "" when Uplink didn't send it.
+	FindSubmission(ctx context.Context, account Account, providerMessageID string) (r SubmitResult, idempotencyKey string, err error)
+}
+
 // Webhook is a call of a provider, with the bytes that it signed.
 type Webhook struct {
 	Headers map[string][]string
@@ -255,12 +268,66 @@ type Webhook struct {
 	Now     time.Time
 }
 
-// InboundMessage is mail from a provider. EnvelopeRecipients is empty unless the
-// provider's trusted envelope has them; headers never count.
+// WebhookKind is what a webhook event is about.
+type WebhookKind string
+
+// The kinds. WebhookOther is for what Uplink has no use for.
+const (
+	WebhookInbound  WebhookKind = "INBOUND"
+	WebhookDelivery WebhookKind = "DELIVERY"
+	WebhookOther    WebhookKind = "OTHER"
+)
+
+// WebhookEvent is a verified event. Payload is what the adapter needs of it
+// later, in a form of its own.
+type WebhookEvent struct {
+	ID      string
+	Kind    WebhookKind
+	Payload []byte
+}
+
+// WebhookReader verifies webhooks. What an event is follows from its body, and
+// never from the route that it came by.
+type WebhookReader interface {
+	EmailProvider
+	// ReadWebhook checks the signature over the raw bytes with the endpoint's
+	// secret, and then its age, before it parses anything. It fails with
+	// ErrUnauthenticated when either is wrong.
+	ReadWebhook(secret Secret, w Webhook) (WebhookEvent, error)
+}
+
+// StoredWebhook is an event that waits for its processing.
+type StoredWebhook struct {
+	ConnectionID string
+	WebhookEvent
+	ReceivedAt time.Time
+	Attempts   int
+}
+
+// RecipientProvenance says where the recipients of inbound mail come from.
+type RecipientProvenance string
+
+// The provenances. Anything else counts as AMBIGUOUS_UNPROVEN.
+const (
+	EnvelopeVerified  RecipientProvenance = "ENVELOPE_VERIFIED"
+	AmbiguousUnproven RecipientProvenance = "AMBIGUOUS_UNPROVEN"
+)
+
+// InboundMessage is mail from a provider. EnvelopeRecipients count only when the
+// Provenance is ENVELOPE_VERIFIED: the provider's trusted envelope has them.
+// Headers never do.
 type InboundMessage struct {
-	EventID            string
+	// ProviderMessageID stays inside Uplink. A mailbox gets each only once.
+	ProviderMessageID  string
+	Provenance         RecipientProvenance
 	EnvelopeRecipients []string
-	Content            MessageContent
+	// Claimed are addresses that the message or the provider names without proof.
+	// They only help to tell whether the mail may be this Fort's, and route nothing.
+	Claimed []string
+	// Unreadable is mail that is over a limit or malformed, or that the provider
+	// doesn't hand out. It has no content.
+	Unreadable bool
+	Content    MessageContent
 	// HTML is the formatted body. Uplink makes blocks from it, and the text when
 	// Content has none, and doesn't keep it.
 	HTML string
@@ -277,25 +344,32 @@ type InboundFile struct {
 	Data      []byte
 }
 
-// InboundWebhookHandler verifies and reads webhooks with inbound mail.
+// InboundWebhookHandler brings in the mail that webhooks announce.
 type InboundWebhookHandler interface {
-	EmailProvider
-	HandleInbound(ctx context.Context, account Account, w Webhook) ([]InboundMessage, error)
+	WebhookReader
+	// FetchInbound gets the message of an INBOUND event from the provider's API. It
+	// can fail with a ThrottledError. With an error it still returns the
+	// ProviderMessageID and what is Claimed.
+	FetchInbound(ctx context.Context, account Account, payload []byte) (InboundMessage, error)
 }
 
 // DeliveryEvent is what a provider says of recipients that it names.
 type DeliveryEvent struct {
-	EventID           string
 	ProviderMessageID string
-	Recipients        []string
-	State             RecipientState
-	OccurredAt        time.Time
+	// IdempotencyKey is the one that the message claims to be sent with, or "".
+	IdempotencyKey string
+	Recipients     []string
+	State          RecipientState
+	// Suppress says why the recipients get no more mail, or "".
+	Suppress   SuppressionReason
+	OccurredAt time.Time
 }
 
-// DeliveryEventHandler verifies and reads webhooks with delivery events.
+// DeliveryEventHandler reads the news of webhooks about sent mail.
 type DeliveryEventHandler interface {
-	EmailProvider
-	HandleDeliveryEvents(ctx context.Context, account Account, w Webhook) ([]DeliveryEvent, error)
+	WebhookReader
+	// DeliveryEvents returns the news in the payload of a DELIVERY event.
+	DeliveryEvents(payload []byte) ([]DeliveryEvent, error)
 }
 
 // DomainVerifier checks the DNS records of one direction of a domain.

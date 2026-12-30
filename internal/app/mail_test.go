@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/infra/blobfs"
 	"github.com/Work-Fort/Uplink/internal/infra/dbtest"
 	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
+	"github.com/Work-Fort/Uplink/internal/infra/resendtest"
 	"github.com/Work-Fort/Uplink/internal/infra/sqlstore"
 )
 
@@ -126,6 +127,9 @@ func (p *provider) Submit(ctx context.Context, a domain.Account, m domain.Outgoi
 type secrets struct{}
 
 func (secrets) Resolve(_ context.Context, ref string) (domain.Secret, error) {
+	if strings.HasSuffix(ref, ".webhook") {
+		return domain.NewSecret(resendtest.Secret(ref)), nil
+	}
 	return domain.NewSecret("synthetic " + ref), nil
 }
 
@@ -620,8 +624,15 @@ func TestRecipientOutcomes(t *testing.T) {
 			f.Error(got)
 		}
 		news := domain.DeliveryEvent{ProviderMessageID: "pm_1", Recipients: []string{"One@example.org"}, State: domain.RecipientDelivered}
-		f.ok(f.send.Observe(ctx, f.conn.ID, []domain.DeliveryEvent{news, {ProviderMessageID: "pm_other", Recipients: []string{"three@example.org"}, State: domain.RecipientBounced}}))
-		f.ok(f.send.Observe(ctx, "con_other", []domain.DeliveryEvent{{ProviderMessageID: "pm_1", Recipients: []string{"three@example.org"}, State: domain.RecipientBounced}}))
+		observe := func(c domain.ProviderConnection, e domain.DeliveryEvent, want bool) {
+			f.Helper()
+			if known, err := f.send.Observe(ctx, c, e); err != nil || known != want {
+				f.Errorf("known is %v, %v", known, err)
+			}
+		}
+		observe(f.conn, news, true)
+		observe(f.conn, domain.DeliveryEvent{ProviderMessageID: "pm_other", Recipients: []string{"three@example.org"}, State: domain.RecipientBounced}, false)
+		observe(domain.ProviderConnection{ID: "con_other"}, domain.DeliveryEvent{ProviderMessageID: "pm_1", Recipients: []string{"three@example.org"}, State: domain.RecipientBounced}, false)
 		if got := states(f.submission(s.ID)); got != "DELIVERED FAILED_PERMANENT ACCEPTED SUPPRESSED ACCEPTED" {
 			f.Error(got)
 		}
@@ -718,7 +729,7 @@ func TestSentCopy(t *testing.T) {
 // ---- Arriving mail
 
 func inbound(envelope ...string) domain.InboundMessage {
-	return domain.InboundMessage{EnvelopeRecipients: envelope, SizeBytes: 100, HTML: `<p>Hi <a href="javascript:x()">there</a><script>secret()</script></p>`, ThreadID: "<t@example.org>",
+	return domain.InboundMessage{Provenance: domain.EnvelopeVerified, EnvelopeRecipients: envelope, SizeBytes: 100, HTML: `<p>Hi <a href="javascript:x()">there</a><script>secret()</script></p>`, ThreadID: "<t@example.org>",
 		Content: domain.MessageContent{From: domain.EmailAddress{Address: "kim@example.org"}, To: []domain.EmailAddress{{Address: "list@example.org"}}, Subject: "Secret subject"},
 		Files:   []domain.InboundFile{{Filename: "evil.html", MediaType: "text/html", Data: []byte("<b>x</b>")}}}
 }
@@ -770,7 +781,10 @@ func TestQuarantine(t *testing.T) {
 		for _, a := range []string{"later@example.com", "agent@example.com", "private@example.com", "gone@example.com"} {
 			f.ok(f.in.Receive(ctx, f.conn.ID, inbound(a)))
 		}
-		f.ok(f.in.Receive(ctx, f.conn.ID, inbound())) // the headers' "to" doesn't count
+		f.ok(f.in.Receive(ctx, f.conn.ID, inbound())) // it may be another Fort's, so nobody learns of it
+		claims := inbound()
+		claims.Content.To = []domain.EmailAddress{{Address: "team@example.com"}}
+		f.ok(f.in.Receive(ctx, f.conn.ID, claims)) // the headers' "to" doesn't count
 		large := inbound("team@example.com")
 		large.SizeBytes = 1 << 40
 		f.ok(f.in.Receive(ctx, f.conn.ID, large))

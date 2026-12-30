@@ -68,6 +68,7 @@ var (
 	_ domain.RouteStore       = (*Store)(nil)
 	_ domain.GarbageStore     = (*Store)(nil)
 	_ domain.StorageStore     = (*Store)(nil)
+	_ domain.WebhookStore     = (*Store)(nil)
 )
 
 // IsPostgres reports whether db is a PostgreSQL URL and not a file.

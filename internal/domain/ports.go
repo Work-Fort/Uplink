@@ -97,7 +97,8 @@ type QuotaStore interface {
 // DeliveryStore keeps messages and their deliveries.
 type DeliveryStore interface {
 	// Deliver stores the content once, and a delivery in each mailbox. It gives
-	// those without a ThreadKey a new one.
+	// those without a ThreadKey a new one. A mailbox that had a delivery from the
+	// same Source before, even one that is gone, is left out.
 	Deliver(ctx context.Context, content MessageContent, to []Delivery) ([]Delivery, error)
 	Delivery(ctx context.Context, mailboxID, id string) (Delivery, MessageContent, error)
 	// Deliveries are the newest first; the page starts before p.After.
@@ -140,17 +141,36 @@ type SubmissionStore interface {
 	// Dispatch returns a queued submission with all that it is checked against.
 	Dispatch(ctx context.Context, id string, now time.Time) (DispatchState, error)
 	// AcceptSubmission updates the submission, puts the copy into its mailbox and
-	// finishes the outbox entry: all or nothing.
+	// finishes the outbox entry, if there still is one: all or nothing. It fails
+	// with ErrStateConflict when the submission doesn't wait for an answer.
 	AcceptSubmission(ctx context.Context, id string, copied MessageContent, to Delivery, next func(Submission) (Submission, error)) (Submission, error)
 	// RetryOutbox gives an entry back; FinishOutbox removes it.
 	RetryOutbox(ctx context.Context, submissionID string, notBefore time.Time) error
 	FinishOutbox(ctx context.Context, submissionID string) error
 	// ThrottleConnection remembers until when a provider asked to wait.
 	ThrottleConnection(ctx context.Context, connectionID string, until time.Time) error
+	// Suppress stops mail to an address for good. One that is suppressed for good
+	// already keeps its reason.
+	Suppress(ctx context.Context, address string, why SuppressionReason) error
+}
+
+// WebhookStore keeps the verified events of providers until they are processed,
+// and their IDs after that.
+type WebhookStore interface {
+	// SaveWebhook stores an event once, by its connection and ID. A repeat changes
+	// nothing.
+	SaveWebhook(ctx context.Context, e StoredWebhook) (repeat bool, err error)
+	// ClaimWebhooks leases the events that are due, so that no other worker has them.
+	ClaimWebhooks(ctx context.Context, now, until time.Time, limit int) ([]StoredWebhook, error)
+	RetryWebhook(ctx context.Context, connectionID, eventID string, notBefore time.Time) error
+	// FinishWebhook forgets all but the ID.
+	FinishWebhook(ctx context.Context, connectionID, eventID string) error
 }
 
 // QuarantineStore keeps mail that can't be routed.
 type QuarantineStore interface {
+	// Quarantine stores an item. The same message of a connection is there once for
+	// each reason, also after the item is gone.
 	Quarantine(ctx context.Context, q QuarantinedItem) (QuarantinedItem, error)
 	QuarantinedItem(ctx context.Context, id string) (QuarantinedItem, error)
 	QuarantinedItems(ctx context.Context, p Page) ([]QuarantinedItem, error)

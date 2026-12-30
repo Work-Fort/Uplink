@@ -387,8 +387,9 @@ func (s *Submission) Accept(r SubmitResult, now time.Time) {
 	s.Revision++
 }
 
-// Observe applies news about the recipients that it names, and only those.
-func (s *Submission) Observe(e DeliveryEvent, now time.Time) {
+// Observe applies news about the recipients that it names, and only those. It
+// returns the ones that are of this submission.
+func (s *Submission) Observe(e DeliveryEvent, now time.Time) (named []string) {
 	changed := false
 	s.Recipients = slices.Clone(s.Recipients)
 	for i := range s.Recipients {
@@ -396,6 +397,7 @@ func (s *Submission) Observe(e DeliveryEvent, now time.Time) {
 		if !slices.ContainsFunc(e.Recipients, func(a string) bool { return strings.EqualFold(a, r.Address) }) {
 			continue
 		}
+		named = append(named, r.Address)
 		if next := r.State.After(e.State); next != r.State {
 			r.State, r.UpdatedAt, changed = next, now, true
 		}
@@ -404,4 +406,5 @@ func (s *Submission) Observe(e DeliveryEvent, now time.Time) {
 		s.State = StateOf(s.Recipients)
 		s.Revision++
 	}
+	return named
 }

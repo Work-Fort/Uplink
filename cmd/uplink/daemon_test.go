@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,12 +88,21 @@ func newHive(t *testing.T) string {
 	return s.URL
 }
 
+var lastPort atomic.Int32
+
+// freeAddr gives each address once. They are below the ports that systems take for
+// outgoing connections, or one of those could have it before the daemon does.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	must(t, err)
-	defer l.Close() //nolint:errcheck // test cleanup
-	return l.Addr().String()
+	for range 1000 {
+		addr := fmt.Sprintf("127.0.0.1:%d", 20000+(int32(os.Getpid()%10000)+lastPort.Add(1))%10000)
+		if l, err := net.Listen("tcp", addr); err == nil {
+			must(t, l.Close())
+			return addr
+		}
+	}
+	t.Fatal("no port is free")
+	return ""
 }
 
 // daemon is a running Uplink.
@@ -316,7 +326,7 @@ func TestProviders(t *testing.T) {
 			}
 		}
 		got := d.admin("200", "GET", "/v1/providers/"+id, nil)
-		if got["credential_ref"] != "mail-main" || got["revision"] != "1" || got["capabilities"] != nil {
+		if got["credential_ref"] != "mail-main" || got["revision"] != "1" || len(got["capabilities"].([]any)) != 4 {
 			d.Errorf("%v", got)
 		}
 		d.admin("200", "PATCH", "/v1/providers/"+id, obj{"expected_revision": "1", "fort_daily_recipient_cap": obj{"recipients": "5"}})
@@ -346,9 +356,9 @@ func TestDomainsAndPages(t *testing.T) {
 		if dom["domain"] != "example.com" {
 			d.Errorf("%v", dom)
 		}
-		// No adapter is there yet, and unsupported isn't verified.
+		// The account at the provider doesn't have the domain.
 		dom = d.admin("200", "POST", path+"/verify", obj{"direction": "MAIL_DIRECTION_OUTBOUND", "expected_revision": "1"})
-		if v := dom["outbound_verification"].(obj); v["status"] != "DOMAIN_VERIFICATION_STATUS_UNSUPPORTED" || v["proof"] != nil {
+		if v := dom["outbound_verification"].(obj); v["status"] != "DOMAIN_VERIFICATION_STATUS_FAILED" || v["proof"] != nil {
 			d.Errorf("%v", v)
 		}
 		dom = d.admin("200", "PATCH", path, obj{"expected_revision": "2", "outbound_connection_id": b})

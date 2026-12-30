@@ -5,8 +5,8 @@ a mail provider that each Fort brings itself.
 
 This version has the service core and the mail API: the database, permissions and
 administration, deliveries, drafts with their reviews, the outbox, quarantine,
-events and storage usage. Provider adapters and the web UI come later, so no mail
-comes in or goes out yet.
+events and storage usage. It sends through [Resend](#resend). Mail that comes in
+through Resend stays in quarantine for now. More adapters and the web UI come later.
 
 ## Run it
 
@@ -50,12 +50,48 @@ bucket, so set it up like this:
 - Versioning is off, or a lifecycle rule removes old versions. Otherwise deleted
   files stay.
 
+### Resend
+
+A connection's `credential_ref` names two secrets:
+
+- `<credential_ref>`: an API key with full access. Uplink also reads domains and
+  received mail with it.
+- `<credential_ref>.webhook`: the signing secret (`whsec_...`) of the webhook. It
+  can be several, one on each line, for two endpoints or while one is replaced.
+
+Add one webhook at Resend, to either of these URLs. Both take every event, and
+answer 200 once it is stored:
+
+- `https://<uplink>/v1/webhooks/inbound/<connection ID>`
+- `https://<uplink>/v1/webhooks/delivery/<connection ID>`
+
+It needs the events `email.received`, `email.delivered`, `email.delivery_delayed`,
+`email.bounced` and `email.complained`. Hard bounces and complaints suppress the
+address.
+
+Resend doesn't document which of its fields, if any, has the recipients of the SMTP
+envelope. So Uplink trusts none of them, and routes no mail from Resend to a mailbox.
+Mail that names an address of the connection's domains goes to quarantine. Other
+mail can be another Fort's, so it is only logged, without its content, and not listed.
+
+`uplink probe-resend-envelope` tests what Resend shows for Bcc, forwarded and forged
+mail. Use a test account and a test domain. Without `--send` it sends nothing:
+
+```sh
+uplink probe-resend-envelope --domain mail.example.com --from you@example.org \
+  --outsider someone@example.net --smtp-server <host in the MX record>:25 \
+  --api-key-file key.txt --send
+```
+
+Its result changes nothing by itself: the adapter has to be changed to trust a field.
+
 ## API
 
 The contract is `workfort.uplink.v1` in
 [Work-Fort/Proto](https://github.com/Work-Fort/Proto): connections, domains,
 sender identities, suppressions, mailboxes, deliveries, drafts, submissions,
-quarantine and events (also as a WebSocket at `/v1/events/stream`) under `/v1/`.
+quarantine, events (also as a WebSocket at `/v1/events/stream`) and the webhooks of
+providers under `/v1/`.
 `GET /v1/storage/usage` is `workfort.common.v1`. Permissions are
 `workfort.policy.v1` at `/v1/policy/shared`, and `GET /ui/health` is the
 service's manifest.
