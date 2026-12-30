@@ -7,8 +7,9 @@ This version has the service core, the mail API and the web UI: the database,
 permissions and administration, deliveries, drafts with their reviews, the outbox,
 quarantine, events and storage usage. It sends through [Resend](#resend) or
 [Amazon SES](#amazon-ses), and receives through a
-[Cloudflare Email Worker](#cloudflare-email-worker). Mail that comes in through
-Resend stays in quarantine for now. More adapters come later.
+[Cloudflare Email Worker](#cloudflare-email-worker). There is also an adapter for
+[your own mail server](#imap-pop3-and-smtp). Mail that comes in through Resend, IMAP
+or POP3 stays in quarantine for now. More adapters come later.
 
 ## Run it
 
@@ -130,6 +131,41 @@ The Worker signs the real recipient of each message, so mail goes to its mailbox
 whatever its headers say. A domain is verified for receiving when its MX records are
 Cloudflare's and one signed message for it has arrived. That first message waits in
 quarantine and can be reprocessed.
+
+### IMAP, POP3 and SMTP
+
+This is for a mail server of your own, or an account at any other. The
+`credential_ref` of a connection (`IMAP_SMTP`) names one secret, with this JSON:
+
+```json
+{
+  "smtp": {"host": "mail.example.com", "port": 465, "tls_mode": "implicit",
+           "username": "team@example.com", "password": "..."},
+  "imap": {"host": "mail.example.com", "port": 143, "tls_mode": "starttls",
+           "username": "team@example.com", "password": "...", "folder": "INBOX"}
+}
+```
+
+- `smtp` is for sending. `imap` or `pop3`, but not both, is for receiving. Leave out
+  what you don't need. `folder` is optional, and only for `imap`.
+- TLS 1.2 or later is required, with a certificate that is valid for `host`. Without
+  it Uplink doesn't sign in.
+- Servers in a private network need `--allow-private-mail-cidrs`, for example
+  `10.1.0.0/16`. Loopback, link-local and cloud metadata addresses are never allowed.
+
+Signing in proves neither that mail for a domain comes to the account nor that the
+account may send for it. So domains with such a connection are `UNSUPPORTED` and not
+verified: **Uplink doesn't send through it yet, and all mail from it goes to
+quarantine.**
+
+Uplink reads an account about once a minute, while a domain receives through its
+connection. It starts with the mail that arrives after that, and never brings in older
+mail. It starts over in the same way when the account, the folder, its UIDVALIDITY or
+the domains of the connection change. Nothing in the account is changed: mail isn't
+deleted, nor marked as read. A POP3 server must have `UIDL`.
+
+SMTP has no idempotency keys, so Uplink never repeats a message that the server may
+have taken.
 
 ## API
 

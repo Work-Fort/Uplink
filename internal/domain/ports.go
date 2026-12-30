@@ -191,6 +191,22 @@ type WebhookStore interface {
 	FinishWebhook(ctx context.Context, connectionID, eventID string) error
 }
 
+// PullStore keeps how far each mail account was read. Nothing of it is shown.
+type PullStore interface {
+	// ClaimPull leases the connection that has waited longest, of those that are on,
+	// use one of the adapters, receive for a domain and are due. It fails with
+	// ErrNotFound when there is none.
+	ClaimPull(ctx context.Context, kinds []AdapterKind, now, until time.Time) (PullLease, error)
+	// Checkpoint returns the position for the scope and the bindings of the lease.
+	Checkpoint(ctx context.Context, l PullLease, s PullScope) (checkpoint string, found bool, err error)
+	// SaveCheckpoint stores it, and forgets those of the connection for any other
+	// scope or bindings, so that going back to one can't bring in old mail. It fails
+	// with ErrStateConflict when the lease was lost or the bindings have changed.
+	SaveCheckpoint(ctx context.Context, l PullLease, s PullScope, checkpoint string) error
+	// ReleasePull ends the lease. The connection is due again at notBefore.
+	ReleasePull(ctx context.Context, l PullLease, worked bool, notBefore time.Time) error
+}
+
 // QuarantineStore keeps mail that can't be routed.
 type QuarantineStore interface {
 	// Quarantine stores an item. The same message of a connection is there once for

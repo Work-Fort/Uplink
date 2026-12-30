@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package mailmime reads raw messages (RFC 5322 and MIME) for the adapters that
-// receive mail, within limits.
+// Package mailmime reads raw messages (RFC 5322 and MIME), within limits, and writes
+// them, for the adapters that have to do so themselves.
 package mailmime
 
 import (

@@ -62,7 +62,10 @@ func TestRefusals(t *testing.T) {
 		"bootstrap-admin: \"agent:agt_1\"": {"--bootstrap-admin", "agent:agt_1"},
 		"s3-endpoint, s3-region":           {"--s3-endpoint", "https://s3.example"},
 		"s3-endpoint must be":              {"--s3-endpoint", "http://127.0.0.1", "--s3-region", "auto", "--s3-bucket", "b", "--s3-access-key-ref", "a", "--s3-secret-key-ref", "s"},
-		"read config":                      {"--config", "/none.yaml"},
+		"allow-private-mail-cidrs: \"127.0.0.0/8\" must be within": {"--allow-private-mail-cidrs", "10.0.0.0/8,127.0.0.0/8"},
+		"allow-private-mail-cidrs: \"0.0.0.0/0\"":                  {"--allow-private-mail-cidrs", "0.0.0.0/0"},
+		"allow-private-mail-cidrs: \"10.0.0.1\"":                   {"--allow-private-mail-cidrs", "10.0.0.1"},
+		"read config":                                              {"--config", "/none.yaml"},
 	} {
 		if _, err := load(t, args...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: %v", args, err)
@@ -76,6 +79,18 @@ func TestS3(t *testing.T) {
 	t.Setenv("UPLINK_S3_BUCKET", "mail")
 	cfg, err := load(t, "--s3-endpoint", "https://s3.example", "--s3-region", "auto", "--s3-access-key-ref", "s3-id", "--s3-secret-key-ref", "s3-key", "--s3-path-style")
 	if want := (S3{Endpoint: "https://s3.example", Region: "auto", Bucket: "mail", AccessKey: "s3-id", SecretKey: "s3-key", PathStyle: true}); err != nil || cfg.S3 != want {
+		t.Errorf("%+v, %v", cfg, err)
+	}
+}
+
+func TestPrivateMailNetworks(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if cfg, err := load(t); err != nil || len(cfg.PrivateMail) != 0 {
+		t.Errorf("%+v, %v", cfg, err)
+	}
+	t.Setenv("UPLINK_ALLOW_PRIVATE_MAIL_CIDRS", "10.1.2.3/16, fd12::/16")
+	if cfg, err := load(t); err != nil || len(cfg.PrivateMail) != 2 || cfg.PrivateMail[0].String() != "10.1.0.0/16" {
 		t.Errorf("%+v, %v", cfg, err)
 	}
 }

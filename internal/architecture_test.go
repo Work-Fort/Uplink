@@ -46,7 +46,7 @@ func broken(dir, imp string) string {
 	case dir == "internal/infra/httpapi": // drives the app instead of serving it
 		return only("internal/domain", "internal/app")
 	case strings.HasPrefix(dir, "internal/infra/"):
-		return only("internal/domain", "internal/infra/mailmime") // which parses mail for the adapters that receive it
+		return only("internal/domain", "internal/infra/mailmime") // which reads and writes raw mail for the adapters
 	case dir == "web": // only holds the built files
 		if thirdParty {
 			return "is not needed to embed files"
