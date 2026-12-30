@@ -45,8 +45,8 @@ type Adapter struct {
 }
 
 var (
-	_ domain.Submitter        = (*Adapter)(nil)
-	_ domain.CheckpointPuller = (*Adapter)(nil)
+	_ domain.Submitter   = (*Adapter)(nil)
+	_ domain.InboxReader = (*Adapter)(nil)
 )
 
 // New returns an Adapter.
@@ -170,6 +170,25 @@ func (a *Adapter) Pull(ctx context.Context, account domain.Account, saved func(d
 		return a.pullPOP3(ctx, *p.POP3, saved)
 	}
 	return domain.PullResult{}, errNoPull
+}
+
+// Inbox implements domain.InboxReader.
+func (*Adapter) Inbox(credential domain.Secret) (domain.InboxSource, error) {
+	p, err := readProfile(credential)
+	switch {
+	case err != nil:
+		return domain.InboxSource{}, err
+	case p.IMAP != nil:
+		return p.IMAP.inbox(domain.InboxIMAP, p.IMAP.Folder), nil
+	case p.POP3 != nil:
+		return p.POP3.inbox(domain.InboxPOP3, ""), nil
+	}
+	return domain.InboxSource{}, fmt.Errorf("%w: %w", domain.ErrUnsupported, errNoPull)
+}
+
+func (s server) inbox(protocol domain.InboxProtocol, folder string) domain.InboxSource {
+	return domain.InboxSource{Protocol: protocol, Host: s.Host, Port: s.Port, Username: s.Username, Folder: folder,
+		AccountFingerprint: s.fingerprint(strings.ToLower(string(protocol)))}
 }
 
 // batch collects messages up to the limits.

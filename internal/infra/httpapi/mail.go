@@ -298,7 +298,7 @@ func toLink(l app.Link) *uplinkv1.AttachmentDownloadLink {
 func toSummary(d domain.DeliverySummary) *uplinkv1.DeliverySummary {
 	return &uplinkv1.DeliverySummary{Id: d.ID, MailboxId: d.MailboxID, ThreadKey: d.ThreadKey, Direction: direction(d.Direction), Folder: folder(d.Folder),
 		IsRead: proto.Bool(d.Read), IsStarred: proto.Bool(d.Starred), Labels: d.Labels, ReceivedAt: stamp(d.ReceivedAt), SentAt: stamp(d.SentAt), Revision: d.Revision,
-		From: toAddress(d.From), To: toAddresses(d.To), Subject: d.Subject, AttachmentCount: int32(d.AttachmentCount)} //nolint:gosec // a few files
+		From: toAddress(d.From), To: toAddresses(d.To), Subject: d.Subject, InboundProvenance: provenance(d.Delivery), AttachmentCount: int32(d.AttachmentCount)} //nolint:gosec // a few files
 }
 
 func direction(d domain.Direction) uplinkv1.MailDirection {
@@ -324,7 +324,8 @@ func toDelivery(d domain.Delivery, c domain.MessageContent) *uplinkv1.Delivery {
 	out := &uplinkv1.Delivery{Id: d.ID, MailboxId: d.MailboxID, ThreadKey: d.ThreadKey, Direction: direction(d.Direction), Folder: folder(d.Folder),
 		IsRead: proto.Bool(d.Read), IsStarred: proto.Bool(d.Starred), Labels: d.Labels, ReceivedAt: stamp(d.ReceivedAt), SentAt: stamp(c.SentAt), Revision: d.Revision,
 		From: toAddress(c.From), ReplyTo: toAddresses(c.ReplyTo), To: toAddresses(c.To), Cc: toAddresses(c.Cc), Subject: c.Subject, BodyText: c.BodyText,
-		BodyBlocks: toBlocks(domain.DecodeBlocks(c.Blocks)), HasHtmlSource: c.HasHTML, Attachments: toFiles(d.Attachments)}
+		BodyBlocks: toBlocks(domain.DecodeBlocks(c.Blocks)), HasHtmlSource: c.HasHTML, Attachments: toFiles(d.Attachments),
+		InboundProvenance: provenance(d), InboxImport: toImportProvenance(d)}
 	if d.Direction == domain.Outbound {
 		out.Bcc, out.SubmissionId = toAddresses(d.Bcc), d.SubmissionID
 	} else if c.SPF+c.DKIM+c.DMARC != "" { // else nothing is known

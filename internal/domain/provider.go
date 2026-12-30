@@ -361,6 +361,9 @@ type RecipientProvenance string
 const (
 	EnvelopeVerified  RecipientProvenance = "ENVELOPE_VERIFIED"
 	AmbiguousUnproven RecipientProvenance = "AMBIGUOUS_UNPROVEN"
+	// InboxImported is only of deliveries: a person had the whole inbox imported, and
+	// nothing proves who the mail was for.
+	InboxImported RecipientProvenance = "INBOX_IMPORT"
 )
 
 // InboundMessage is mail from a provider. EnvelopeRecipients count only when the
@@ -501,15 +504,17 @@ type CheckpointPuller interface {
 	EmailProvider
 	// Pull asks saved for the position, once it knows the scope. Without one it
 	// returns no mail but the position after all that is there now: old mail is never
-	// brought in. Its errors quote neither the server nor the credential.
+	// brought in. With the position "" it starts with the oldest. Its errors quote neither the server nor the credential.
 	Pull(ctx context.Context, account Account, saved func(PullScope) (checkpoint string, found bool, err error)) (PullResult, error)
 }
 
 // PullLease is the right to pull a connection, which one worker has at a time.
 type PullLease struct {
 	Connection ProviderConnection
-	// Bindings identifies the domains that receive through the connection, each with
-	// the revision of its binding.
+	// Import is the ACTIVE import of the whole inbox, or nil.
+	Import *InboxImport
+	// Bindings identifies the Import with its revision. Without one it identifies the
+	// domains that receive through the connection, each with the revision of its binding.
 	Bindings string
 	Token    string
 	Attempts int // since the last success

@@ -12,7 +12,7 @@ import (
 // The refusals. Their texts, and those wrapped around them, are safe to show.
 var (
 	ErrInvalid              = errors.New("the request is invalid")
-	ErrConfirmationRequired = errors.New("confirm must be true")
+	ErrConfirmationRequired = errors.New("each confirmation of the request must be true")
 	ErrUnauthenticated      = errors.New("sign in first")
 	ErrPermissionDenied     = errors.New("you may not do this")
 	ErrSensitiveDowngrade   = errors.New("a sensitive mailbox stays sensitive")
@@ -23,14 +23,19 @@ var (
 	ErrNotFound              = errors.New("not found")
 	ErrRevisionConflict      = errors.New("expected_revision is not the current revision")
 	ErrSnapshotConflict      = errors.New("expected_snapshot_hash is not the current one")
-	ErrStateConflict         = errors.New("not possible in the current state")
-	ErrIdempotencyConflict   = errors.New("the key was used for another request")
+	// ErrConsentConflict means that something that the person agreed to has changed.
+	ErrConsentConflict     = errors.New("what the preview showed has changed; read a new one")
+	ErrStateConflict       = errors.New("not possible in the current state")
+	ErrIdempotencyConflict = errors.New("the key was used for another request")
 	// ErrCursorExpired means that events after the cursor may be gone.
 	ErrCursorExpired  = errors.New("the cursor is too old; read the lists again")
 	ErrAddressInUse   = errors.New("the address is active on another mailbox")
 	ErrQuotaExhausted = errors.New("the sending limit is reached")
 	// ErrUnavailable is for what a caller with the right to it can't get now.
 	ErrUnavailable = errors.New("not available now")
+	// ErrDirectoryUnavailable is when it isn't known completely who may read a mailbox.
+	ErrDirectoryUnavailable = errors.New("who can read the mailbox isn't completely known now")
+	ErrProviderUnavailable  = errors.New("the inbox can't be read now")
 	// ErrKeysPending means that the issuer's keys aren't here yet.
 	ErrKeysPending = errors.New("sign-in is not ready yet")
 	// ErrUnsupported is an adapter without the capability. It never counts as

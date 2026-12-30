@@ -31,8 +31,9 @@ type ProviderStore interface {
 	// UpdateConnection also gives every domain direction that uses the connection
 	// a new binding when its credential changes.
 	UpdateConnection(ctx context.Context, id string, next func(ProviderConnection) (ProviderConnection, error)) (ProviderConnection, error)
-	// DeleteConnection fails with ErrStateConflict while a domain uses it.
-	DeleteConnection(ctx context.Context, id string, expectedRevision int64) error
+	// DeleteConnection fails with ErrStateConflict while a domain uses it. It ends the
+	// import of its inbox.
+	DeleteConnection(ctx context.Context, by Actor, id string, expectedRevision int64) error
 }
 
 // DomainStore keeps the domains. A connection that doesn't exist is ErrInvalid.
@@ -200,7 +201,7 @@ type WebhookStore interface {
 // PullStore keeps how far each mail account was read. Nothing of it is shown.
 type PullStore interface {
 	// ClaimPull leases the connection that has waited longest, of those that are on,
-	// use one of the adapters, receive for a domain and are due. It fails with
+	// use one of the adapters, receive for a domain or import an inbox, and are due. It fails with
 	// ErrNotFound when there is none.
 	ClaimPull(ctx context.Context, kinds []AdapterKind, now, until time.Time) (PullLease, error)
 	// Checkpoint returns the position for the scope and the bindings of the lease.
@@ -209,6 +210,16 @@ type PullStore interface {
 	// scope or bindings, so that going back to one can't bring in old mail. It fails
 	// with ErrStateConflict when the lease was lost or the bindings have changed.
 	SaveCheckpoint(ctx context.Context, l PullLease, s PullScope, checkpoint string) error
+	// PullStarted says whether there is a position for the bindings of the lease, for
+	// any scope.
+	PullStarted(ctx context.Context, l PullLease) (bool, error)
+	// DeliverImported is Deliver to the mailbox of the lease's Import, and
+	// QuarantineImported is Quarantine for it. Both, and SaveCheckpoint, fail with
+	// ErrStateConflict and store nothing when, in the same transaction, the lease was
+	// lost, the import isn't ACTIVE as it was leased, its mailbox is gone, or the
+	// connection is off or has another credential.
+	DeliverImported(ctx context.Context, l PullLease, content MessageContent, to Delivery) error
+	QuarantineImported(ctx context.Context, l PullLease, q QuarantinedItem) error
 	// ReleasePull ends the lease. The connection is due again at notBefore.
 	ReleasePull(ctx context.Context, l PullLease, worked bool, notBefore time.Time) error
 }
