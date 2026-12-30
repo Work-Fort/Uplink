@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        # The hexagonal boundary: only cmd/ wires adapters together.
+        domain:
+          files: ["**/internal/domain/**"]
+          deny:
+            - pkg: github.com/Work-Fort/Uplink
+              desc: the domain imports no other package of this module
+        core:
+          # Tests may run against real stores, as in TestNothingGoesAroundThePorts.
+          files: ["**/internal/app/**", "**/internal/config/**", "!$test"]
+          deny:
+            - pkg: github.com/Work-Fort/Uplink/internal/infra
+              desc: depend on a port in internal/domain instead
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

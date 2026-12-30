@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Build a development binary at build/uplink"
+set -euo pipefail
+
+version="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
+
+mkdir -p build
+go build -ldflags "-X main.Version=${version}" -o build/uplink ./cmd/uplink

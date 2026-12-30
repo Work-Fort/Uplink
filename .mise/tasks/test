@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Run tests with the race detector (on PostgreSQL too, with UPLINK_TEST_POSTGRES_DSN)"
+set -euo pipefail
+
+mkdir -p build
+go test -race -coverprofile=build/coverage.out ./...
