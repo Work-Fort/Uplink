@@ -25,7 +25,7 @@ import { InboxImport } from './inbox-import';
 import { MailboxBadges, PickMailbox } from './mailboxes';
 import { useDesk } from './nav';
 import { createQuery } from './query';
-import { IN_ROW, TABS, type Tab } from './route';
+import { TABS, TABS_IN_ROW, type Tab } from './route';
 import { Sending } from './sending';
 import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Menu, Notice, Search, Switch, Text, type List, type Option } from './ui';
 
@@ -558,8 +558,8 @@ export function Settings(props: {
   go: (tab: Tab) => void;
 }) {
   const tab = () => TABS.find((t) => t === props.tab && props.tabs.includes(t)) ?? props.tabs[0]!;
-  const row = () => props.tabs.slice(0, IN_ROW);
-  const more = () => props.tabs.slice(IN_ROW);
+  const row = () => props.tabs.slice(0, TABS_IN_ROW);
+  const more = () => props.tabs.slice(TABS_IN_ROW);
   const wide = (el: HTMLElement) => {
     el.style.gridColumn = '1 / -1';
     el.style.minWidth = '0';

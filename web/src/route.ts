@@ -7,8 +7,10 @@ export type View = (typeof VIEWS)[number];
 export const TABS = ['providers', 'domains', 'senders', 'mailboxes', 'suppressions', 'sending'] as const;
 export type Tab = (typeof TABS)[number];
 
-/** How many views, or tabs, are in a row. The others are in the menu at its end. */
+/** How many views are in a row. The others are in the menu at its end. */
 export const IN_ROW = 3;
+/** The same for the tabs of the settings, whose longer names have to fit on a phone. */
+export const TABS_IN_ROW = 2;
 
 export interface Place {
   view: View;

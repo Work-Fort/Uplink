@@ -115,14 +115,13 @@ it('max four controls per action row across views', async () => {
 
   await open(`${BOX}/drafts/drf_mine`, 'void-textarea');
   narrow();
-  expect(primary()).toEqual(['Send message', 'Save draft', 'Add file', '⋯']);
+  expect(primary()).toEqual(['Send message', 'Save draft', '⋯']);
   expect(trigger('More actions')).toBeDefined();
 
   for (const tab of ['providers', 'domains', 'senders', 'mailboxes', 'suppressions', 'sending']) {
     await open(`/settings?tab=${tab}`, 'table');
     narrow();
-    expect(texts(tabRow().slice(0, 3))).toEqual(['Providers', 'Domains', 'Senders']);
-    expect(tabRow()).toHaveLength(MOST);
+    expect(texts(tabRow().slice(0, -1))).toEqual(['Providers', 'Domains']);
     expect(trigger('More settings')).toBeDefined();
   }
   for (const [route, ready] of [['/quarantine', 'table'], [`${BOX}/sent`, 'table'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
@@ -197,9 +196,12 @@ describe('draft editor overflow menu actions remain reachable', () => {
     ['keys', type],
   ])('with %s, when a person wrote it', async (_, choose) => {
     await show();
-    expect(primary()).toEqual(['Send message', 'Save draft', 'Add file', '⋯']);
-    expect(labels('More actions')).toEqual(['Request review', 'Delete draft']);
+    expect(primary()).toEqual(['Send message', 'Save draft', '⋯']);
+    expect(labels('More actions')).toEqual(['Add file', 'Request review', 'Delete draft']);
     expect((items('More actions').at(-1) as any).destructive).toBe(true);
+    const picker = vi.spyOn(el.querySelector<HTMLInputElement>('input[type="file"]')!, 'click').mockImplementation(() => {});
+    await choose('More actions', 'Add file');
+    expect(picker).toHaveBeenCalledOnce();
     await choose('More actions', 'Delete draft');
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0); // it asks first
     el.querySelector('void-dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -213,15 +215,15 @@ describe('draft editor overflow menu actions remain reachable', () => {
 
   it('when an agent wrote it', async () => {
     await show({ author: { kind: 'agent', id: 'agt_helper' } });
-    expect(primary()).toEqual(['Request review', 'Save draft', 'Add file', '⋯']);
-    expect(labels('More actions')).toEqual(['Delete draft']);
+    expect(primary()).toEqual(['Request review', 'Save draft', '⋯']);
+    expect(labels('More actions')).toEqual(['Add file', 'Delete draft']);
     await click('More actions', 'Delete draft');
     expect(el.querySelector('void-dialog-title')!.textContent).toBe('Delete draft');
   });
 
   it('when it is not saved yet', async () => {
     await open(`${BOX}/drafts/new`, 'void-textarea');
-    expect(labels('More actions')).toEqual(['Request review']);
+    expect(labels('More actions')).toEqual(['Add file', 'Request review']);
   });
 });
 
@@ -246,8 +248,9 @@ describe('secondary nav and settings views remain reachable via overflow menu', 
       expect(texts(items('More views').filter((i) => i.getAttribute('aria-current') === 'page'))).toEqual([label]);
       expect(el.querySelector('nav a[aria-current]')).toBeNull();
     }
-    expect(labels('More settings')).toEqual(['Mailboxes', 'Suppressions', 'Agent sending']);
+    expect(labels('More settings')).toEqual(['Senders', 'Mailboxes', 'Suppressions', 'Agent sending']);
     for (const [label, tab, add] of [
+      ['Senders', 'senders', 'Add sender'],
       ['Mailboxes', 'mailboxes', 'Add mailbox'],
       ['Suppressions', 'suppressions', 'Add suppression'],
       ['Agent sending', 'sending', 'Allow agent sending'],
@@ -258,11 +261,11 @@ describe('secondary nav and settings views remain reachable via overflow menu', 
       expect(texts([...el.querySelectorAll(`section[aria-label="${label}"] void-button`)])).toContain(add);
       expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')).toBeNull();
     }
-    el.querySelector<HTMLElement>('void-tabs-trigger[value="senders"]')!.click();
+    el.querySelector<HTMLElement>('void-tabs-trigger[value="domains"]')!.click();
     await settle();
-    expect(place()).toBe('/uplink/settings?tab=senders');
-    expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')!.textContent).toBe('Senders');
-    expect(texts([...el.querySelectorAll('void-tabs-content void-button')])).toContain('Add sender');
+    expect(place()).toBe('/uplink/settings?tab=domains');
+    expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')!.textContent).toBe('Domains');
+    expect(texts([...el.querySelectorAll('void-tabs-content void-button')])).toContain('Add domain');
     expect(name(trigger('More settings')!)).toBe('More settings');
     el.querySelector<HTMLElement>('nav a')!.click();
     await settle();

@@ -447,12 +447,10 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
           <Button disabled={blocked()} onPress={() => void act(save)}>
             {COPY.saveDraft}
           </Button>
-          <Button disabled={blocked()} onPress={() => picker?.click()}>
-            {COPY.addFile}
-          </Button>
           <Menu
             label={COPY.moreActions}
             items={[
+              { value: 'file', label: COPY.addFile, disabled: blocked(), run: () => picker?.click() },
               ...(sendable() ? [{ value: 'review', label: COPY.requestReview, disabled: blocked(), run: () => void review() }] : []),
               ...(draft() ? [{ value: 'delete', label: COPY.deleteDraft, disabled: blocked(), destructive: true, run: () => setDialog('delete') }] : []),
             ]}

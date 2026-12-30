@@ -234,17 +234,17 @@
           }
         },
         {
-          "action": "expect_visible",
-          "target": {
-            "role": "button",
-            "name": "Add file"
-          }
-        },
-        {
           "action": "click",
           "target": {
             "role": "button",
             "name": "More actions"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "menuitem",
+            "name": "Add file"
           }
         },
         {
