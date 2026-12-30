@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@voidable/cli'
+  - '@voidable/theme'
+  - '@voidable/ui'
+  - '@workfort/proto'

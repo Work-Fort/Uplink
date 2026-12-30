@@ -1,0 +1,28 @@
+{
+  "domains": [
+    {
+      "id": "dom_example",
+      "domain": "example.com",
+      "outbound_connection_id": "con_main",
+      "outbound_verification": {
+        "status": "DOMAIN_VERIFICATION_STATUS_VERIFIED",
+        "required_dns_records": [
+          {
+            "type": "TXT",
+            "name": "send.example.com",
+            "value": "v=spf1 include:mail.example.net ~all",
+            "status": "DOMAIN_VERIFICATION_STATUS_VERIFIED"
+          }
+        ],
+        "binding_revision": "1"
+      },
+      "inbound_verification": {
+        "status": "DOMAIN_VERIFICATION_STATUS_UNVERIFIED",
+        "binding_revision": "1"
+      },
+      "revision": "2",
+      "created_at": "2026-12-21T01:15:00Z",
+      "updated_at": "2026-12-21T01:15:00Z"
+    }
+  ]
+}

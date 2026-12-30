@@ -1,0 +1,18 @@
+{
+  "connections": [
+    {
+      "id": "con_main",
+      "name": "Main",
+      "adapter_kind": "PROVIDER_ADAPTER_KIND_RESEND",
+      "credential_ref": "mail-main",
+      "capabilities": [
+        "PROVIDER_CAPABILITY_SUBMIT"
+      ],
+      "enabled": true,
+      "fort_daily_recipient_cap": "1000",
+      "revision": "2",
+      "created_at": "2026-12-21T01:15:00Z",
+      "updated_at": "2026-12-21T01:15:00Z"
+    }
+  ]
+}

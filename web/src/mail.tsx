@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+// The folders of a mailbox, and one message.
+import { createSignal, Show } from 'solid-js';
+import {
+  DeliveryFolder,
+  MailAuthResultSchema,
+  MailboxEventKind as Kind,
+  MailDirection,
+  SubmissionFailureReasonSchema,
+  SubmissionRecipientStateSchema,
+  SubmissionState,
+  type Delivery,
+  type DeliverySummary,
+  type UplinkSubmission as Submission,
+} from '@workfort/proto';
+import { Body } from './body';
+import { APIError } from './client';
+import { COPY, NONE, SUBMISSION, valueWords, words } from './copy';
+import { Files } from './files';
+import { inLine, showAddress, showAddresses, when } from './format';
+import { Link, useDesk } from './nav';
+import { createQuery } from './query';
+import { NEW, place, type View } from './route';
+import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Search, Switch, Trouble, useLive, type Color } from './ui';
+
+export const FOLDERS = {
+  inbox: DeliveryFolder.INBOX,
+  sent: DeliveryFolder.SENT,
+  archive: DeliveryFolder.ARCHIVE,
+  trash: DeliveryFolder.TRASH,
+} satisfies Partial<Record<View, DeliveryFolder>>;
+export type FolderView = keyof typeof FOLDERS;
+
+const COLORS: Partial<Record<SubmissionState, Color>> = {
+  [SubmissionState.DELIVERED]: 'success',
+  [SubmissionState.DEFERRED]: 'warning',
+  [SubmissionState.PARTIALLY_FAILED]: 'warning',
+  [SubmissionState.REVOKED_BEFORE_DISPATCH]: 'error',
+  [SubmissionState.FAILED_PERMANENT]: 'error',
+};
+
+function StateBadge(props: { state: SubmissionState }) {
+  return <Badge color={COLORS[props.state] ?? 'info'}>{SUBMISSION[props.state] ?? NONE}</Badge>;
+}
+
+const STATES = Object.entries(SUBMISSION).map(([value, label]) => ({ value, label }));
+const MOST = 3;
+
+/** What was sent and what became of it, also of mail that no provider has taken yet. */
+function Submissions(props: { mailbox: string }) {
+  const desk = useDesk();
+  const [state, setState] = createSignal(SubmissionState.UNSPECIFIED);
+  const list = createList(
+    () => JSON.stringify([props.mailbox, state()]),
+    (page, signal) => desk.client.submissions(props.mailbox, state(), page, signal),
+    5,
+  );
+  useLive([Kind.SUBMISSION_CREATED, Kind.SUBMISSION_UPDATED], list.reload);
+  const some = () => state() !== SubmissionState.UNSPECIFIED || (list.answer().data?.items.length ?? 0) > 0;
+  const recipients = (s: Submission) => {
+    const more = s.recipients.length - MOST;
+    return s.recipients.slice(0, MOST).map((r) => r.address).join(', ') + (more > 0 ? ` +${more}` : '');
+  };
+  return (
+    <Show when={some()}>
+      <Choice
+        label={words('state')}
+        value={String(state())}
+        options={[{ value: '0', label: NONE }, ...STATES]}
+        onChange={(v) => setState(Number(v) as SubmissionState)}
+      />
+      <ListTable list={list} label={words('submissions')} empty={COPY.emptyFolder} columns={[COPY.to, words('state'), words('created_at')]}>
+        {(s) => (
+          <tr>
+            <td>{recipients(s)}</td>
+            <td>
+              <StateBadge state={s.state} />
+            </td>
+            <td>{when(s.createdAt)}</td>
+          </tr>
+        )}
+      </ListTable>
+    </Show>
+  );
+}
+
+export function Folder(props: { mailbox: string; view: FolderView }) {
+  const desk = useDesk();
+  const [q, setQ] = createSignal('');
+  const [unread, setUnread] = createSignal(false);
+  const list = createList(
+    () => JSON.stringify([props.mailbox, props.view, q(), unread()]),
+    (page, signal) => desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: q(), unread: unread() }, page, signal),
+  );
+  useLive([Kind.DELIVERY_CREATED, Kind.DELIVERY_UPDATED], list.reload);
+  const sent = () => props.view === 'sent';
+  const who = (d: DeliverySummary) => (d.direction === MailDirection.OUTBOUND ? showAddresses(d.to) || NONE : showAddress(d.from));
+  const subject = (d: DeliverySummary) => inLine(d.subject).trim() || NONE;
+  return (
+    <void-stack>
+      <Show when={sent()}>
+        <Submissions mailbox={props.mailbox} />
+      </Show>
+      <Search label={COPY.search} placeholder={COPY.search} value={q()} onSearch={setQ} />
+      <Switch label={words('unread_only')} checked={unread()} onChange={setUnread} />
+      <ListTable
+        list={list}
+        label={COPY.nav[props.view]}
+        empty={q() ? COPY.emptySearch : COPY.emptyFolder}
+        columns={[COPY.subject, sent() ? COPY.to : COPY.from, sent() ? COPY.nav.sent : COPY.received]}
+      >
+        {(d) => (
+          <tr>
+            <td>
+              <Link to={place(props.view, { mailbox: props.mailbox, item: d.id })}>
+                <Show when={d.isRead === false} fallback={subject(d)}>
+                  <strong>{subject(d)}</strong>
+                </Show>
+              </Link>
+              <Show when={d.isStarred}>
+                {' '}
+                <span role="img" aria-label={COPY.star}>
+                  ★
+                </span>
+              </Show>
+              <Show when={d.attachmentCount > 0}>
+                {' '}
+                <Badge>{`${COPY.attachments} ${d.attachmentCount}`}</Badge>
+              </Show>
+            </td>
+            <td>{who(d)}</td>
+            <td>{when(sent() ? (d.sentAt ?? d.receivedAt) : d.receivedAt)}</td>
+          </tr>
+        )}
+      </ListTable>
+    </void-stack>
+  );
+}
+
+/** What became of a message that this mailbox sent. */
+function Outcome(props: { mailbox: string; submission: string }) {
+  const desk = useDesk();
+  const { answer, reload } = createQuery(
+    () => props.submission,
+    (id, signal) => desk.client.submission(props.mailbox, id, signal),
+  );
+  useLive([Kind.SUBMISSION_UPDATED], reload, () => props.submission);
+  return (
+    <Show when={answer().data}>
+      <div>
+        <StateBadge state={answer().data!.state} />
+      </div>
+      <Facts
+        of={answer().data!.recipients.map((r) => {
+          const state = valueWords(SubmissionRecipientStateSchema, r.state);
+          const why = valueWords(SubmissionFailureReasonSchema, r.failureReason);
+          return [r.address, why === NONE ? state : `${state}. ${why}`] as const;
+        })}
+      />
+    </Show>
+  );
+}
+
+export function Reader(props: { mailbox: string; view: FolderView; delivery: string; canDraft: boolean }) {
+  const desk = useDesk();
+  const { answer, reload } = createQuery(
+    () => props.delivery,
+    (id, signal) => desk.client.delivery(props.mailbox, id, signal),
+  );
+  useLive([Kind.DELIVERY_UPDATED], reload, () => props.delivery);
+  const action = createAction();
+  type Change = { isRead?: boolean; isStarred?: boolean; folder?: DeliveryFolder };
+  const change = async (d: Delivery, to: Change) => {
+    const update = (revision: bigint) => desk.client.updateDelivery(props.mailbox, d.id, { ...to, expectedRevision: revision });
+    const done = await action.run(async () => {
+      try {
+        await update(d.revision);
+      } catch (err) {
+        if (!(err instanceof APIError) || err.status !== 409) throw err;
+        // Something else about it changed. What the user wants still holds.
+        await update((await desk.client.delivery(props.mailbox, d.id)).revision);
+      }
+    });
+    if (!done) return;
+    if (to.folder) desk.go(place(props.view, { mailbox: props.mailbox }));
+    else reload();
+  };
+  return (
+    <void-stack>
+      <Trouble answer={answer()} reload={reload} />
+      <Show when={!answer().data && answer().loading}>
+        <Loading />
+      </Show>
+      <Show when={answer().data}>
+        {(shown) => {
+          const d = () => shown();
+          const inbound = () => d().direction === MailDirection.INBOUND;
+          return (
+            <>
+              <h2>{inLine(d().subject).trim() || NONE}</h2>
+              <void-actions>
+                <Show when={props.canDraft}>
+                  <Button variant="filled" onPress={() => desk.go(place('drafts', { mailbox: props.mailbox, item: NEW, reply: d().id }))}>
+                    {COPY.reply}
+                  </Button>
+                </Show>
+                <Button disabled={action.busy()} onPress={() => void change(d(), { isRead: !d().isRead })}>
+                  {d().isRead ? COPY.markUnread : COPY.markRead}
+                </Button>
+                <Button disabled={action.busy()} onPress={() => void change(d(), { isStarred: !d().isStarred })}>
+                  {d().isStarred ? COPY.unstar : COPY.star}
+                </Button>
+                <Show when={d().folder !== DeliveryFolder.ARCHIVE}>
+                  <Button disabled={action.busy()} onPress={() => void change(d(), { folder: DeliveryFolder.ARCHIVE })}>
+                    {COPY.archive}
+                  </Button>
+                </Show>
+                <Show when={d().folder !== DeliveryFolder.TRASH}>
+                  <Button disabled={action.busy()} onPress={() => void change(d(), { folder: DeliveryFolder.TRASH })}>
+                    {COPY.toTrash}
+                  </Button>
+                </Show>
+                <Show when={inbound() && d().folder !== DeliveryFolder.INBOX}>
+                  <Button disabled={action.busy()} onPress={() => void change(d(), { folder: DeliveryFolder.INBOX })}>
+                    {COPY.toInbox}
+                  </Button>
+                </Show>
+              </void-actions>
+              <Failure error={action.error()} />
+              <Facts
+                of={[
+                  [COPY.from, showAddress(d().from)],
+                  [COPY.replyTo, showAddresses(d().replyTo)],
+                  [COPY.to, showAddresses(d().to)],
+                  [COPY.cc, showAddresses(d().cc)],
+                  [COPY.bcc, showAddresses(d().bcc)],
+                  inbound() ? [COPY.received, when(d().receivedAt)] : [COPY.nav.sent, when(d().sentAt)],
+                ]}
+              />
+              <Show when={d().authSignals}>
+                {(signals) => (
+                  <void-collapsible>
+                    <void-collapsible-trigger>{COPY.senderChecks}</void-collapsible-trigger>
+                    <void-collapsible-content>
+                      <Facts
+                        of={(['spf', 'dkim', 'dmarc'] as const).map((check) => [
+                          check.toUpperCase(),
+                          valueWords(MailAuthResultSchema, signals()[check]),
+                        ])}
+                      />
+                    </void-collapsible-content>
+                  </void-collapsible>
+                )}
+              </Show>
+              <Show when={d().submissionId}>
+                <Outcome mailbox={props.mailbox} submission={d().submissionId} />
+              </Show>
+              <Show when={d().hasHtmlSource}>
+                <span data-void-type="caption">{COPY.plainText}</span>
+              </Show>
+              <Body text={d().bodyText} blocks={d().bodyBlocks} />
+              <Files files={d().attachments} link={(id) => desk.client.deliveryLink(props.mailbox, d().id, id)} />
+            </>
+          );
+        }}
+      </Show>
+    </void-stack>
+  );
+}

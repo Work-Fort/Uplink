@@ -1,0 +1,50 @@
+{
+  "deliveries": [
+    {
+      "id": "dlv_order",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_1",
+      "direction": "MAIL_DIRECTION_INBOUND",
+      "folder": "DELIVERY_FOLDER_INBOX",
+      "is_read": false,
+      "is_starred": true,
+      "received_at": "2026-12-21T08:15:00Z",
+      "sent_at": "2026-12-21T08:15:00Z",
+      "revision": "1",
+      "from": {
+        "address": "ann@example.org",
+        "display_name": "Ann Example"
+      },
+      "to": [
+        {
+          "address": "support@example.com",
+          "display_name": "Example Support"
+        }
+      ],
+      "subject": "Question about my order",
+      "attachment_count": 1
+    },
+    {
+      "id": "dlv_thanks",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_2",
+      "direction": "MAIL_DIRECTION_INBOUND",
+      "folder": "DELIVERY_FOLDER_INBOX",
+      "is_read": true,
+      "is_starred": false,
+      "received_at": "2026-12-21T07:15:00Z",
+      "sent_at": "2026-12-21T08:15:00Z",
+      "revision": "1",
+      "from": {
+        "address": "bo@example.net"
+      },
+      "to": [
+        {
+          "address": "support@example.com",
+          "display_name": "Example Support"
+        }
+      ],
+      "subject": "Thank you"
+    }
+  ]
+}

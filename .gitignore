@@ -1,3 +1,5 @@
 /build/
 .sharkfin/
 .nexus/
+web/dist
+web/node_modules

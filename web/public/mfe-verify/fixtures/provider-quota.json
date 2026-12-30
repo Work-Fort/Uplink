@@ -1,0 +1,7 @@
+{
+  "connection_id": "con_main",
+  "fort_daily_used": "120",
+  "fort_monthly_used": "2400",
+  "fort_daily_cap": "1000",
+  "throttle_state": "THROTTLE_STATE_OK"
+}

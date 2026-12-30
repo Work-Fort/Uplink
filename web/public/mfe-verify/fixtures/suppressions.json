@@ -1,0 +1,10 @@
+{
+  "suppressions": [
+    {
+      "id": "sup_1",
+      "address": "gone@example.org",
+      "reason": "SUPPRESSION_REASON_HARD_BOUNCE",
+      "created_at": "2026-12-21T03:15:00Z"
+    }
+  ]
+}

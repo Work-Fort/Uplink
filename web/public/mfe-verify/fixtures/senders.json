@@ -1,0 +1,15 @@
+{
+  "sender_identities": [
+    {
+      "id": "snd_support",
+      "domain_id": "dom_example",
+      "address": "support@example.com",
+      "display_name": "Example Support",
+      "reply_to_address": "",
+      "mailbox_id": "mbx_support",
+      "verified": true,
+      "enabled": true,
+      "revision": "1"
+    }
+  ]
+}

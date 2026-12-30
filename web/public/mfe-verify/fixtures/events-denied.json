@@ -1,0 +1,6 @@
+{
+  "title": "Forbidden",
+  "status": 403,
+  "detail": "permission denied",
+  "code": "permission_denied"
+}

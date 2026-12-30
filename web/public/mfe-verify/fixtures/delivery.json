@@ -1,0 +1,137 @@
+{
+  "id": "dlv_order",
+  "mailbox_id": "mbx_support",
+  "thread_key": "thr_1",
+  "direction": "MAIL_DIRECTION_INBOUND",
+  "folder": "DELIVERY_FOLDER_INBOX",
+  "is_read": false,
+  "is_starred": true,
+  "received_at": "2026-12-21T08:15:00Z",
+  "sent_at": "2026-12-21T08:15:00Z",
+  "revision": "1",
+  "from": {
+    "address": "ann@example.org",
+    "display_name": "Ann Example"
+  },
+  "to": [
+    {
+      "address": "support@example.com",
+      "display_name": "Example Support"
+    }
+  ],
+  "subject": "Question about my order",
+  "body_text": "Hello,\n\nwhere is my order? See https://shop.example.com/orders/17.\n\nAnn",
+  "has_html_source": true,
+  "body_blocks": [
+    {
+      "paragraph": {
+        "spans": [
+          {
+            "text": "Hello,"
+          }
+        ]
+      }
+    },
+    {
+      "paragraph": {
+        "spans": [
+          {
+            "text": "where is "
+          },
+          {
+            "emphasis": {
+              "strong": true,
+              "spans": [
+                {
+                  "text": "my order"
+                }
+              ]
+            }
+          },
+          {
+            "text": "? See "
+          },
+          {
+            "link": {
+              "href": "https://shop.example.com/orders/17",
+              "text": "the order"
+            }
+          },
+          {
+            "text": "."
+          }
+        ]
+      }
+    },
+    {
+      "list": {
+        "ordered": false,
+        "items": [
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "spans": [
+                    {
+                      "text": "Two cups"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "blocks": [
+              {
+                "paragraph": {
+                  "spans": [
+                    {
+                      "text": "One bowl"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "quote": {
+        "blocks": [
+          {
+            "paragraph": {
+              "spans": [
+                {
+                  "text": "It ships on Monday."
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "attachments": [
+    {
+      "id": "att_receipt",
+      "filename": "receipt.pdf",
+      "media_type": "application/pdf",
+      "size_bytes": "48213",
+      "sha256": "abababababababababababababababababababababababababababababababab"
+    },
+    {
+      "id": "att_photo",
+      "filename": "photo.jpg",
+      "media_type": "image/jpeg",
+      "size_bytes": "913000",
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "removed": true
+    }
+  ],
+  "auth_signals": {
+    "spf": "MAIL_AUTH_RESULT_PASS",
+    "dkim": "MAIL_AUTH_RESULT_PASS",
+    "dmarc": "MAIL_AUTH_RESULT_SOFT_FAIL"
+  }
+}
