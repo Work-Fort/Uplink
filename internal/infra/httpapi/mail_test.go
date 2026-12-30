@@ -442,6 +442,54 @@ func TestSubmitAnswers(t *testing.T) {
 	})
 }
 
+func TestDeliveryRoutes(t *testing.T) {
+	t.Parallel()
+	dbtest.Each(t, func(t *testing.T, db string) {
+		by := domain.Caller{Kind: domain.KindUser, ID: "sub_ann"}
+		auth := fixedAuthority{by: {Read: true}}
+		s := newScene(t, db, loadMail(t), auth)
+		check(t, s.ExpectObject(t.Context(), "objects/a", time.Now().Add(time.Hour)))
+		made, err := s.Deliver(t.Context(), domain.MessageContent{Subject: "Plans", BodyText: "Hello", SPF: "softfail",
+			Attachments: []domain.StoredObject{{ObjectKey: "objects/a", Filename: "a.txt", MediaType: "text/plain", SizeBytes: 1, SHA256: strings.Repeat("a", 64)}}},
+			[]domain.Delivery{{MailboxID: s.ids["mbx_dev"], Direction: domain.Inbound, Folder: domain.FolderInbox}})
+		check(t, err)
+		path := "/v1/mailboxes/" + s.ids["mbx_dev"] + "/deliveries"
+		one := path + "/" + made[0].ID
+		link := one + "/attachments/" + made[0].Attachments[0].ID + "/download-link"
+		h := (&API{Mail: s.mail, Tokens: fixedToken{by}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
+		call := func(want int, method, path, body string, has ...string) {
+			t.Helper()
+			r := httptest.NewRequest(method, path, strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer x")
+			if body != "" {
+				r.Header.Set("Content-Type", "application/json")
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != want || w.Header().Get("Cache-Control") != "private, no-store" {
+				t.Errorf("%s %s %s: %d %s, want %d", method, path, body, w.Code, w.Body, want)
+			}
+			for _, part := range has {
+				if !strings.Contains(w.Body.String(), part) {
+					t.Errorf("%s %s: %s isn't in %s", method, path, part, w.Body)
+				}
+			}
+		}
+		call(200, "GET", path+"?q=plans&folder=DELIVERY_FOLDER_INBOX&unread_only=true", "", made[0].ID)
+		call(200, "GET", one, "", "MAIL_AUTH_RESULT_SOFT_FAIL")
+		call(200, "PATCH", one, `{"expected_revision":"1","is_read":true,"folder":"DELIVERY_FOLDER_ARCHIVE","add_labels":["later"]}`, `"later"`, "DELIVERY_FOLDER_ARCHIVE")
+		call(409, "PATCH", one, `{"expected_revision":"1","is_read":false}`, "revision_conflict")
+		call(400, "PATCH", one, `{"expected_revision":"2","folder":"DELIVERY_FOLDER_SENT"}`, "invalid_request")
+		call(400, "PATCH", one, `{"expected_revision":"2","folder":"DELIVERY_FOLDER_UNSPECIFIED"}`, "invalid_request")
+		call(400, "PATCH", one, `{"expected_revision":"2","subject":"Other"}`, "invalid_request")
+		call(400, "GET", path+"?mailbox=x", "", "invalid_request")
+		call(200, "POST", link, "", "https://objects.example/objects/a", "expires_at")
+		auth[by].Read = false
+		call(404, "POST", link, "", "not_found")
+		call(404, "PATCH", one, `{"expected_revision":"2","is_read":false}`, "not_found")
+	})
+}
+
 // ---- Bodies
 
 func fromSpans(in []*uplinkv1.BodySpan) (out []domain.BodySpan, ok bool) {
