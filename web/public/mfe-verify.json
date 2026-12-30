@@ -146,6 +146,20 @@
             "role": "link",
             "name": "the order"
           }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "More actions"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "menuitem",
+            "name": "Move to trash"
+          }
         }
       ]
     },
@@ -220,17 +234,31 @@
           }
         },
         {
-          "action": "expect_visible",
+          "action": "click",
           "target": {
             "role": "button",
+            "name": "More actions"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "menuitem",
             "name": "Add file"
           }
         },
         {
           "action": "expect_visible",
           "target": {
-            "role": "button",
+            "role": "menuitem",
             "name": "Request review"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "menuitem",
+            "name": "Delete draft"
           }
         }
       ]
@@ -326,7 +354,14 @@
         {
           "action": "click",
           "target": {
-            "role": "tab",
+            "role": "button",
+            "name": "More settings"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "menuitem",
             "name": "Mailboxes"
           }
         },
@@ -340,7 +375,14 @@
         {
           "action": "click",
           "target": {
-            "role": "tab",
+            "role": "button",
+            "name": "More settings: Mailboxes"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "menuitem",
             "name": "Suppressions"
           }
         },

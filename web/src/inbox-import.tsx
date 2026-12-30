@@ -164,9 +164,9 @@ function Consent(props: { connection: string; first: Reviewed; onStarted: () => 
           [COPY.importMode, named(IMPORT_MODE, p().importMode)],
         ]}
       />
-      <void-actions>
+      <void-cluster>
         <MailboxBadges of={shown().mailbox} />
-      </void-actions>
+      </void-cluster>
       <Notice color="warning">{COPY.importScopeNotice}</Notice>
       <Show when={active(p().existingBinding) && p().importMode === Mode.NEW_ONLY}>
         <Notice color="warning">{COPY.importReplaceNewOnlyNotice}</Notice>

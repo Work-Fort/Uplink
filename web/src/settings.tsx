@@ -25,9 +25,9 @@ import { InboxImport } from './inbox-import';
 import { MailboxBadges, PickMailbox } from './mailboxes';
 import { useDesk } from './nav';
 import { createQuery } from './query';
-import { TABS, type Tab } from './route';
+import { TABS, TABS_IN_ROW, type Tab } from './route';
 import { Sending } from './sending';
-import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Notice, Search, Switch, Text, type List, type Option } from './ui';
+import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Menu, Notice, Search, Switch, Text, type List, type Option } from './ui';
 
 /** A list with a button that adds to it. Choosing a row opens it. */
 function Section<T extends { id: string }>(props: {
@@ -512,10 +512,10 @@ function Mailboxes() {
       columns={[COPY.name, COPY.type, COPY.addresses]}
       title={(m) => m.name}
       cells={(m) => [
-        <void-actions>
+        <void-cluster>
           <Show when={m.mailboxClass !== MailboxClass.AGENT}>{named(CLASS, m.mailboxClass)}</Show>
           <MailboxBadges of={m} />
-        </void-actions>,
+        </void-cluster>,
         m.addresses.join(', ') || COPY.none,
       ]}
       dialog={(item, close) => <MailboxDialog item={item} close={close} />}
@@ -558,18 +558,55 @@ export function Settings(props: {
   go: (tab: Tab) => void;
 }) {
   const tab = () => TABS.find((t) => t === props.tab && props.tabs.includes(t)) ?? props.tabs[0]!;
+  const row = () => props.tabs.slice(0, TABS_IN_ROW);
+  const more = () => props.tabs.slice(TABS_IN_ROW);
+  const wide = (el: HTMLElement) => {
+    el.style.gridColumn = '1 / -1';
+    el.style.minWidth = '0';
+  };
+  // The list of tabs may hold only tabs, so the menu is next to it, on the same line.
   return (
-    <void-tabs variant="underline" prop:value={tab()} ref={on<{ value: Tab }>('void-change', (d) => props.go(d.value))}>
-      <void-tabs-list>
-        <For each={props.tabs}>{(t) => <void-tabs-trigger value={t}>{COPY.tabs[t]}</void-tabs-trigger>}</For>
-      </void-tabs-list>
-      <For each={props.tabs}>
-        {(t) => (
-          <void-tabs-content value={t}>
-            <Show when={tab() === t}>{PANELS[t](props.sending)}</Show>
-          </void-tabs-content>
+    <div
+      ref={(el: HTMLElement) => {
+        el.style.display = 'grid';
+        el.style.gridTemplateColumns = 'minmax(0, max-content) auto 1fr';
+        el.style.alignItems = 'center';
+        el.style.gap = 'var(--void-gap-inside) var(--void-space-2)';
+      }}
+    >
+      <void-tabs
+        variant="underline"
+        prop:value={row().includes(tab()) ? tab() : ''}
+        ref={(el: HTMLElement) => {
+          el.style.display = 'contents';
+          on<{ value: Tab }>('void-change', (d) => props.go(d.value))(el);
+        }}
+      >
+        <void-tabs-list>
+          <For each={row()}>{(t) => <void-tabs-trigger value={t}>{COPY.tabs[t]}</void-tabs-trigger>}</For>
+        </void-tabs-list>
+        <For each={row()}>
+          {(t) => (
+            <void-tabs-content value={t} ref={wide}>
+              <Show when={tab() === t}>{PANELS[t](props.sending)}</Show>
+            </void-tabs-content>
+          )}
+        </For>
+      </void-tabs>
+      <div
+        ref={(el: HTMLElement) => {
+          el.style.gridArea = '1 / 2';
+        }}
+      >
+        <Menu label={COPY.moreSettings} current={tab()} items={more().map((t) => ({ value: t, label: COPY.tabs[t], run: () => props.go(t) }))} />
+      </div>
+      <Show when={more().find((t) => t === tab())} keyed>
+        {(t: Tab) => (
+          <section aria-label={COPY.tabs[t]} ref={wide}>
+            {PANELS[t](props.sending)}
+          </section>
         )}
-      </For>
-    </void-tabs>
+      </Show>
+    </div>
   );
 }

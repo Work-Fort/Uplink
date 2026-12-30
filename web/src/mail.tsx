@@ -21,7 +21,7 @@ import { inLine, showActor, showAddress, showAddresses, when } from './format';
 import { Link, useDesk } from './nav';
 import { createQuery } from './query';
 import { NEW, place, type View } from './route';
-import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Search, Trouble, useLive, type Color } from './ui';
+import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Menu, Search, Trouble, useLive, type Color, type MenuItem } from './ui';
 
 export const FOLDERS = {
   inbox: DeliveryFolder.INBOX,
@@ -62,13 +62,13 @@ function Badges(props: { of: Submission }) {
     return FAILURE[reasons.find((r) => FAILURE[r]) ?? SubmissionFailureReason.UNSPECIFIED];
   };
   return (
-    <void-actions>
+    <void-cluster>
       <StateBadge state={props.of.state} />
       <Provenance of={props.of} />
       <Show when={why()}>
         <Badge color="error">{why()!}</Badge>
       </Show>
-    </void-actions>
+    </void-cluster>
   );
 }
 
@@ -95,23 +95,25 @@ function Submissions(props: { mailbox: string }) {
   };
   return (
     <Show when={some()}>
-      <Choice
-        label={COPY.status}
-        value={String(state())}
-        options={[{ value: '0', label: NONE }, ...STATES]}
-        onChange={(v) => setState(Number(v) as SubmissionState)}
-      />
-      <ListTable list={list} label={COPY.status} empty={COPY.emptyFolder} columns={[COPY.recipients, COPY.status, COPY.date]}>
-        {(s) => (
-          <tr>
-            <td>{recipients(s)}</td>
-            <td>
-              <Badges of={s} />
-            </td>
-            <td>{when(s.createdAt)}</td>
-          </tr>
-        )}
-      </ListTable>
+      <void-stack>
+        <Choice
+          label={COPY.status}
+          value={String(state())}
+          options={[{ value: '0', label: COPY.allStatuses }, ...STATES]}
+          onChange={(v) => setState(Number(v) as SubmissionState)}
+        />
+        <ListTable list={list} label={COPY.status} empty={COPY.emptyFolder} columns={[COPY.recipients, COPY.status, COPY.date]}>
+          {(s) => (
+            <tr>
+              <td>{recipients(s)}</td>
+              <td>
+                <Badges of={s} />
+              </td>
+              <td>{when(s.createdAt)}</td>
+            </tr>
+          )}
+        </ListTable>
+      </void-stack>
     </Show>
   );
 }
@@ -127,46 +129,49 @@ export function Folder(props: { mailbox: string; view: FolderView }) {
   const sent = () => props.view === 'sent';
   const who = (d: DeliverySummary) => (d.direction === MailDirection.OUTBOUND ? showAddresses(d.to) || NONE : showAddress(d.from));
   const subject = (d: DeliverySummary) => inLine(d.subject).trim() || NONE;
+  const ifUnread = (d: DeliverySummary, text: string) => (d.isRead === false ? <strong>{text}</strong> : text);
   return (
-    <void-stack>
+    <void-stack gap="group">
       <Show when={sent()}>
         <Submissions mailbox={props.mailbox} />
       </Show>
-      <Search label={COPY.search} placeholder={COPY.search} value={q()} onSearch={setQ} />
-      <ListTable
-        list={list}
-        label={COPY.nav[props.view]}
-        empty={q() ? COPY.emptySearch : COPY.emptyFolder}
-        columns={[COPY.subject, sent() ? COPY.to : COPY.from, COPY.date]}
-      >
-        {(d) => (
-          <tr>
-            <td>
-              <Link to={place(props.view, { mailbox: props.mailbox, item: d.id })}>
-                <Show when={d.isRead === false} fallback={subject(d)}>
-                  <strong>{subject(d)}</strong>
-                </Show>
-              </Link>
-              <Show when={imported(d)}>
-                {' '}
-                <Badge color="info">{COPY.importedBadge}</Badge>
-              </Show>
-              <Show when={d.isStarred}>
-                {' '}
-                <span role="img" aria-label={COPY.star}>
-                  ★
-                </span>
-              </Show>
-              <Show when={d.attachmentCount > 0}>
-                {' '}
-                <Badge>{`${COPY.attachments} ${d.attachmentCount}`}</Badge>
-              </Show>
-            </td>
-            <td>{who(d)}</td>
-            <td>{when(sent() ? (d.sentAt ?? d.receivedAt) : d.receivedAt)}</td>
-          </tr>
-        )}
-      </ListTable>
+      <void-stack>
+        <Search label={COPY.search} placeholder={COPY.search} value={q()} onSearch={setQ} />
+        <ListTable
+          list={list}
+          label={COPY.nav[props.view]}
+          empty={q() ? COPY.emptySearch : COPY.emptyFolder}
+          columns={[COPY.subject, sent() ? COPY.to : COPY.from, COPY.date]}
+        >
+          {(d) => (
+            <tr>
+              <td>
+                <void-cluster>
+                  <Link to={place(props.view, { mailbox: props.mailbox, item: d.id })}>{ifUnread(d, subject(d))}</Link>
+                  <Show when={d.isRead === false}>
+                    <Badge color="info" filled>
+                      {COPY.unread}
+                    </Badge>
+                  </Show>
+                  <Show when={d.isStarred}>
+                    <span role="img" aria-label={COPY.starred}>
+                      ★
+                    </span>
+                  </Show>
+                  <Show when={imported(d)}>
+                    <Badge color="info">{COPY.importedBadge}</Badge>
+                  </Show>
+                  <Show when={d.attachmentCount > 0}>
+                    <Badge>{`${COPY.attachments} ${d.attachmentCount}`}</Badge>
+                  </Show>
+                </void-cluster>
+              </td>
+              <td>{ifUnread(d, who(d))}</td>
+              <td>{when(sent() ? (d.sentAt ?? d.receivedAt) : d.receivedAt)}</td>
+            </tr>
+          )}
+        </ListTable>
+      </void-stack>
     </void-stack>
   );
 }
@@ -218,6 +223,9 @@ export function Reader(props: { mailbox: string; view: FolderView; delivery: str
   };
   return (
     <void-stack>
+      <div>
+        <Link to={place(props.view, { mailbox: props.mailbox })}>{COPY.back}</Link>
+      </div>
       <Trouble answer={answer()} reload={reload} />
       <Show when={!answer().data && answer().loading}>
         <Loading />
@@ -226,81 +234,114 @@ export function Reader(props: { mailbox: string; view: FolderView; delivery: str
         {(shown) => {
           const d = () => shown();
           const inbound = () => d().direction === MailDirection.INBOUND;
+          const move = (folder: DeliveryFolder, label: string) => ({
+            value: String(folder),
+            label,
+            disabled: action.busy(),
+            run: () => void change(d(), { folder }),
+          });
+          // The first is a button of its own, the rest are in the menu.
+          const moves = () => [
+            ...(inbound() && d().folder !== DeliveryFolder.INBOX ? [move(DeliveryFolder.INBOX, COPY.toInbox)] : []),
+            ...(d().folder !== DeliveryFolder.ARCHIVE ? [move(DeliveryFolder.ARCHIVE, COPY.archive)] : []),
+          ];
+          const more = (): MenuItem[] => [
+            {
+              value: 'read',
+              label: d().isRead ? COPY.markUnread : COPY.markRead,
+              disabled: action.busy(),
+              run: () => void change(d(), { isRead: !d().isRead }),
+            },
+            {
+              value: 'star',
+              label: d().isStarred ? COPY.unstar : COPY.star,
+              disabled: action.busy(),
+              run: () => void change(d(), { isStarred: !d().isStarred }),
+            },
+            ...moves().slice(1),
+            ...(d().folder !== DeliveryFolder.TRASH ? [{ ...move(DeliveryFolder.TRASH, COPY.toTrash), destructive: true }] : []),
+          ];
           return (
             <>
-              <h2>{inLine(d().subject).trim() || NONE}</h2>
-              <Show when={imported(d())}>
-                <void-actions>
-                  <Badge color="info">{COPY.importedBadge}</Badge>
-                </void-actions>
-              </Show>
+              <void-stack gap="tight">
+                <h2>{inLine(d().subject).trim() || NONE}</h2>
+                <Show when={imported(d()) || !d().isRead || d().isStarred}>
+                  <void-cluster>
+                    <Show when={!d().isRead}>
+                      <Badge color="info" filled>
+                        {COPY.unread}
+                      </Badge>
+                    </Show>
+                    <Show when={d().isStarred}>
+                      <Badge>{COPY.starred}</Badge>
+                    </Show>
+                    <Show when={imported(d())}>
+                      <Badge color="info">{COPY.importedBadge}</Badge>
+                    </Show>
+                  </void-cluster>
+                </Show>
+              </void-stack>
               <void-actions>
                 <Show when={props.canDraft}>
                   <Button variant="filled" onPress={() => desk.go(place('drafts', { mailbox: props.mailbox, item: NEW, reply: d().id }))}>
                     {COPY.reply}
                   </Button>
                 </Show>
-                <Button disabled={action.busy()} onPress={() => void change(d(), { isRead: !d().isRead })}>
-                  {d().isRead ? COPY.markUnread : COPY.markRead}
-                </Button>
-                <Button disabled={action.busy()} onPress={() => void change(d(), { isStarred: !d().isStarred })}>
-                  {d().isStarred ? COPY.unstar : COPY.star}
-                </Button>
-                <Show when={d().folder !== DeliveryFolder.ARCHIVE}>
-                  <Button disabled={action.busy()} onPress={() => void change(d(), { folder: DeliveryFolder.ARCHIVE })}>
-                    {COPY.archive}
-                  </Button>
+                <Show when={moves()[0]}>
+                  {(first) => (
+                    <Button disabled={first().disabled} onPress={() => first().run()}>
+                      {first().label}
+                    </Button>
+                  )}
                 </Show>
-                <Show when={d().folder !== DeliveryFolder.TRASH}>
-                  <Button disabled={action.busy()} onPress={() => void change(d(), { folder: DeliveryFolder.TRASH })}>
-                    {COPY.toTrash}
-                  </Button>
-                </Show>
-                <Show when={inbound() && d().folder !== DeliveryFolder.INBOX}>
-                  <Button disabled={action.busy()} onPress={() => void change(d(), { folder: DeliveryFolder.INBOX })}>
-                    {COPY.toInbox}
-                  </Button>
-                </Show>
+                <Menu label={COPY.moreActions} items={more()} />
               </void-actions>
               <Failure error={action.error()} />
-              <Facts
-                of={[
-                  [COPY.from, showAddress(d().from)],
-                  [COPY.replyTo, showAddresses(d().replyTo)],
-                  [COPY.to, showAddresses(d().to)],
-                  [COPY.cc, showAddresses(d().cc)],
-                  [COPY.bcc, showAddresses(d().bcc)],
-                  inbound() ? [COPY.received, when(d().receivedAt)] : [COPY.nav.sent, when(d().sentAt)],
-                  ...(imported(d())
-                    ? ([
-                        [COPY.importedFrom, inLine(d().inboxImport?.accountLabel ?? '')],
-                        [COPY.importFolder, d().inboxImport?.protocol === InboxImportProtocol.IMAP ? inLine(d().inboxImport!.folder) : ''],
-                      ] as const)
-                    : []),
-                ]}
-              />
-              <Show when={!imported(d()) && d().authSignals}>
-                {(signals) => (
-                  <void-collapsible>
-                    <void-collapsible-trigger>{COPY.senderChecks}</void-collapsible-trigger>
-                    <void-collapsible-content>
-                      <Facts
-                        of={(['spf', 'dkim', 'dmarc'] as const).map((check) => [
-                          check.toUpperCase(),
-                          named(CHECK, signals()[check]),
-                        ])}
-                      />
-                    </void-collapsible-content>
-                  </void-collapsible>
-                )}
-              </Show>
-              <Show when={d().submissionId}>
-                <Outcome mailbox={props.mailbox} submission={d().submissionId} />
-              </Show>
-              <Show when={d().hasHtmlSource}>
-                <span data-void-type="caption">{COPY.plainText}</span>
-              </Show>
-              <Body text={d().bodyText} blocks={d().bodyBlocks} />
+              <void-card variant="bordered">
+                <void-card-body>
+                  <void-stack>
+                    <Facts
+                      of={[
+                        [COPY.from, showAddress(d().from)],
+                        [COPY.replyTo, showAddresses(d().replyTo)],
+                        [COPY.to, showAddresses(d().to)],
+                        [COPY.cc, showAddresses(d().cc)],
+                        [COPY.bcc, showAddresses(d().bcc)],
+                        inbound() ? [COPY.received, when(d().receivedAt)] : [COPY.nav.sent, when(d().sentAt)],
+                        ...(imported(d())
+                          ? ([
+                              [COPY.importedFrom, inLine(d().inboxImport?.accountLabel ?? '')],
+                              [COPY.importFolder, d().inboxImport?.protocol === InboxImportProtocol.IMAP ? inLine(d().inboxImport!.folder) : ''],
+                            ] as const)
+                          : []),
+                      ]}
+                    />
+                    <Show when={!imported(d()) && d().authSignals}>
+                      {(signals) => (
+                        <void-collapsible>
+                          <void-collapsible-trigger>{COPY.senderChecks}</void-collapsible-trigger>
+                          <void-collapsible-content>
+                            <Facts
+                              of={(['spf', 'dkim', 'dmarc'] as const).map((check) => [
+                                check.toUpperCase(),
+                                named(CHECK, signals()[check]),
+                              ])}
+                            />
+                          </void-collapsible-content>
+                        </void-collapsible>
+                      )}
+                    </Show>
+                    <Show when={d().submissionId}>
+                      <Outcome mailbox={props.mailbox} submission={d().submissionId} />
+                    </Show>
+                    <void-divider />
+                    <Show when={d().hasHtmlSource}>
+                      <span data-void-type="caption">{COPY.plainText}</span>
+                    </Show>
+                    <Body text={d().bodyText} blocks={d().bodyBlocks} />
+                  </void-stack>
+                </void-card-body>
+              </void-card>
               <Files files={d().attachments} link={(id) => desk.client.deliveryLink(props.mailbox, d().id, id)} />
             </>
           );

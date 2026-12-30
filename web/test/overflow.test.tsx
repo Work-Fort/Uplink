@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: Apache-2.0
+// Rows of at most four controls, and the menus with the rest. The real menus and
+// tabs are loaded here, so that they open and answer to keys. jsdom can't run the
+// fields and dialogs.
+import '@voidable/ui/components/button';
+import '@voidable/ui/components/dropdown-menu';
+import '@voidable/ui/components/tabs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount, unmount } from '../src/index';
+
+const files = import.meta.glob<any>('../public/**/*.json', { eager: true, import: 'default' });
+const read = (file: string) => files[`../public/${file}`];
+const declared = read('mfe-verify.json') as { fixtures: { path: string; status?: number; file: string }[] };
+const fixture = (file: string) => structuredClone(read(`mfe-verify/fixtures/${file}.json`));
+
+const BOX = '/mailboxes/mbx_support';
+const MESSAGE = `${BOX}/deliveries/dlv_order`;
+const DRAFT = `${BOX}/drafts/drf_mine`;
+const MOST = 4;
+
+let el: HTMLElement;
+let calls: { method: string; path: string; body: any }[];
+/** What a test answers instead of a fixture, by method and path: a body, or a status. */
+let instead: Record<string, unknown>;
+
+beforeEach(() => {
+  el = document.body.appendChild(document.createElement('div'));
+  calls = [];
+  instead = {};
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = url.slice('/v1'.length);
+    const method = init.method!;
+    calls.push({ method, path, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
+    const bare = path.split('?')[0]!;
+    const known = declared.fixtures.find((f) => f.path === url) ?? declared.fixtures.find((f) => f.path === `/v1${bare}`);
+    const said = instead[`${method} ${bare}`];
+    if (typeof said === 'number') return new Response(said === 204 ? null : JSON.stringify({ status: said, code: 'refused' }), { status: said });
+    if (said) return new Response(JSON.stringify(said));
+    if (method !== 'GET' || !known) return new Response(JSON.stringify({ status: 404, code: 'not_found' }), { status: 404 });
+    return new Response(JSON.stringify(read(`mfe-verify/fixtures/${known.file}`)), { status: known.status ?? 200 });
+  });
+});
+
+afterEach(() => {
+  unmount(el);
+  el.remove();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+/** Shows an address, once what the caller may do is known too. */
+async function open(route: string, ready: string) {
+  unmount(el);
+  mount(el, { apiBase: '', connected: true, route: `/uplink${route}` });
+  await vi.waitFor(() => {
+    expect(el.querySelector(ready), ready).not.toBeNull();
+    expect(menu('More views')).toBeDefined();
+  });
+  await settle();
+}
+const settle = () => new Promise((done) => setTimeout(done, 50));
+
+const name = (e: Element) => e.getAttribute('aria-label') ?? e.textContent!.trim();
+const trigger = (label: string) =>
+  [...el.querySelectorAll<HTMLElement>('void-dropdown-menu-trigger > void-button')].find((b) => name(b) === label || name(b).startsWith(`${label}: `));
+const menu = (label: string) => trigger(label)?.closest('void-dropdown-menu') as (HTMLElement & { open: boolean }) | undefined;
+const items = (label: string) => [...menu(label)!.querySelectorAll<HTMLElement>('void-dropdown-menu-item')];
+const labels = (label: string) => items(label).map((i) => i.textContent!.trim());
+const key = (on: Element, k: string) => on.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, composed: true }));
+
+/** Opens a menu and chooses an item, as a mouse does. */
+async function click(label: string, item: string) {
+  trigger(label)!.click();
+  await vi.waitFor(() => expect(menu(label)!.open).toBe(true));
+  items(label).find((i) => i.textContent!.trim() === item)!.click();
+  await settle();
+}
+/** The same with keys alone. */
+async function type(label: string, item: string) {
+  trigger(label)!.focus();
+  key(trigger(label)!, 'ArrowDown');
+  await vi.waitFor(() => expect(items(label)[0]).toBe(document.activeElement));
+  for (let i = 0; document.activeElement!.textContent!.trim() !== item; i++) {
+    expect(i, `${item} is in the menu`).toBeLessThan(items(label).length);
+    key(document.activeElement!, 'ArrowDown');
+    await settle();
+  }
+  key(document.activeElement!, 'Enter');
+  await settle();
+}
+
+const CONTROLS = 'void-button, a, select, void-input, void-tabs-trigger, void-switch, void-checkbox';
+/** What can be pressed in a row while its menus are closed. */
+const controls = (row: Element) => [...row.querySelectorAll(CONTROLS)].filter((c) => !c.closest('void-dropdown-menu-content'));
+const rows = () => [...el.querySelectorAll('void-actions, void-dialog-actions, void-alert-actions, nav, void-nav-links, void-tabs-list')];
+/** The row of tabs with the menu next to it. */
+const tabRow = () => [...controls(el.querySelector('void-tabs-list')!), trigger('More settings')!];
+const texts = (of: Element[]) => of.map((e) => e.textContent!.trim());
+const primary = () => texts([...trigger('More actions')!.closest('void-actions')!.querySelectorAll('void-button')]);
+const patches = () => calls.filter((c) => c.method === 'PATCH').map((c) => c.body);
+const place = () => window.location.pathname + window.location.search;
+
+const narrow = () => {
+  expect(rows().length).toBeGreaterThan(0);
+  for (const row of rows()) expect(controls(row).length, row.outerHTML).toBeLessThanOrEqual(MOST);
+};
+
+it('max four controls per action row across views', async () => {
+  await open(`${BOX}/inbox/dlv_order`, 'h2');
+  narrow();
+  expect(primary()).toEqual(['Reply', 'Archive', '⋯']);
+  expect(name(trigger('More actions')!)).toBe('More actions');
+  expect(texts(controls(el.querySelector('nav')!))).toEqual(['Inbox', 'Sent', 'Drafts', '⋯']);
+  expect(name(trigger('More views')!)).toBe('More views');
+
+  await open(`${BOX}/drafts/drf_mine`, 'void-textarea');
+  narrow();
+  expect(primary()).toEqual(['Send message', 'Save draft', '⋯']);
+  expect(trigger('More actions')).toBeDefined();
+
+  for (const tab of ['providers', 'domains', 'senders', 'mailboxes', 'suppressions', 'sending']) {
+    await open(`/settings?tab=${tab}`, 'table');
+    narrow();
+    expect(texts(tabRow().slice(0, -1))).toEqual(['Providers', 'Domains']);
+    expect(trigger('More settings')).toBeDefined();
+  }
+  for (const [route, ready] of [['/quarantine', 'table'], [`${BOX}/sent`, 'table'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
+    await open(route, ready);
+    narrow();
+  }
+});
+
+describe('reader overflow menu actions remain reachable', () => {
+  const show = (more: object = {}) => {
+    instead[`GET ${MESSAGE}`] = { ...fixture('delivery'), ...more };
+    instead[`PATCH ${MESSAGE}`] = fixture('delivery');
+    return open(`${BOX}/inbox/dlv_order`, 'h2');
+  };
+
+  it.each([
+    ['a click', click],
+    ['keys', type],
+  ])('with %s', async (_, choose) => {
+    await show({ is_read: false, is_starred: false });
+    expect(labels('More actions')).toEqual(['Mark read', 'Star', 'Move to trash']);
+    await choose('More actions', 'Mark read');
+    await choose('More actions', 'Star');
+    expect(patches()).toEqual([
+      { expected_revision: '1', is_read: true },
+      { expected_revision: '1', is_starred: true },
+    ]);
+    await choose('More actions', 'Move to trash');
+    expect(patches().at(-1)).toEqual({ expected_revision: '1', folder: 'DELIVERY_FOLDER_TRASH' });
+    expect(place()).toBe(`/uplink${BOX}/inbox`);
+  });
+
+  it('with the opposite of what it is already', async () => {
+    await show({ is_read: true, is_starred: true });
+    expect(labels('More actions')).toEqual(['Mark unread', 'Unstar', 'Move to trash']);
+    await click('More actions', 'Mark unread');
+    await click('More actions', 'Unstar');
+    expect(patches()).toEqual([
+      { expected_revision: '1', is_read: false },
+      { expected_revision: '1', is_starred: false },
+    ]);
+  });
+
+  it.each([
+    ['INBOX', 'INBOUND', 'Archive', ['Move to trash']],
+    ['ARCHIVE', 'INBOUND', 'Move to inbox', ['Move to trash']],
+    ['TRASH', 'INBOUND', 'Move to inbox', ['Archive']],
+    ['SENT', 'OUTBOUND', 'Archive', ['Move to trash']],
+    ['ARCHIVE', 'OUTBOUND', undefined, ['Move to trash']],
+  ])('from %s when it is %s', async (folder, direction, first, rest) => {
+    await show({ folder: `DELIVERY_FOLDER_${folder}`, direction: `MAIL_DIRECTION_${direction}` });
+    expect(primary()).toEqual(['Reply', ...(first ? [first] : []), '⋯']);
+    expect(labels('More actions').slice(2)).toEqual(rest);
+    const last = items('More actions').at(-1) as HTMLElement & { destructive: boolean };
+    expect(last.destructive).toBe(folder !== 'TRASH');
+    if (folder !== 'TRASH') return;
+    await click('More actions', 'Archive');
+    expect(patches()).toEqual([{ expected_revision: '1', folder: 'DELIVERY_FOLDER_ARCHIVE' }]);
+  });
+});
+
+describe('draft editor overflow menu actions remain reachable', () => {
+  const show = (more: object = {}) => {
+    instead[`GET ${DRAFT}`] = { ...fixture('draft-editing'), ...more };
+    instead[`POST ${DRAFT}/request-review`] = { ...fixture('draft-editing'), revision: '3', status: 'DRAFT_STATUS_PENDING_REVIEW' };
+    instead[`DELETE ${DRAFT}`] = 204;
+    return open(`${BOX}/drafts/drf_mine`, 'void-textarea');
+  };
+
+  it.each([
+    ['a click', click],
+    ['keys', type],
+  ])('with %s, when a person wrote it', async (_, choose) => {
+    await show();
+    expect(primary()).toEqual(['Send message', 'Save draft', '⋯']);
+    expect(labels('More actions')).toEqual(['Add file', 'Request review', 'Delete draft']);
+    expect((items('More actions').at(-1) as any).destructive).toBe(true);
+    const picker = vi.spyOn(el.querySelector<HTMLInputElement>('input[type="file"]')!, 'click').mockImplementation(() => {});
+    await choose('More actions', 'Add file');
+    expect(picker).toHaveBeenCalledOnce();
+    await choose('More actions', 'Delete draft');
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0); // it asks first
+    el.querySelector('void-dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
+    await show();
+    await choose('More actions', 'Request review');
+    expect(calls.filter((c) => c.path.endsWith('/request-review'))).toHaveLength(1);
+    expect(place()).toBe(`/uplink${BOX}/review`);
+  });
+
+  it('when an agent wrote it', async () => {
+    await show({ author: { kind: 'agent', id: 'agt_helper' } });
+    expect(primary()).toEqual(['Request review', 'Save draft', '⋯']);
+    expect(labels('More actions')).toEqual(['Add file', 'Delete draft']);
+    await click('More actions', 'Delete draft');
+    expect(el.querySelector('void-dialog-title')!.textContent).toBe('Delete draft');
+  });
+
+  it('when it is not saved yet', async () => {
+    await open(`${BOX}/drafts/new`, 'void-textarea');
+    expect(labels('More actions')).toEqual(['Add file', 'Request review']);
+  });
+});
+
+describe('secondary nav and settings views remain reachable via overflow menu', () => {
+  it.each([
+    ['a click', click],
+    ['keys', type],
+  ])('with %s', async (_, choose) => {
+    await open(`${BOX}/inbox`, 'table');
+    expect(labels('More views')).toEqual(['Review', 'Archive', 'Trash', 'Quarantine', 'Settings']);
+    for (const [label, path] of [
+      ['Review', `${BOX}/review`],
+      ['Archive', `${BOX}/archive`],
+      ['Trash', `${BOX}/trash`],
+      ['Quarantine', '/quarantine'],
+      ['Settings', '/settings'],
+    ] as const) {
+      await choose('More views', label);
+      expect(place()).toBe(`/uplink${path}`);
+      // Which one it is can be seen without opening the menu.
+      expect([texts([trigger('More views')!]), name(trigger('More views')!)]).toEqual([[`${label} ⋯`], `More views: ${label}`]);
+      expect(texts(items('More views').filter((i) => i.getAttribute('aria-current') === 'page'))).toEqual([label]);
+      expect(el.querySelector('nav a[aria-current]')).toBeNull();
+    }
+    expect(labels('More settings')).toEqual(['Senders', 'Mailboxes', 'Suppressions', 'Agent sending']);
+    for (const [label, tab, add] of [
+      ['Senders', 'senders', 'Add sender'],
+      ['Mailboxes', 'mailboxes', 'Add mailbox'],
+      ['Suppressions', 'suppressions', 'Add suppression'],
+      ['Agent sending', 'sending', 'Allow agent sending'],
+    ] as const) {
+      await choose('More settings', label);
+      expect(place()).toBe(`/uplink/settings?tab=${tab}`);
+      expect(name(trigger('More settings')!)).toBe(`More settings: ${label}`);
+      expect(texts([...el.querySelectorAll(`section[aria-label="${label}"] void-button`)])).toContain(add);
+      expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')).toBeNull();
+    }
+    el.querySelector<HTMLElement>('void-tabs-trigger[value="domains"]')!.click();
+    await settle();
+    expect(place()).toBe('/uplink/settings?tab=domains');
+    expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')!.textContent).toBe('Domains');
+    expect(texts([...el.querySelectorAll('void-tabs-content void-button')])).toContain('Add domain');
+    expect(name(trigger('More settings')!)).toBe('More settings');
+    el.querySelector<HTMLElement>('nav a')!.click();
+    await settle();
+    expect(name(trigger('More views')!)).toBe('More views');
+  });
+
+  it('only for those who may use them', async () => {
+    instead = { 'GET /providers': 403, 'GET /quarantine': 403, 'GET /mailboxes/mbx_helper/send-authorizations': 403 };
+    await open(`${BOX}/inbox`, 'table');
+    expect(labels('More views')).toEqual(['Review', 'Archive', 'Trash']);
+    delete instead['GET /mailboxes/mbx_helper/send-authorizations'];
+    await open('/settings?tab=providers', 'void-tabs-trigger');
+    expect(labels('More views')).toEqual(['Review', 'Archive', 'Trash', 'Settings']);
+    expect(texts([...el.querySelectorAll('void-tabs-trigger')])).toEqual(['Agent sending']);
+    expect(trigger('More settings')).toBeUndefined();
+  });
+});
+
+it('shows every status of sent mail by default, and says what is unread or starred', async () => {
+  await open(`${BOX}/sent`, 'table');
+  const all = [...el.querySelectorAll('option')].find((o) => o.value === '0')!;
+  expect([all.textContent, all.selected]).toEqual(['All statuses', true]);
+  await open(`${BOX}/inbox`, 'table');
+  const [unread, seen] = el.querySelectorAll('tbody tr');
+  expect(texts([...unread!.querySelectorAll('void-badge')])).toContain('Unread');
+  expect(unread!.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe('Starred');
+  expect(seen!.textContent).not.toContain('Unread');
+  expect(seen!.querySelector('[role="img"], strong')).toBeNull();
+});
