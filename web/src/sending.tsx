@@ -250,7 +250,7 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
       <Text label={COPY.replyTo} required value={f().replyTo ?? replyToOf(f())} onInput={form.set('replyTo')} onChange={(v) => form.set('replyTo')(canonical(v))} />
       <Choice label={COPY.recipients} value={String(f().sendTo)} options={RECIPIENTS} onChange={(v) => form.set('sendTo')(Number(v))} />
       <Show when={f().sendTo === SendTo.ALLOWLIST}>
-        <void-field label={COPY.approvedAddresses} helper={COPY.addressHelp} required>
+        <void-field label={COPY.approvedAddresses} required>
           <void-textarea
             autosize
             rows={3}
@@ -265,6 +265,7 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
               on<{ value: string }>('void-change', (d) => form.set('allowed')(canonicalList(d.value).join('\n')))(el);
             }}
           />
+          <void-field-helper>{COPY.addressHelp}</void-field-helper>
         </void-field>
       </Show>
       <Choice label={COPY.sendingLimits} value={String(f().limit)} options={LIMITS} onChange={(v) => form.set('limit')(Number(v))} />

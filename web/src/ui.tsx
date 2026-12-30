@@ -50,7 +50,7 @@ export function Text(props: {
   disabled?: boolean;
 }) {
   return (
-    <void-field label={props.label} helper={props.helper} required={props.required}>
+    <void-field label={props.label} required={props.required}>
       <void-input
         type={props.type ?? 'text'}
         autocomplete="off"
@@ -63,6 +63,9 @@ export function Text(props: {
           on<{ value: string }>('void-change', (d) => props.onChange?.(d.value))(el);
         }}
       />
+      <Show when={props.helper}>
+        <void-field-helper>{props.helper}</void-field-helper>
+      </Show>
     </void-field>
   );
 }
