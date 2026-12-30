@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package resend
+// Package mailmime reads raw messages (RFC 5322 and MIME) for the adapters that
+// receive mail, within limits.
+package mailmime
 
 import (
 	"bytes"
@@ -11,6 +13,7 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html/charset"
@@ -27,7 +30,10 @@ const (
 	maxText    = 2 << 20  // of a body
 )
 
-var errMIME = errors.New("the message is malformed or over a limit")
+// ErrMIME is a message that can't be read within the limits.
+var ErrMIME = errors.New("the message is malformed or over a limit")
+
+var messageID = regexp.MustCompile(`^<[^<>\s]{1,900}>$`)
 
 var words = &mime.WordDecoder{CharsetReader: charset.NewReaderLabel}
 
@@ -73,11 +79,11 @@ type walker struct {
 // header is what mail and parts have in common.
 type header interface{ Get(string) string }
 
-// parse fills m from the raw message. It fails with errMIME.
-func parse(raw []byte, m *domain.InboundMessage) error {
+// Parse fills m from the raw message. It fails with ErrMIME.
+func Parse(raw []byte, m *domain.InboundMessage) error {
 	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
-		return errMIME
+		return ErrMIME
 	}
 	h, c := msg.Header, &m.Content
 	if from := addresses(h, "From"); len(from) > 0 {
@@ -95,7 +101,7 @@ func parse(raw []byte, m *domain.InboundMessage) error {
 	}
 	w := &walker{m: m}
 	if err := w.part(h, msg.Body, 0); err != nil {
-		return errMIME
+		return ErrMIME
 	}
 	c.BodyText, m.HTML = w.text.String(), w.html.String()
 	return nil
@@ -103,7 +109,7 @@ func parse(raw []byte, m *domain.InboundMessage) error {
 
 func (w *walker) part(h header, body io.Reader, depth int) error {
 	if w.parts++; w.parts > maxParts {
-		return errMIME
+		return ErrMIME
 	}
 	kind, params, err := mime.ParseMediaType(h.Get("Content-Type"))
 	if h.Get("Content-Type") == "" {
@@ -113,7 +119,7 @@ func (w *walker) part(h header, body io.Reader, depth int) error {
 	}
 	if strings.HasPrefix(kind, "multipart/") {
 		if depth++; depth > maxDepth || params["boundary"] == "" {
-			return errMIME
+			return ErrMIME
 		}
 		r := multipart.NewReader(body, params["boundary"])
 		for {
@@ -148,13 +154,13 @@ func (w *walker) part(h header, body io.Reader, depth int) error {
 		}
 		text := unicode(data, params["charset"])
 		if into.Len()+len(text) > maxText {
-			return errMIME
+			return ErrMIME
 		}
 		into.WriteString(text) // never fails
 		return nil
 	}
 	if len(w.m.Files) == maxAttach || len(data) > domain.MaxFileBytes {
-		return errMIME
+		return ErrMIME
 	}
 	if name = decoded(name); name == "" {
 		name = "attachment"
@@ -174,7 +180,11 @@ func (w *walker) decode(h header, r io.Reader) ([]byte, error) {
 	case "quoted-printable":
 		r = quotedprintable.NewReader(r)
 	}
-	data, err := readAll(r, int64(maxDecoded-w.decoded))
+	most := maxDecoded - w.decoded
+	data, err := io.ReadAll(io.LimitReader(r, int64(most)+1))
+	if err == nil && len(data) > most {
+		err = ErrMIME
+	}
 	w.decoded += len(data)
 	return data, err
 }

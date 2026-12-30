@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
@@ -16,12 +17,16 @@ const (
 	// webhookSecret after a credential_ref names the signing secrets of the
 	// connection's webhook endpoints.
 	webhookSecret = ".webhook"
-	webhookBatch  = 20
-	webhookLease  = 5 * time.Minute
+	// maxWebhook bounds the events of most adapters, which have metadata only.
+	maxWebhook   = 512 << 10
+	webhookBatch = 20
+	webhookLease = 5 * time.Minute
 	// fetchTimeout is well below the lease, and enough for a large message.
 	fetchTimeout = 2 * time.Minute
 	// fetchFor is how long Uplink goes on asking for a message that it was told of.
 	fetchFor = 72 * time.Hour
+	// confirmFor is how long Uplink tries to confirm a subscription.
+	confirmFor = 72 * time.Hour
 	// unknownFor is how long an event may be about a message that Uplink doesn't
 	// know yet: until every repeat of a call without an answer is over.
 	unknownFor = 26 * time.Hour
@@ -32,10 +37,17 @@ type ConnectionReader interface {
 	Connection(ctx context.Context, id string) (domain.ProviderConnection, error)
 }
 
+// EnvelopeStore keeps which domains have a proven envelope.
+type EnvelopeStore interface {
+	DomainNamed(ctx context.Context, name string) (domain.MailDomain, error)
+	UpdateDomain(ctx context.Context, id string, next func(domain.MailDomain) (domain.MailDomain, error)) (domain.MailDomain, error)
+}
+
 // Webhooks takes the events of providers, and processes them later.
 type Webhooks struct {
 	connections ConnectionReader
 	store       domain.WebhookStore
+	domains     EnvelopeStore
 	adapters    domain.ProviderRegistry
 	secrets     domain.SecretResolver
 	in          *Inbound
@@ -45,14 +57,14 @@ type Webhooks struct {
 }
 
 // NewWebhooks returns a Webhooks.
-func NewWebhooks(connections ConnectionReader, store domain.WebhookStore, adapters domain.ProviderRegistry, secrets domain.SecretResolver, in *Inbound, out *Dispatcher, now func() time.Time) *Webhooks {
-	return &Webhooks{connections, store, adapters, secrets, in, out, now, make(chan struct{}, 1)}
+func NewWebhooks(connections ConnectionReader, store domain.WebhookStore, domains EnvelopeStore, adapters domain.ProviderRegistry, secrets domain.SecretResolver, in *Inbound, out *Dispatcher, now func() time.Time) *Webhooks {
+	return &Webhooks{connections, store, domains, adapters, secrets, in, out, now, make(chan struct{}, 1)}
 }
 
 // Accept verifies a call and stores its event. When it returns nil the event is
 // safe. Which connection it is for follows from the route alone. An unknown
-// connection is refused as a wrong signature is.
-func (h *Webhooks) Accept(ctx context.Context, connectionID string, headers map[string][]string, body []byte) error {
+// connection is refused as a wrong signature is, before any of the body is read.
+func (h *Webhooks) Accept(ctx context.Context, connectionID string, headers map[string][]string, r io.Reader) error {
 	c, err := h.connections.Connection(ctx, connectionID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.ErrUnauthenticated
@@ -63,12 +75,30 @@ func (h *Webhooks) Accept(ctx context.Context, connectionID string, headers map[
 	if !ok {
 		return domain.ErrUnauthenticated
 	}
-	secret, err := h.secrets.Resolve(ctx, c.CredentialRef+webhookSecret)
+	var options domain.WebhookOptions
+	if o, ok := reader.(domain.WebhookOptioner); ok {
+		options = o.WebhookOptions()
+	}
+	limit, ref := int64(maxWebhook), c.CredentialRef+webhookSecret
+	if options.MaxBytes > 0 {
+		limit = options.MaxBytes
+	}
+	if options.SameCredential {
+		ref = c.CredentialRef
+	}
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return domain.ErrUnavailable // a call that was cut off can come again
+	}
+	if int64(len(body)) > limit {
+		return domain.Invalid("body", "it is too large")
+	}
+	secret, err := h.secrets.Resolve(ctx, ref)
 	if err != nil {
 		return h.unavailable(connectionID, "the signing secret can't be read")
 	}
 	now := h.now()
-	event, err := reader.ReadWebhook(secret, domain.Webhook{Headers: headers, Body: body, Now: now})
+	event, err := reader.ReadWebhook(ctx, secret, domain.Webhook{Headers: headers, Body: body, Now: now})
 	if err != nil {
 		return err
 	}
@@ -78,9 +108,45 @@ func (h *Webhooks) Accept(ctx context.Context, connectionID string, headers map[
 	if _, err := h.store.SaveWebhook(ctx, domain.StoredWebhook{ConnectionID: c.ID, WebhookEvent: event, ReceivedAt: now}); err != nil {
 		return h.unavailable(connectionID, "the event can't be stored")
 	}
+	if err := h.observe(ctx, c, event.Envelope); err != nil {
+		// The event is safe, and the next one proves the same.
+		slog.Error("a proven envelope could not be recorded", "connection_id", connectionID)
+	}
 	select {
 	case h.wake <- struct{}{}:
 	default:
+	}
+	return nil
+}
+
+// observe records for the domains of a signed envelope that this connection shows
+// the real recipients. The next check of a domain can then verify it.
+func (h *Webhooks) observe(ctx context.Context, c domain.ProviderConnection, envelope []string) error {
+	for _, raw := range envelope {
+		_, name, err := domain.NormalizeAddress("recipient", raw)
+		if err != nil {
+			continue
+		}
+		d, err := h.domains.DomainNamed(ctx, name)
+		if errors.Is(err, domain.ErrNotFound) || err == nil && (d.Inbound.ConnectionID != c.ID || d.Inbound.EnvelopeProven) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		// The evidence is for the credential that verified it. If that is still the
+		// one after the binding was read, it is for this revision of the binding.
+		now, err := h.connections.Connection(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if now.CredentialRef != c.CredentialRef {
+			continue
+		}
+		if _, err := h.domains.UpdateDomain(ctx, d.ID, func(at domain.MailDomain) (domain.MailDomain, error) {
+			return at.EnvelopeObserved(c.ID, d.Inbound.Revision), nil
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -138,6 +204,10 @@ func (h *Webhooks) one(ctx context.Context, e domain.StoredWebhook) error {
 		if handler, ok := adapter.(domain.DeliveryEventHandler); ok {
 			done, err = h.delivery(ctx, c, handler, e)
 		}
+	case domain.WebhookConfirm:
+		if handler, ok := adapter.(domain.WebhookConfirmer); ok {
+			err = h.confirm(ctx, c, handler, e)
+		}
 	}
 	var throttled *domain.ThrottledError
 	switch {
@@ -179,6 +249,25 @@ func (h *Webhooks) inbound(ctx context.Context, c domain.ProviderConnection, han
 		m.Unreadable = true
 	}
 	return h.in.Receive(ctx, c.ID, m)
+}
+
+var errConfirm = errors.New("the provider did not take a confirmation")
+
+func (h *Webhooks) confirm(ctx context.Context, c domain.ProviderConnection, handler domain.WebhookConfirmer, e domain.StoredWebhook) error {
+	secret, err := h.secrets.Resolve(ctx, c.CredentialRef)
+	if err != nil {
+		return err
+	}
+	limited, cancel := context.WithTimeout(ctx, verifyTimeout)
+	defer cancel()
+	if handler.ConfirmWebhook(limited, domain.Account{ConnectionID: c.ID, Credential: secret}, e.Payload) == nil {
+		return nil
+	}
+	if h.now().Sub(e.ReceivedAt) < confirmFor {
+		return errConfirm
+	}
+	slog.Error("a subscription for webhooks was not confirmed in time", "connection_id", c.ID)
+	return nil
 }
 
 func (h *Webhooks) delivery(ctx context.Context, c domain.ProviderConnection, handler domain.DeliveryEventHandler, e domain.StoredWebhook) (done bool, err error) {

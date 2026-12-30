@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,12 +14,19 @@ import (
 	"time"
 
 	"github.com/Work-Fort/Uplink/internal/domain"
+	"github.com/Work-Fort/Uplink/internal/infra/cfworker"
+	"github.com/Work-Fort/Uplink/internal/infra/cfworkertest"
 	"github.com/Work-Fort/Uplink/internal/infra/resend"
 	"github.com/Work-Fort/Uplink/internal/infra/resendtest"
+	"github.com/Work-Fort/Uplink/internal/infra/ses"
+	"github.com/Work-Fort/Uplink/internal/infra/sestest"
 )
 
 // provider stands for Resend in every test here, so that none calls the real one.
 var provider *resendtest.Server
+
+// aws stands for Amazon.
+var aws = sestest.New()
 
 // adapterFor is the real adapter, for a small Resend.
 func adapterFor(s *resendtest.Server) *resend.Adapter {
@@ -26,7 +35,13 @@ func adapterFor(s *resendtest.Server) *resend.Adapter {
 
 func TestMain(m *testing.M) {
 	provider = resendtest.New()
-	adapters = domain.ProviderRegistry{domain.AdapterResend: adapterFor(provider)}
+	adapters = domain.ProviderRegistry{
+		domain.AdapterResend: adapterFor(provider),
+		domain.AdapterSES:    ses.New(ses.Config{Transport: aws, LookupTXT: func(context.Context, string) ([]string, error) { return nil, nil }}),
+		domain.AdapterCloudflare: cfworker.New(cfworker.Config{LookupMX: func(context.Context, string) ([]*net.MX, error) {
+			return []*net.MX{{Host: "route1.mx.cloudflare.net.", Pref: 1}}, nil
+		}}),
+	}
 	code := m.Run()
 	provider.Close()
 	os.Exit(code)
@@ -103,6 +118,72 @@ func TestWebhookRoutes(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		if list := items(); len(list) != 1 || list[0].(obj)["reason"] != "QUARANTINE_REASON_ENVELOPE_UNPROVEN" || list[0].(obj)["connection_id"] != id {
 			d.Errorf("%v", list)
+		}
+	})
+}
+
+// The whole way: out through SES, and in through a Worker.
+func TestSESAndWorker(t *testing.T) {
+	each(t, func(d *daemon) {
+		d.withFiles()
+		secret := cfworkertest.Secret(d.cfg.DB)
+		connect := func(kind, ref, value string) string {
+			must(d.T, os.WriteFile(filepath.Join(d.cfg.SecretsDir, ref), []byte(value+"\n"), 0o600))
+			return d.admin("201", "POST", "/v1/providers", obj{"name": ref, "adapter_kind": "PROVIDER_ADAPTER_KIND_" + kind, "credential_ref": ref, "enabled": true})["id"].(string)
+		}
+		out, in := connect("AMAZON_SES", "ses-main", sestest.Credential(nil)), connect("CLOUDFLARE_EMAIL_WORKER", "cf-main", secret)
+		dom := d.admin("201", "POST", "/v1/domains", obj{"domain": "example.com", "outbound_connection_id": out, "inbound_connection_id": in})
+		box := d.admin("201", "POST", "/v1/mailboxes", obj{"name": "Team", "mailbox_class": "MAILBOX_CLASS_HUMAN", "addresses": []string{"team@example.com"}})["id"].(string)
+		d.allow("reader", box, "uplink:mailbox:read")
+		verify := func(direction string) string {
+			now := d.admin("200", "GET", "/v1/domains/"+dom["id"].(string), nil)
+			got := d.admin("200", "POST", "/v1/domains/"+dom["id"].(string)+"/verify", obj{"direction": "MAIL_DIRECTION_" + direction, "expected_revision": now["revision"]})
+			return got[strings.ToLower(direction)+"_verification"].(obj)["status"].(string)
+		}
+		if got := verify("OUTBOUND"); got != "DOMAIN_VERIFICATION_STATUS_PENDING" {
+			d.Error(got)
+		}
+
+		// Larger than the limit of other requests.
+		raw := append([]byte("From: kim@example.org\r\nTo: outsider@example.net\r\nSubject: Hidden copy\r\n\r\n"), bytes.Repeat([]byte("line\r\n"), 200<<10)...)
+		send := func(id string) int {
+			return d.webhook("/v1/webhooks/inbound/"+in, cfworkertest.Sign(secret, id, time.Now(), "kim@example.org", "team@example.com", raw), raw)
+		}
+		if got := send("event-0000000000000001"); got != 200 {
+			d.Fatal(got)
+		}
+		if got := verify("INBOUND"); got != "DOMAIN_VERIFICATION_STATUS_VERIFIED" {
+			d.Error(got)
+		}
+		for range 2 {
+			if got := send("event-0000000000000002"); got != 200 {
+				d.Error(got)
+			}
+		}
+		found := func() []any {
+			list, _ := d.as("reader", "200", "GET", "/v1/mailboxes/"+box+"/deliveries", nil)["deliveries"].([]any)
+			return list
+		}
+		for deadline := time.Now().Add(15 * time.Second); len(found()) == 0; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				d.Fatal("the mail doesn't arrive")
+			}
+		}
+
+		body := aws.Sign(sestest.Notification("m-1", time.Now(), "Successfully validated SNS topic"))
+		for name, c := range map[string]struct {
+			path string
+			body []byte
+			want int
+		}{
+			"signed":             {out, body, 200},
+			"forged":             {out, sestest.New().Sign(sestest.Notification("m-2", time.Now(), "x")), 401},
+			"to the Worker's":    {in, body, 401},
+			"larger than events": {out, bytes.Repeat([]byte(" "), 600<<10), 400},
+		} {
+			if got := d.webhook("/v1/webhooks/delivery/"+c.path, nil, c.body); got != c.want {
+				d.Errorf("%s: %d, want %d", name, got, c.want)
+			}
 		}
 	})
 }

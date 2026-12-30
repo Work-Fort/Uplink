@@ -275,7 +275,9 @@ type WebhookKind string
 const (
 	WebhookInbound  WebhookKind = "INBOUND"
 	WebhookDelivery WebhookKind = "DELIVERY"
-	WebhookOther    WebhookKind = "OTHER"
+	// WebhookConfirm is a provider that asks whether to send events here.
+	WebhookConfirm WebhookKind = "CONFIRM"
+	WebhookOther   WebhookKind = "OTHER"
 )
 
 // WebhookEvent is a verified event. Payload is what the adapter needs of it
@@ -284,6 +286,9 @@ type WebhookEvent struct {
 	ID      string
 	Kind    WebhookKind
 	Payload []byte
+	// Envelope has the recipients of the SMTP envelope when the provider signed
+	// them with the event. It isn't stored.
+	Envelope []string
 }
 
 // WebhookReader verifies webhooks. What an event is follows from its body, and
@@ -292,8 +297,30 @@ type WebhookReader interface {
 	EmailProvider
 	// ReadWebhook checks the signature over the raw bytes with the endpoint's
 	// secret, and then its age, before it parses anything. It fails with
-	// ErrUnauthenticated when either is wrong.
-	ReadWebhook(secret Secret, w Webhook) (WebhookEvent, error)
+	// ErrUnauthenticated when either is wrong, and with ErrUnavailable when that
+	// can't be known now.
+	ReadWebhook(ctx context.Context, secret Secret, w Webhook) (WebhookEvent, error)
+}
+
+// WebhookOptions are how an adapter's webhooks differ from the usual ones.
+type WebhookOptions struct {
+	// MaxBytes is the largest body, or 0 for the usual limit.
+	MaxBytes int64
+	// SameCredential: the connection's credential itself verifies them, and not a
+	// signing secret next to it.
+	SameCredential bool
+}
+
+// WebhookOptioner is a WebhookReader with options.
+type WebhookOptioner interface {
+	WebhookReader
+	WebhookOptions() WebhookOptions
+}
+
+// WebhookConfirmer answers CONFIRM events.
+type WebhookConfirmer interface {
+	WebhookReader
+	ConfirmWebhook(ctx context.Context, account Account, payload []byte) error
 }
 
 // StoredWebhook is an event that waits for its processing.
@@ -358,8 +385,12 @@ type DeliveryEvent struct {
 	ProviderMessageID string
 	// IdempotencyKey is the one that the message claims to be sent with, or "".
 	IdempotencyKey string
-	Recipients     []string
-	State          RecipientState
+	// AcceptedAt is when the provider took the message, if it signed that along with
+	// an IdempotencyKey that only the account can set. That proves that the message
+	// is the one with this key. Otherwise it is zero, and the provider is asked.
+	AcceptedAt time.Time
+	Recipients []string
+	State      RecipientState
 	// Suppress says why the recipients get no more mail, or "".
 	Suppress   SuppressionReason
 	OccurredAt time.Time

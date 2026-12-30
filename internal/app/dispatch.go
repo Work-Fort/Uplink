@@ -380,8 +380,8 @@ func (d *Dispatcher) Observe(ctx context.Context, c domain.ProviderConnection, e
 }
 
 // recover finds the submission that nobody knew the outcome of, when an event
-// claims to be about it. The event alone is no evidence: the provider is asked for
-// the message by its ID. This also works after the time for repeats is over.
+// claims to be about it. Unless the event itself proves that, the provider is asked
+// for the message by its ID. This also works after the time for repeats is over.
 func (d *Dispatcher) recover(ctx context.Context, c domain.ProviderConnection, e domain.DeliveryEvent) (bool, error) {
 	if e.IdempotencyKey == "" {
 		return false, nil
@@ -393,6 +393,9 @@ func (d *Dispatcher) recover(ctx context.Context, c domain.ProviderConnection, e
 	// While it is DISPATCHING the answer to the call may still come.
 	if s.Submission.ConnectionID != c.ID || s.Submission.State != domain.SubmissionReconciling {
 		return false, nil
+	}
+	if !e.AcceptedAt.IsZero() {
+		return true, d.accept(ctx, s, domain.SubmitResult{ProviderMessageID: e.ProviderMessageID, AcceptedAt: e.AcceptedAt}, d.now())
 	}
 	finder, ok := d.adapters[c.Adapter].(domain.SubmissionFinder)
 	if !ok {
