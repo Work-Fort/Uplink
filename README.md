@@ -252,6 +252,35 @@ limits or without. The agent then submits with `submit-authorized`. Revoking or
 changing the authorization stops what no provider was asked to send yet. In the web
 UI that is Settings, Agent sending.
 
+## Command line
+
+The same binary is a client of a running Uplink:
+
+```sh
+export UPLINK_URL=https://uplink.example.com UPLINK_TOKEN_FILE=~/.config/uplink/token
+uplink mailboxes list
+uplink mail list <mailbox-id> --folder inbox --query invoice
+uplink drafts create <mailbox-id> --from <sender-identity-id> --to kim@example.org \
+  --subject Plans --body-file plans.txt
+uplink drafts attach <mailbox-id> <draft-id> plans.pdf
+uplink drafts submit <mailbox-id> <draft-id> --confirm
+uplink events watch --mailbox <mailbox-id>
+```
+
+There are also `health`, `submissions` and `storage usage`; `--help` has the rest.
+`--json` prints ProtoJSON of the contract instead of tables.
+
+- **Sign-in:** a file with a token (`--token-file`, or `--credentials-file`, which
+  can also be JSON with a `token`), or a client certificate (`--client-cert`,
+  `--client-key`). Each connection flag is also an environment variable, which
+  `--help` names.
+- **Revisions:** changes apply to the current revision, unless `--revision` names
+  the one that you looked at. Then a newer one is a conflict.
+- **Attachments** go directly to and from the bucket, without your sign-in. If its
+  certificate is from an authority of your own, name that with `--storage-ca-cert`.
+- **Sending** needs `--confirm`. If the answer gets lost, the command says how to
+  try again without sending twice.
+
 ## Develop
 
 ```sh
@@ -269,6 +298,8 @@ The tests of the database also run on PostgreSQL when
 
 `internal/domain` has the types, rules and ports, and uses the standard library
 only. `internal/app` has the use cases, `internal/infra` the adapters, and
-`cmd/uplink` wires them. `internal/architecture_test.go` checks this.
+`cmd/uplink` wires them. `internal/cli` has the client commands and
+`internal/client` calls the API for them; both know only the contract.
+`internal/architecture_test.go` checks this.
 
 Apache-2.0

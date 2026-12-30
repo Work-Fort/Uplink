@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command uplink runs the Uplink mail service.
+// Command uplink runs the Uplink mail service, and is its client.
 package main
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
+	"github.com/Work-Fort/Uplink/internal/cli"
 	"github.com/Work-Fort/Uplink/internal/config"
 )
 
@@ -20,12 +22,23 @@ var Version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := rootCommand().ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "uplink:", err)
-		stop()
-		os.Exit(1) //nolint:gocritic // stop has run
+	code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// run is the whole program, and returns its exit code.
+func run(ctx context.Context, args []string, in io.Reader, out, errs io.Writer) int {
+	root := rootCommand()
+	root.SetArgs(args)
+	root.SetIn(in)
+	root.SetOut(out)
+	root.SetErr(errs)
+	if err := root.ExecuteContext(ctx); err != nil {
+		_, _ = fmt.Fprintln(errs, "uplink:", cli.Plain(err.Error())) // nowhere else to say it
+		return 1
 	}
+	return 0
 }
 
 func rootCommand() *cobra.Command {
@@ -50,5 +63,6 @@ func rootCommand() *cobra.Command {
 	}
 	config.AddFlags(daemon.Flags())
 	root.AddCommand(daemon, probeCommand())
+	root.AddCommand(cli.Commands()...)
 	return root
 }
