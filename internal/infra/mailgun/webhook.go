@@ -94,7 +94,7 @@ func (*Adapter) ReadWebhook(_ context.Context, secret domain.Secret, w domain.We
 		return none, domain.ErrUnauthenticated
 	}
 	var signed signature
-	var parse func() (domain.WebhookKind, hint, error)
+	var parse func(region string) (domain.WebhookKind, hint, error)
 	switch kind {
 	case "application/json":
 		var e event
@@ -116,7 +116,7 @@ func (*Adapter) ReadWebhook(_ context.Context, secret domain.Secret, w domain.We
 	}
 	out := domain.WebhookEvent{}
 	var h hint
-	if out.Kind, h, err = parse(); err != nil {
+	if out.Kind, h, err = parse(c.Region); err != nil {
 		return none, err
 	}
 	key := sha256.Sum256([]byte(c.SigningKey))
@@ -152,7 +152,7 @@ type eventData struct {
 	}
 }
 
-func (d eventData) hint() (domain.WebhookKind, hint, error) {
+func (d eventData) hint(region string) (domain.WebhookKind, hint, error) {
 	switch d.Event {
 	case "stored":
 		var named struct{ Name string }
@@ -166,7 +166,7 @@ func (d eventData) hint() (domain.WebhookKind, hint, error) {
 				return "", hint{}, errBody
 			}
 		}
-		h, err := stored(links, d.Storage.Key, named.Name)
+		h, err := stored(region, links, d.Storage.Key, named.Name)
 		h.Recipient = claimed(d.Recipient)
 		return domain.WebhookInbound, h, err
 	case evDelivered, evFailed, evComplained:
@@ -190,14 +190,24 @@ func claimed(address string) string {
 	return normal
 }
 
-// stored returns where a message is. All that says so has to agree. A link is only
-// read, and never followed.
-func stored(links []string, key, name string) (hint, error) {
+// ofRegion says whether a host is the API of the region, or a storage host under it.
+func ofRegion(region, host string) bool {
+	api := "api.mailgun.net"
+	if region == "eu" {
+		api = "api.eu.mailgun.net"
+	}
+	host = strings.ToLower(host)
+	return host == api || strings.HasSuffix(host, "."+api)
+}
+
+// stored returns where a message is. All that says so has to agree, and links have to
+// be of the region. A link is only read, and never followed.
+func stored(region string, links []string, key, name string) (hint, error) {
 	var h hint
 	for _, link := range links {
 		u, err := url.Parse(link)
 		if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
-			!strings.HasSuffix("."+strings.ToLower(u.Hostname()), ".mailgun.net") {
+			!ofRegion(region, u.Hostname()) {
 			return hint{}, errBody
 		}
 		rest, ok := strings.CutPrefix(u.Path, "/v3/domains/")
@@ -209,7 +219,7 @@ func stored(links []string, key, name string) (hint, error) {
 	}
 	if len(links) == 0 {
 		h.Domain, h.Key = name, key
-	} else if key != "" && key != h.Key {
+	} else if key != "" && key != h.Key || name != "" && !strings.EqualFold(name, h.Domain) {
 		return hint{}, errBody
 	}
 	of, err := domain.NormalizeDomain("domain", h.Domain)
@@ -228,6 +238,20 @@ func (f fields) one(name string) string {
 		return v[0]
 	}
 	return ""
+}
+
+// agreed returns the value that all fields with these names have, or "" without any.
+// It isn't ok when they differ.
+func (f fields) agreed(names ...string) (value string, ok bool) {
+	for _, name := range names {
+		for _, v := range f[name] {
+			if value != "" && v != value {
+				return "", false
+			}
+			value = v
+		}
+	}
+	return value, true
 }
 
 func readForm(body []byte, kind, boundary string) (fields, error) {
@@ -255,7 +279,7 @@ func readForm(body []byte, kind, boundary string) (fields, error) {
 
 // hint takes a notice of store(notify=...). What forward() sends has the message
 // itself, which nobody signed, and is refused.
-func (f fields) hint() (domain.WebhookKind, hint, error) {
+func (f fields) hint(region string) (domain.WebhookKind, hint, error) {
 	if len(f["body-mime"]) > 0 {
 		return "", hint{}, errBody
 	}
@@ -263,16 +287,12 @@ func (f fields) hint() (domain.WebhookKind, hint, error) {
 	for _, name := range []string{"message-url", "storage.url"} {
 		links = append(links, f[name]...)
 	}
-	key := ""
-	for _, name := range []string{"storage-key", "storage.key"} {
-		for _, v := range f[name] {
-			if key != "" && key != v {
-				return "", hint{}, errBody
-			}
-			key = v
-		}
+	key, ok := f.agreed("storage-key", "storage.key")
+	name, same := f.agreed("domain")
+	if !ok || !same {
+		return "", hint{}, errBody
 	}
-	h, err := stored(links, key, f.one("domain"))
+	h, err := stored(region, links, key, name)
 	h.Recipient = claimed(f.one("recipient"))
 	return domain.WebhookInbound, h, err
 }

@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -282,6 +283,11 @@ func TestStoredNotices(t *testing.T) {
 		"another path":     {map[string]string{"message-url": "https://api.mailgun.net/v3/routes/" + storageKey}, false},
 		"more path":        {map[string]string{"message-url": good + "/x"}, false},
 		"an escaped slash": {map[string]string{"message-url": good + "%2F..%2Fx"}, false},
+		"both domains":     {map[string]string{"message-url": good, "domain": "Example.com"}, true},
+		"another domain":   {map[string]string{"message-url": good, "domain": "example.net"}, false},
+		"another region":   {map[string]string{"message-url": link("api.eu.mailgun.net", "example.com")}, false},
+		"EU storage":       {map[string]string{"message-url": link("storage-1.api.eu.mailgun.net", "example.com")}, false},
+		"not an API host":  {map[string]string{"message-url": link("www.mailgun.net", "example.com")}, false},
 		"two keys":         {map[string]string{"message-url": good, "storage-key": storageKey + "x"}, false},
 		"a path as a key":  {map[string]string{"storage-key": "../../../domains/example.net", "domain": "example.com"}, false},
 		"a long key":       {map[string]string{"storage-key": strings.Repeat("a", 600), "domain": "example.com"}, false},
@@ -439,5 +445,46 @@ func TestProveDeliveries(t *testing.T) {
 		if !strings.Contains(asked, part) {
 			t.Errorf("%q isn't in %s", part, asked)
 		}
+	}
+}
+
+// A link has to be of the connection's region, and agree with the domain that is named.
+func TestStoredLinks(t *testing.T) {
+	_, a := setup()
+	for _, c := range []struct {
+		region, host string
+		domain       any
+		ok           bool
+	}{
+		{"us", "api.mailgun.net", nil, true},
+		{"us", "storage-us-east4.api.mailgun.net", "example.com", true},
+		{"us", "api.mailgun.net", mailguntest.Object{"name": "EXAMPLE.com"}, true},
+		{"us", "api.mailgun.net", "example.net", false},
+		{"us", "api.mailgun.net", mailguntest.Object{"name": "example.net"}, false},
+		{"us", "api.eu.mailgun.net", nil, false},
+		{"us", "storage-1.api.eu.mailgun.net", nil, false},
+		{"us", "evilapi.mailgun.net", nil, false},
+		{"eu", "api.eu.mailgun.net", nil, true},
+		{"eu", "storage-1.api.eu.mailgun.net", nil, true},
+		{"eu", "api.mailgun.net", nil, false},
+		{"eu", "storage-us-east4.api.mailgun.net", nil, false},
+		{"eu", "eu.mailgun.net", nil, false},
+	} {
+		data := mailguntest.Object{"event": "stored", "storage": mailguntest.Object{"key": storageKey, "url": link(c.host, "example.com")}}
+		if c.domain != nil {
+			data["domain"] = c.domain
+		}
+		header, body := mailguntest.Webhook(mailguntest.Sign(signingKey, now), data)
+		e, err := a.ReadWebhook(t.Context(), account(c.region).Credential, domain.Webhook{Headers: header, Body: body, Now: now})
+		if c.ok && (err != nil || e.Kind != domain.WebhookInbound) || !c.ok && !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("%+v: %+v, %v", c, e, err)
+		}
+	}
+	// Two domain fields that differ say nothing.
+	sign := mailguntest.Sign(signingKey, now)
+	form := url.Values{"timestamp": {sign.Timestamp}, "token": {sign.Token}, "signature": {sign.Signature},
+		"message-url": {link("api.mailgun.net", "example.com")}, "domain": {"example.com", "example.net"}}
+	if _, err := readHook(a, http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}, []byte(form.Encode())); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("two domain fields: %v", err)
 	}
 }

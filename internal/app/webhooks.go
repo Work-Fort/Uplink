@@ -105,8 +105,12 @@ func (h *Webhooks) Accept(ctx context.Context, connectionID string, headers map[
 	if !c.Enabled {
 		return h.unavailable(connectionID, "the connection is off")
 	}
-	if _, err := h.store.SaveWebhook(ctx, domain.StoredWebhook{ConnectionID: c.ID, WebhookEvent: event, ReceivedAt: now}); err != nil {
+	repeat, err := h.store.SaveWebhook(ctx, domain.StoredWebhook{ConnectionID: c.ID, WebhookEvent: event, ReceivedAt: now})
+	if err != nil {
 		return h.unavailable(connectionID, "the event can't be stored")
+	}
+	if repeat {
+		return nil // nothing of a replay counts, not even its envelope
 	}
 	if err := h.observe(ctx, c, event.Envelope); err != nil {
 		// The event is safe, and the next one proves the same.

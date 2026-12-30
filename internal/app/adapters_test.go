@@ -209,6 +209,28 @@ func TestWorkersAreSeparate(t *testing.T) {
 	})
 }
 
+// A repeat of an event changes nothing, so it proves no envelope either.
+func TestRepeatProvesNothing(t *testing.T) {
+	eachSplit(t, func(f *split) {
+		ctx, other := f.Context(), f.connect(domain.AdapterCloudflare, "cf-other")
+		body := letter("team@example.com", "Hi")
+		proven := func(id string, want bool) {
+			f.Helper()
+			f.ok(f.post(id, other, "team@example.com", body))
+			if d, err := f.Domain(ctx, f.domain.ID); err != nil || d.Inbound.EnvelopeProven != want {
+				f.Errorf("%s: %+v, %v", id, d.Inbound, err)
+			}
+		}
+		proven(eventName(1), false) // the domain isn't of this connection yet
+		_, err := f.UpdateDomain(ctx, f.domain.ID, func(d domain.MailDomain) (domain.MailDomain, error) {
+			return d.Patched(domain.DomainPatch{ExpectedRevision: d.Revision, InboundID: &other.ID})
+		})
+		f.ok(err)
+		proven(eventName(1), false)
+		proven(eventName(2), true)
+	})
+}
+
 // stopped fails when more is read of it than a refusal needs.
 type stopped struct{ read int }
 
