@@ -27,8 +27,8 @@ var _ domain.HTMLReader = Reader{}
 // ReadHTML implements domain.HTMLReader.
 func (Reader) ReadHTML(source string) (string, []domain.BodyBlock) {
 	doc, err := html.Parse(strings.NewReader(source))
-	if err != nil {
-		return "", nil
+	if err != nil { // it is nested too deeply
+		return flat(source), nil
 	}
 	w := &writer{}
 	w.children(doc, style{})
@@ -38,6 +38,34 @@ func (Reader) ReadHTML(source string) (string, []domain.BodyBlock) {
 		blocks = nil
 	}
 	return text, blocks
+}
+
+// flat is the text without any structure.
+func flat(source string) string {
+	var out strings.Builder
+	t, hidden := html.NewTokenizer(strings.NewReader(source)), atom.Atom(0)
+	for {
+		switch t.Next() {
+		case html.ErrorToken: // the end
+			return strings.Join(strings.Fields(out.String()), " ")
+		case html.TextToken:
+			if hidden == 0 {
+				out.Write(t.Text())
+			}
+		case html.StartTagToken:
+			name, _ := t.TagName()
+			if a := atom.Lookup(name); hidden == 0 && a != atom.Head && slices.Contains(skipped, a) {
+				hidden = a
+			}
+			out.WriteByte(' ')
+		case html.EndTagToken:
+			name, _ := t.TagName()
+			if hidden != 0 && atom.Lookup(name) == hidden {
+				hidden = 0
+			}
+			out.WriteByte(' ')
+		}
+	}
 }
 
 // style is what holds for the text inside of an element.
