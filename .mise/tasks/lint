@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Check formatting, go.mod, vet and linters"
+set -euo pipefail
+
+unformatted=$(gofmt -l .)
+if [ -n "$unformatted" ]; then
+  echo "Unformatted files:"
+  echo "$unformatted"
+  exit 1
+fi
+
+go mod tidy -diff
+go mod verify >/dev/null
+go vet ./...
+golangci-lint run ./...

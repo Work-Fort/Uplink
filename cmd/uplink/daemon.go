@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/Work-Fort/Uplink/internal/app"
+	"github.com/Work-Fort/Uplink/internal/config"
+	"github.com/Work-Fort/Uplink/internal/domain"
+	"github.com/Work-Fort/Uplink/internal/infra/hive"
+	"github.com/Work-Fort/Uplink/internal/infra/httpapi"
+	"github.com/Work-Fort/Uplink/internal/infra/mtls"
+	"github.com/Work-Fort/Uplink/internal/infra/oidc"
+	"github.com/Work-Fort/Uplink/internal/infra/policydoc"
+	"github.com/Work-Fort/Uplink/internal/infra/secretfile"
+	"github.com/Work-Fort/Uplink/internal/infra/sqlstore"
+	"github.com/Work-Fort/Uplink/web"
+)
+
+const shutdownTimeout = 10 * time.Second
+
+// adapters are the providers of this build. The Resend adapter comes first.
+var adapters = domain.ProviderRegistry{}
+
+// runDaemon serves until ctx ends or a listener fails.
+func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		return fmt.Errorf("log-level: %w", err)
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+
+	store, err := sqlstore.Open(ctx, cfg.DB)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	key, err := store.PageKey(ctx)
+	if err != nil {
+		return fmt.Errorf("page token key: %w", err)
+	}
+
+	// Background work stops, and is waited for, before the store closes.
+	ctx, cancel := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	defer background.Wait()
+	defer cancel()
+
+	var tokens domain.TokenVerifier
+	if cfg.OIDC.Issuer != "" {
+		verifier, err := oidc.New(oidc.Config{
+			Issuer: cfg.OIDC.Issuer, JWKSURL: cfg.OIDC.JWKSURL, Audiences: cfg.OIDC.Audiences,
+			CACertFile: cfg.OIDC.CACertFile, CheckURL: config.CheckURL,
+		})
+		if err != nil {
+			return err
+		}
+		background.Go(func() { verifier.Run(ctx) })
+		tokens = verifier
+	}
+	var directory domain.DirectoryReader
+	if cfg.Hive.URL != "" {
+		client, err := hive.New(hive.Config{URL: cfg.Hive.URL, CACertFile: cfg.Hive.CACertFile,
+			CertFile: cfg.Hive.CertFile, KeyFile: cfg.Hive.KeyFile, MaxAge: cfg.Hive.MaxAge})
+		if err != nil {
+			return err
+		}
+		background.Go(func() { client.Run(ctx) })
+		directory = client
+	}
+
+	codec := policydoc.Codec{}
+	auth := app.NewAuthorizer(store, codec, directory)
+	pages := app.NewPager(key, time.Now)
+	policy := app.NewPolicy(store, codec, store, auth, pages)
+	if err := policy.Bootstrap(ctx, cfg.BootstrapAdmins); err != nil {
+		return fmt.Errorf("save the first policy: %w", err)
+	}
+	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store},
+		auth, adapters, secretfile.Resolver{Dir: cfg.SecretsDir}, pages, time.Now)
+	servers, err := listeners(cfg, &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy,
+		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes})
+	if err != nil {
+		return err
+	}
+	return serve(ctx, servers)
+}
+
+func listeners(cfg *config.Config, api *httpapi.API) ([]*http.Server, error) {
+	server := api.Server(cfg.Addr, nil)
+	servers := []*http.Server{server}
+	if cfg.TLS.CertFile != "" {
+		conf, err := mtls.ServerConfig(mtls.Files{Cert: cfg.TLS.CertFile, Key: cfg.TLS.KeyFile})
+		if err != nil {
+			return nil, fmt.Errorf("bearer-token listener: %w", err)
+		}
+		server.TLSConfig = conf
+	}
+	if cfg.MTLS.Addr != "" {
+		conf, err := mtls.ServerConfig(mtls.Files{Cert: cfg.MTLS.CertFile, Key: cfg.MTLS.KeyFile, ClientCA: cfg.MTLS.ClientCAFile})
+		if err != nil {
+			return nil, fmt.Errorf("client-certificate listener: %w", err)
+		}
+		server := api.Server(cfg.MTLS.Addr, mtls.Authenticator(cfg.MTLS.SANSuffix))
+		server.TLSConfig = conf
+		servers = append(servers, server)
+	}
+	return servers, nil
+}
+
+// serve runs servers until ctx ends or one of them fails, then lets the
+// requests under way finish.
+func serve(ctx context.Context, servers []*http.Server) error {
+	listeners := make([]net.Listener, 0, len(servers))
+	for _, s := range servers {
+		l, err := net.Listen("tcp", s.Addr)
+		if err != nil {
+			for _, open := range listeners {
+				_ = open.Close()
+			}
+			return err
+		}
+		listeners = append(listeners, l)
+	}
+
+	failed := make(chan error, len(servers))
+	for i, s := range servers {
+		slog.Info("listening", "addr", listeners[i].Addr().String(), "tls", s.TLSConfig != nil)
+		go func() {
+			if s.TLSConfig != nil {
+				failed <- s.ServeTLS(listeners[i], "", "")
+			} else {
+				failed <- s.Serve(listeners[i])
+			}
+		}()
+	}
+
+	var err error
+	select {
+	case <-ctx.Done():
+		slog.Info("shutting down")
+	case err = <-failed:
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	for _, s := range servers {
+		if stop := s.Shutdown(ctx); stop != nil {
+			// They had their time.
+			slog.Warn("cutting the requests still under way", "err", stop)
+			err = errors.Join(err, s.Close())
+		}
+	}
+	return err
+}

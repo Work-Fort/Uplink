@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package domain
+
+import (
+	"context"
+	"time"
+)
+
+// The storage ports. A store makes IDs and times, starts revisions at 1, and
+// runs each call in one transaction. The functions that updates take get the
+// current value and return the next one; the store writes it when its revision
+// went up, and nothing when the function fails. They must be pure.
+
+// Page is a part of a list, in the order in which things were made.
+type Page struct {
+	After string // the ID of the last one before; "" for the start
+	Limit int
+}
+
+// Pinger says whether the database answers.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// ProviderStore keeps the connections.
+type ProviderStore interface {
+	CreateConnection(ctx context.Context, c ProviderConnection) (ProviderConnection, error)
+	Connection(ctx context.Context, id string) (ProviderConnection, error)
+	Connections(ctx context.Context, p Page) ([]ProviderConnection, error)
+	// UpdateConnection also gives every domain direction that uses the connection
+	// a new binding when its credential changes.
+	UpdateConnection(ctx context.Context, id string, next func(ProviderConnection) (ProviderConnection, error)) (ProviderConnection, error)
+	// DeleteConnection fails with ErrStateConflict while a domain uses it.
+	DeleteConnection(ctx context.Context, id string, expectedRevision int64) error
+}
+
+// DomainStore keeps the domains. A connection that doesn't exist is ErrInvalid.
+type DomainStore interface {
+	CreateDomain(ctx context.Context, d MailDomain) (MailDomain, error)
+	Domain(ctx context.Context, id string) (MailDomain, error)
+	Domains(ctx context.Context, p Page) ([]MailDomain, error)
+	UpdateDomain(ctx context.Context, id string, next func(MailDomain) (MailDomain, error)) (MailDomain, error)
+	// DeleteDomain fails with ErrStateConflict while an address is in it.
+	DeleteDomain(ctx context.Context, id string, expectedRevision int64) error
+}
+
+// SenderFilter picks sender identities.
+type SenderFilter struct {
+	MailboxID string // "" for all
+	// UsableOnly leaves out those that aren't verified and enabled now.
+	UsableOnly bool
+}
+
+// SenderStore keeps the sender identities.
+type SenderStore interface {
+	CreateSender(ctx context.Context, s SenderIdentity) (SenderIdentity, error)
+	Sender(ctx context.Context, id string) (SenderIdentity, error)
+	Senders(ctx context.Context, f SenderFilter, p Page) ([]SenderIdentity, error)
+	// UpdateSender gives the unsent drafts that use the identity a new revision,
+	// and takes them back to EDITING, when next says that their snapshots change.
+	UpdateSender(ctx context.Context, id string, next func(SenderIdentity) (s SenderIdentity, resnap bool, err error)) (SenderIdentity, error)
+	// DeleteSender fails with ErrStateConflict while an unsent draft uses it.
+	DeleteSender(ctx context.Context, id string, expectedRevision int64) error
+}
+
+// SuppressionStore keeps the suppressed addresses.
+type SuppressionStore interface {
+	// CreateSuppression fails with ErrStateConflict for an address that is
+	// suppressed now.
+	CreateSuppression(ctx context.Context, s Suppression) (Suppression, error)
+	// Suppressions leaves out the ones that have expired. address "" is all.
+	Suppressions(ctx context.Context, address string, p Page) ([]Suppression, error)
+	DeleteSuppression(ctx context.Context, id string) error
+}
+
+// MailboxStore keeps the mailboxes. An address outside of the Fort's domains is
+// ErrInvalid, and one that is active on another mailbox, or that another mailbox
+// sends from, ErrAddressInUse.
+type MailboxStore interface {
+	CreateMailbox(ctx context.Context, m Mailbox) (Mailbox, error)
+	Mailbox(ctx context.Context, id string) (Mailbox, error)
+	Mailboxes(ctx context.Context, p Page) ([]Mailbox, error)
+	UpdateMailbox(ctx context.Context, id string, next func(Mailbox) (Mailbox, error)) (Mailbox, error)
+	UnreadCount(ctx context.Context, mailboxID string) (int64, error)
+}
+
+// QuotaStore counts recipients. Only a submission adds to them.
+type QuotaStore interface {
+	MailboxUsage(ctx context.Context, mailboxID string, now time.Time) (Usage, error)
+	ConnectionUsage(ctx context.Context, connectionID string, now time.Time) (Usage, error)
+	// SendingConnections are those that the usable identities of a mailbox send
+	// through.
+	SendingConnections(ctx context.Context, mailboxID string) ([]ProviderConnection, error)
+}
+
+// DeliveryStore keeps messages and their deliveries.
+type DeliveryStore interface {
+	// Deliver stores the content once, and a delivery in each mailbox.
+	Deliver(ctx context.Context, content MessageContent, to []Delivery) ([]Delivery, error)
+	Delivery(ctx context.Context, mailboxID, id string) (Delivery, MessageContent, error)
+	UpdateDelivery(ctx context.Context, mailboxID, id string, next func(Delivery) (Delivery, error)) (Delivery, error)
+}
+
+// DraftStore keeps drafts and the uploads for them.
+type DraftStore interface {
+	CreateDraft(ctx context.Context, d Draft) (Draft, error)
+	Draft(ctx context.Context, mailboxID, id string) (Draft, error)
+	UpdateDraft(ctx context.Context, mailboxID, id string, next func(Draft) (Draft, error)) (Draft, error)
+	DeleteDraft(ctx context.Context, mailboxID, id string, expectedRevision int64) error
+	CreateUploadIntent(ctx context.Context, u UploadIntent) (UploadIntent, error)
+	UploadIntent(ctx context.Context, draftID, attachmentID string) (UploadIntent, error)
+	// FinalizeUpload pins the stored version and adds the file to the draft, while
+	// that still has the revision of the intent. A repeat returns the draft as long
+	// as nothing else changed it.
+	FinalizeUpload(ctx context.Context, draftID, attachmentID, objectVersion string, now time.Time) (Draft, error)
+}
+
+// SubmissionStore queues drafts and keeps what became of them.
+type SubmissionStore interface {
+	// Submit makes the draft SUBMITTED, reserves its recipients in the quotas and
+	// adds an outbox entry: all or nothing. A repeat with the same key and hash
+	// returns the recorded submission.
+	Submit(ctx context.Context, s Submit, now time.Time) (Submission, error)
+	Submission(ctx context.Context, mailboxID, id string) (Submission, error)
+	UpdateSubmission(ctx context.Context, id string, next func(Submission) (Submission, error)) (Submission, error)
+	// ClaimOutbox leases the entries that are due, so that no other worker has them.
+	ClaimOutbox(ctx context.Context, now, until time.Time, limit int) ([]OutboxEntry, error)
+	// RetryOutbox gives an entry back; FinishOutbox removes it.
+	RetryOutbox(ctx context.Context, submissionID string, notBefore time.Time) error
+	FinishOutbox(ctx context.Context, submissionID string) error
+}
+
+// QuarantineStore keeps mail that can't be routed.
+type QuarantineStore interface {
+	Quarantine(ctx context.Context, q QuarantinedItem) (QuarantinedItem, error)
+	QuarantinedItem(ctx context.Context, id string) (QuarantinedItem, error)
+	QuarantinedItems(ctx context.Context, p Page) ([]QuarantinedItem, error)
+	DeleteQuarantined(ctx context.Context, id string, expectedRevision int64) error
+}
+
+// EventStore reads the change events, which the other calls write along.
+type EventStore interface {
+	Events(ctx context.Context, mailboxID string, after int64, limit int) ([]Event, error)
+}
+
+// IdempotencyStore records requests by their keys, such as webhook events.
+type IdempotencyStore interface {
+	// Record stores r, or returns the one with the same scope and key. With
+	// another request hash it fails with ErrIdempotencyConflict.
+	Record(ctx context.Context, r IdempotencyRecord) (recorded IdempotencyRecord, repeat bool, err error)
+}
