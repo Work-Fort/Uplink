@@ -244,12 +244,15 @@ func (d *Dispatcher) reconcile(ctx context.Context, e domain.OutboxEntry, s doma
 
 // unknown marks a submission as one to find out about, and tries again then.
 func (d *Dispatcher) unknown(ctx context.Context, id string, until time.Time) error {
-	_, err := d.submissions.UpdateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
+	s, err := d.submissions.UpdateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
+		if s.DeliveryID != "" {
+			return s, nil // an event had the answer meanwhile
+		}
 		s.State, s.RetryAfter = domain.SubmissionReconciling, until
 		s.Revision++
 		return s, nil
 	})
-	if err != nil {
+	if err != nil || s.DeliveryID != "" {
 		return err
 	}
 	return d.submissions.RetryOutbox(ctx, id, until)
@@ -258,12 +261,15 @@ func (d *Dispatcher) unknown(ctx context.Context, id string, until time.Time) er
 // giveUp ends the search. Neither sent nor failed is claimed, and it is never
 // sent again.
 func (d *Dispatcher) giveUp(ctx context.Context, id string) error {
-	_, err := d.submissions.UpdateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
+	s, err := d.submissions.UpdateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
+		if s.DeliveryID != "" {
+			return s, nil // an event had the answer meanwhile
+		}
 		s.State, s.FailureReason, s.RetryAfter = domain.SubmissionReconciling, domain.FailureTimedOut, time.Time{}
 		s.Revision++
 		return s, nil
 	})
-	if err != nil {
+	if err != nil || s.DeliveryID != "" {
 		return err
 	}
 	return d.submissions.FinishOutbox(ctx, id)

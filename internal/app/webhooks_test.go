@@ -350,6 +350,45 @@ func TestLostAnswers(t *testing.T) {
 	})
 }
 
+// interrupted loses every answer, and does something before it does.
+type interrupted struct {
+	*real
+	before func()
+	err    error
+}
+
+func (p *interrupted) Submit(ctx context.Context, a domain.Account, m domain.OutgoingMessage) (domain.SubmitResult, error) {
+	_, err := p.real.Submit(ctx, a, m)
+	if err == nil && p.before != nil {
+		p.before()
+	}
+	return domain.SubmitResult{}, p.err
+}
+
+// An event finds the message during a repeat that then fails. It stays found.
+func TestEventDuringARepeat(t *testing.T) {
+	for name, failure := range map[string]error{"unknown": context.DeadlineExceeded, "refused": domain.ErrRejected} {
+		t.Run(name, func(t *testing.T) {
+			each(t, func(plain *fort) {
+				s := resendtest.For(plain.T)
+				p := &interrupted{real: adapterFor(s), err: context.DeadlineExceeded}
+				f := plain.wire(s, p, plain.Store)
+				sub := f.submitted("kim@example.org")
+				f.ok(f.send.Once(f.Context()))
+				f.state(sub.ID, domain.SubmissionReconciling, 1)
+				p.err, p.before = failure, func() {
+					f.event("email.delivered", s.Sent()[0].ID, object{"to": []string{"kim@example.org"}, "tags": object{"uplink_submission": sub.ID}})
+				}
+				f.later(time.Minute)
+				f.ok(f.send.Once(f.Context()))
+				if got := f.state(sub.ID, domain.SubmissionPartiallyDelivered, 1); got.FailureReason != "" || len(f.sent()) != 1 {
+					f.Errorf("%+v with %d copies", got, len(f.sent()))
+				}
+			})
+		})
+	}
+}
+
 // An event can be faster than the answer to the call.
 func TestEarlyEvent(t *testing.T) {
 	eachWired(t, func(f *wired) {
