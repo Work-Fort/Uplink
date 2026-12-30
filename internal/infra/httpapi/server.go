@@ -224,7 +224,6 @@ var refusals = []struct {
 }{
 	{domain.ErrUnauthenticated, http.StatusUnauthorized, "unauthenticated"},
 	{domain.ErrKeysPending, http.StatusServiceUnavailable, "unavailable"},
-	{domain.ErrConfirmationRequired, http.StatusBadRequest, "confirmation_required"},
 	{domain.ErrInvalid, http.StatusBadRequest, "invalid_request"},
 	{domain.ErrSensitiveDowngrade, http.StatusForbidden, "sensitive_downgrade"},
 	{domain.ErrPermissionDenied, http.StatusForbidden, "permission_denied"},

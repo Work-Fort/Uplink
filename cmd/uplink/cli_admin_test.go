@@ -229,11 +229,10 @@ func TestCLIAgentSendingModes(t *testing.T) {
 			d.Helper()
 			return read[uplinkv1.Draft](agent, append([]string{"drafts", "create", box, "--from", from, "--to", to, "--subject", "Report", "--body", "Done"}, more...)...).Id
 		}
-		agent.fails("HTTP 403", "drafts", "submit", box, draft("bo@example.org"), "--confirm", "--authorization", a.Id)
+		agent.fails("HTTP 403", "drafts", "submit", box, draft("bo@example.org"), "--authorization", a.Id)
 		ours := draft("kim@example.org")
-		agent.fails("nothing was sent: add --confirm", "drafts", "submit", box, ours, "--authorization", a.Id)
-		agent.fails("HTTP 409", "drafts", "submit", box, ours, "--confirm", "--authorization", a.Id, "--authorization-revision", "1")
-		if s := read[uplinkv1.Submission](agent, "drafts", "submit", box, ours, "--confirm", "--authorization", a.Id); s.DraftId != ours || s.RecipientCount != 1 {
+		agent.fails("HTTP 409", "drafts", "submit", box, ours, "--authorization", a.Id, "--authorization-revision", "1")
+		if s := read[uplinkv1.Submission](agent, "drafts", "submit", box, ours, "--authorization", a.Id); s.DraftId != ours || s.RecipientCount != 1 {
 			d.Errorf("%v", s)
 		}
 		if u := read[uplinkv1.AgentSendAuthorizationUsage](owner, "sending", "usage", box, a.Id); u.AuthorizationId != a.Id || u.GetHourlyUsed() != 1 || u.GetDailyUsed() != 1 {
@@ -256,14 +255,14 @@ func TestCLIAgentSendingModes(t *testing.T) {
 		if a = read[uplinkv1.AgentSendAuthorization](owner, "sending", "revoke", box, a.Id); a.State != uplinkv1.AgentSendAuthorizationState_AGENT_SEND_AUTHORIZATION_STATE_REVOKED {
 			d.Errorf("%v", a)
 		}
-		agent.fails("HTTP 4", "drafts", "submit", box, draft("kim@example.org"), "--confirm", "--authorization", a.Id)
+		agent.fails("HTTP 4", "drafts", "submit", box, draft("kim@example.org"), "--authorization", a.Id)
 
 		// Unrestricted from the start, for as long as nobody revokes it.
 		b := read[uplinkv1.AgentSendAuthorization](owner, create("--recipient-mode", "any", "--limit-mode", "unlimited", "--reply-to", "robot@cli.example")...)
 		if !unrestricted(b) || b.ReplyToAddress != "robot@cli.example" {
 			d.Errorf("%v", b)
 		}
-		read[uplinkv1.Submission](agent, "drafts", "submit", box, draft("anybody@example.net", "--reply-to", "robot@cli.example"), "--confirm", "--authorization", b.Id)
+		read[uplinkv1.Submission](agent, "drafts", "submit", box, draft("anybody@example.net", "--reply-to", "robot@cli.example"), "--authorization", b.Id)
 		owner.has([]string{a.Id, "revoked", b.Id, "active", "unlimited"}, "sending", "list", box)
 		if l := read[uplinkv1.ListAgentSendAuthorizationsResponse](owner, "sending", "list", box, "--state", "active"); len(l.Authorizations) != 1 || l.Authorizations[0].Id != b.Id {
 			d.Errorf("%v", l)
@@ -305,11 +304,10 @@ func TestCLIInboxImportConsentAndRevoke(t *testing.T) {
 		if seen.MailboxId != box || seen.ConsentDigest == "" || seen.Source.GetHost() != "imap.invalid" || seen.ImportMode != uplinkv1.InboxImportMode_INBOX_IMPORT_MODE_INCLUDE_EXISTING {
 			d.Errorf("%v", seen)
 		}
-		admin.has([]string{"All mail in this inbox — including forwards, aliases, and Bcc messages", "user:reader", "Team", "imap.invalid:993", "Preview token:", seen.ConsentDigest}, preview...)
+		admin.has([]string{"All mail in this inbox goes to the selected mailbox.", "user:reader", "Team", "imap.invalid:993", "Preview token:", seen.ConsentDigest}, preview...)
 		admin.has([]string{"new_only"}, "inbox-import", "preview", id, "--mailbox", box)
 		admin.fails("--mode must be one of new_only, include_existing", "inbox-import", "preview", id, "--mailbox", box, "--mode", "all")
 
-		// Without consent nothing starts.
 		set := []string{"inbox-import", "set", id, "--mailbox", box, "--mode", "include-existing"}
 		none := func() {
 			d.Helper()
@@ -317,12 +315,9 @@ func TestCLIInboxImportConsentAndRevoke(t *testing.T) {
 				d.Fatalf("it started: %v", b)
 			}
 		}
-		admin.fails("nothing was imported", set...)
-		admin.fails("add --confirm-scope", append(set, "--preview-token", seen.ConsentDigest)...)
-		none()
-		// Nor with consent to something that isn't so any more.
+		// Nothing starts for a preview that isn't so any more.
 		d.allow("newcomer", box, "uplink:mailbox:read")
-		admin.fails("consent_conflict, HTTP 409", append(set, "--confirm-scope", "--preview-token", seen.ConsentDigest)...)
+		admin.fails("consent_conflict, HTTP 409", append(set, "--preview-token", seen.ConsentDigest)...)
 		none()
 
 		seen = read[uplinkv1.PreviewInboxImportResponse](admin, preview...)
@@ -331,9 +326,9 @@ func TestCLIInboxImportConsentAndRevoke(t *testing.T) {
 			d.Errorf("%v", b)
 		}
 		admin.has([]string{"active", "Team", "include_existing", "user:admin"}, "inbox-import", "get", id)
-		admin.has([]string{"Importing into:", "Replacing an active import with new messages only skips"}, "inbox-import", "preview", id, "--mailbox", box, "--mode", "new-only")
+		admin.has([]string{"Importing into:"}, "inbox-import", "preview", id, "--mailbox", box, "--mode", "new-only")
 
-		// It is replaced by consent to a new preview.
+		// It is replaced without one, and scripts may still say that they agree.
 		again := read[uplinkv1.InboxImportBinding](admin, append(set, "--confirm-scope")...)
 		if again.Id == b.Id && again.Revision == b.Revision {
 			d.Errorf("%v", again)
@@ -344,6 +339,34 @@ func TestCLIInboxImportConsentAndRevoke(t *testing.T) {
 			d.Errorf("%v", b)
 		}
 		d.person("nobody").fails("permission_denied, HTTP 403", append(set, "--confirm-scope")...)
+	})
+}
+
+func TestInboxImportDirectStartWithoutPreviewCeremony(t *testing.T) {
+	each(t, func(d *daemon) {
+		section := mailservertest.Section(993, "implicit")
+		section["host"] = "imap.invalid"
+		must(d.T, os.WriteFile(filepath.Join(d.cfg.SecretsDir, "imap-main"), []byte(mailservertest.Secret(obj{"imap": section})), 0o600))
+		admin := d.person("admin")
+		id := read[uplinkv1.ProviderConnection](admin, "providers", "create", "--name", "Old inbox", "--kind", "imap-smtp", "--credential-ref", "imap-main").Id
+		box := read[uplinkv1.Mailbox](admin, "mailboxes", "create", "--name", "Team", "--class", "human").Id
+		set := []string{"inbox-import", "set", id, "--mailbox", box, "--mode", "include_existing"}
+		// The directory of Hive arrives in the background.
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			_, errs, code := admin.run("", set...)
+			if code == 0 {
+				break
+			}
+			if !strings.Contains(errs, "HTTP 503") || time.Now().After(deadline) {
+				d.Fatal(errs)
+			}
+		}
+		b := read[uplinkv1.GetInboxImportResponse](admin, "inbox-import", "get", id).Binding
+		if b.GetState() != uplinkv1.InboxImportState_INBOX_IMPORT_STATE_ACTIVE || b.GetMailboxId() != box {
+			d.Errorf("%v", b)
+		}
+		admin.fails("consent_conflict, HTTP 409", append(set, "--preview-token", strings.Repeat("0", 64))...)
+		admin.has([]string{"active", "Team"}, append(set, "--confirm-scope")...) // as scripts say it
 	})
 }
 

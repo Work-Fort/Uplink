@@ -483,8 +483,11 @@ func (s *scene) do(id string, st step, auth *sceneAuthority, callers map[string]
 		d, err = s.mail.RequestReview(ctx, by, box, draft, m.ExpectedRevision, m.ExpectedSnapshotHash)
 		have = true
 	case "submit":
+		if st.Error == "confirmation_required" {
+			return // Uplink asks nobody to confirm: TestHumanDraftSendsDirectlyWithoutConfirmCeremony
+		}
 		m := read(s.T, request, &uplinkv1.SubmitDraftRequest{})
-		sub, err = s.mail.Submit(ctx, by, box, draft, app.SubmitDraft{ExpectedRevision: m.ExpectedRevision, SnapshotHash: m.ExpectedSnapshotHash, Confirm: m.Confirm, IdempotencyKey: m.IdempotencyKey})
+		sub, err = s.mail.Submit(ctx, by, box, draft, app.SubmitDraft{ExpectedRevision: m.ExpectedRevision, SnapshotHash: m.ExpectedSnapshotHash, IdempotencyKey: m.IdempotencyKey})
 		if err == nil {
 			s.sameSubmission(id, sub, st.Submission)
 			d, err = s.Draft(ctx, box, draft)
@@ -738,6 +741,71 @@ func TestSubmitAnswers(t *testing.T) {
 		if w := call("GET", "/submissions/"+sub.Id, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "SUBMISSION_STATE_ACCEPTED") || strings.Contains(w.Body.String(), "synthetic") {
 			t.Errorf("%d %s", w.Code, w.Body) // with the provider's own ID
 		}
+	})
+}
+
+func TestHumanDraftSendsDirectlyWithoutConfirmCeremony(t *testing.T) {
+	t.Parallel()
+	dbtest.Each(t, func(t *testing.T, db string) {
+		ann := domain.Caller{Kind: domain.KindUser, ID: "sub_ann", Issuer: "https://id.example.com"}
+		ben := domain.Caller{Kind: domain.KindUser, ID: "sub_ben", Issuer: "https://id.example.com"}
+		robot := domain.Caller{Kind: domain.KindAgent, ID: "agt_dev"}
+		s := newScene(t, db, loadMail(t), fixedAuthority{ann: {Read: true, Draft: true, Send: true, Approve: true}, ben: {Read: true, Draft: true, Send: true},
+			robot: {Read: true, Draft: true}}, domain.Mailbox{Name: "Dev", Class: domain.MailboxHuman})
+		draft := func(by domain.Caller) domain.Draft {
+			t.Helper()
+			d, err := s.mail.CreateDraft(t.Context(), by, s.ids["mbx_dev"], domain.DraftContent{SenderIdentityID: s.ids["snd_1"], To: []domain.EmailAddress{{Address: "kim@example.org"}}})
+			check(t, err)
+			return d
+		}
+		submit := func(by domain.Caller, d domain.Draft, want int, code, body string) string {
+			t.Helper()
+			h := (&API{Mail: s.mail, Tokens: fixedToken{by}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
+			r := httptest.NewRequest("POST", "/v1/mailboxes/"+d.MailboxID+"/drafts/"+d.ID+"/submit", strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer x")
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != want || !strings.Contains(w.Body.String(), code) {
+				t.Errorf("%s: %d %s, want %d %s", body, w.Code, w.Body, want, code)
+			}
+			return w.Body.String()
+		}
+
+		// A person's draft goes out at once, whatever is said about confirming.
+		for _, confirm := range []string{"", `,"confirm":false`, `,"confirm":true`} {
+			d := draft(ann)
+			body := fmt.Sprintf(`{"expected_revision":"1","expected_snapshot_hash":%q,"idempotency_key":"k"%s}`, d.SnapshotHash(), confirm)
+			submit(ann, d, 409, "snapshot_conflict", strings.Replace(body, d.SnapshotHash(), strings.Repeat("0", 64), 1))
+			submit(ann, d, 409, "revision_conflict", strings.Replace(body, `"1"`, `"2"`, 1))
+			if first := submit(ann, d, 202, "", body); first != submit(ann, d, 202, "", body) {
+				t.Error("a repeat is another submission")
+			}
+		}
+		// The revision alone says what is sent, too.
+		d := draft(ann)
+		submit(ann, d, 409, "revision_conflict", `{"expected_revision":"2","idempotency_key":"k"}`)
+		first := submit(ann, d, 202, "", `{"expected_revision":"1","idempotency_key":"k"}`)
+		if sub := read(t, []byte(first), &uplinkv1.Submission{}); sub.SnapshotHash != d.SnapshotHash() {
+			t.Errorf("%v", sub)
+		}
+		if submit(ann, d, 202, "", `{"expected_revision":"1","idempotency_key":"k"}`) != first {
+			t.Error("a repeat is another submission")
+		}
+
+		// An agent's draft still needs its review, and somebody who may approve it.
+		d = draft(robot)
+		body := func() string {
+			return fmt.Sprintf(`{"expected_revision":"%d","expected_snapshot_hash":%q,"idempotency_key":"k"}`, d.Revision, d.SnapshotHash())
+		}
+		submit(ann, d, 409, "state_conflict", body())
+		var err error
+		d, err = s.mail.RequestReview(t.Context(), robot, d.MailboxID, d.ID, d.Revision, d.SnapshotHash())
+		check(t, err)
+		submit(robot, d, 403, "permission_denied", body())
+		submit(ben, d, 403, "permission_denied", body())
+		submit(ann, d, 400, "invalid_request", fmt.Sprintf(`{"expected_revision":"%d","idempotency_key":"k"}`, d.Revision)) // approves what it doesn't name
+		submit(ann, d, 202, "approved_by", body())
 	})
 }
 

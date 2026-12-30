@@ -11,11 +11,10 @@ import (
 
 // The refusals. Their texts, and those wrapped around them, are safe to show.
 var (
-	ErrInvalid              = errors.New("the request is invalid")
-	ErrConfirmationRequired = errors.New("each confirmation of the request must be true")
-	ErrUnauthenticated      = errors.New("sign in first")
-	ErrPermissionDenied     = errors.New("you may not do this")
-	ErrSensitiveDowngrade   = errors.New("a sensitive mailbox stays sensitive")
+	ErrInvalid            = errors.New("the request is invalid")
+	ErrUnauthenticated    = errors.New("sign in first")
+	ErrPermissionDenied   = errors.New("you may not do this")
+	ErrSensitiveDowngrade = errors.New("a sensitive mailbox stays sensitive")
 	// ErrAuthorizationRequired is the same whatever is wrong with the authorization.
 	ErrAuthorizationRequired = errors.New("the agent has no active authorization with this ID for this mailbox and sender")
 	ErrOutsideAuthorization  = errors.New("the authorization doesn't cover this message")

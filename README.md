@@ -214,11 +214,12 @@ at `/v1/providers/{connection_id}/inbox-import`. That includes forwards, aliases
 mail: no header chooses another mailbox. It needs `uplink:provider:manage`, and
 `uplink:mailbox:manage` for the mailbox. Agents can't do it.
 
-1. `POST .../preview` shows the account, everybody who can read the mailbox now, and a
-   `consent_digest`. It needs a complete and fresh directory from Hive, if one is set.
-2. `PUT` sends that back, confirmed. It is refused when anything that the preview showed
-   has changed, and works once.
-3. `POST .../revoke` ends the import. What was imported stays in the mailbox.
+- `PUT` with a `mailbox_id` and an `import_mode` starts the import, or replaces the one
+  that is there. It needs a complete and fresh directory from Hive, if one is set.
+- `POST .../revoke` ends the import. What was imported stays in the mailbox.
+- `POST .../preview` is optional. It shows the account, everybody who can read the mailbox
+  now, and a `consent_digest`. A `PUT` that sends the digest or the revisions back is
+  refused when they have changed.
 
 In the web UI that is Settings, Providers, Inbox import.
 
@@ -226,7 +227,7 @@ In the web UI that is Settings, Providers, Inbox import.
   ends during the call, so the server must answer then. `INCLUDE_EXISTING` also takes
   all that is there.
 - The import is for one folder of one account. When the secret leads to another one, the
-  import ends, and needs a new consent. A new password changes nothing.
+  import ends, and has to be started again. A new password changes nothing.
 - When the UIDVALIDITY of the folder changes, it goes on with the mail that arrives
   after that.
 - It proves nothing about a domain, lets nobody send, and releases nothing from
@@ -263,7 +264,7 @@ uplink mail list <mailbox-id> --folder inbox --query invoice
 uplink drafts create <mailbox-id> --from <sender-identity-id> --to kim@example.org \
   --subject Plans --body-file plans.txt
 uplink drafts attach <mailbox-id> <draft-id> plans.pdf
-uplink drafts submit <mailbox-id> <draft-id> --confirm
+uplink drafts submit <mailbox-id> <draft-id>
 uplink events watch --mailbox <mailbox-id>
 ```
 
@@ -276,7 +277,7 @@ uplink domains verify <domain-id> --direction outbound
 uplink senders create --domain <domain-id> --mailbox <mailbox-id> --address team@mail.example.com
 uplink suppressions list
 uplink quarantine list
-uplink inbox-import preview <provider-id> --mailbox <mailbox-id>
+uplink inbox-import set <provider-id> --mailbox <mailbox-id> --mode new_only
 uplink sending create <mailbox-id> --sender <sender-id> --agent <agent-id> \
   --recipient-mode allowlist --recipient kim@example.org --limit-mode limited --daily-limit 20
 uplink policy get --hujson > policy.hujson
@@ -296,13 +297,13 @@ uplink policy set --file policy.hujson
   certificate is from an authority of your own, name that with `--storage-ca-cert`.
 - **Secrets** never go on the command line. `--credential-ref` is the name of one,
   which also has the servers, regions and other settings of the provider.
-- **An inbox import** needs `--confirm-scope`. With the `--preview-token` of
+- **An inbox import** starts with `inbox-import set`. With the `--preview-token` of
   `inbox-import preview` it only starts if nothing has changed since.
 - **Agents** send their own drafts with `drafts submit --authorization`, under a rule
   of `uplink sending`. A rule applies until it is revoked. Without any limits it has
   `--recipient-mode any --limit-mode unlimited`.
-- **Sending** needs `--confirm`. If the answer gets lost, the command says how to
-  try again without sending twice.
+- **Sending** happens at once with `drafts submit`. If the answer gets lost, the command
+  says how to try again without sending twice.
 
 ## Develop
 

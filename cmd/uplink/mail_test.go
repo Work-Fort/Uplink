@@ -90,8 +90,6 @@ func TestDraftFiles(t *testing.T) {
 		}
 		review := d.as("writer", "200", "POST", path+"/request-review", obj{"expected_revision": "2", "expected_snapshot_hash": draft["snapshot_hash"]})
 		submit := obj{"expected_revision": review["revision"], "expected_snapshot_hash": review["snapshot_hash"], "idempotency_key": "key"}
-		d.as("writer", "400 confirmation_required", "POST", path+"/submit", submit)
-		submit["confirm"] = true
 		d.as("writer", "409 state_conflict", "POST", path+"/submit", submit) // its domain isn't verified
 		d.as("writer", "200", "DELETE", file+"?expected_revision=3", nil)
 		d.as("writer", "409 revision_conflict", "DELETE", path+"?expected_revision=3", nil)

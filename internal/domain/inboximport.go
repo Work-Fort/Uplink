@@ -160,7 +160,8 @@ type ImportProvenance struct {
 	Folder       string
 }
 
-// SetInboxImport is a consent, with what the person saw.
+// SetInboxImport is a person's choice of a mailbox and a mode. The rest is what they
+// saw in a preview, if they looked at one: what is left out isn't checked.
 type SetInboxImport struct {
 	MailboxID                  string
 	Mode                       ImportMode
@@ -169,8 +170,6 @@ type SetInboxImport struct {
 	ExpectedBindingRevision    *int64
 	ExpectedFingerprint        string
 	ExpectedDigest             string
-	Confirm                    bool
-	AcknowledgesWholeInbox     bool
 }
 
 var hash256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -192,27 +191,34 @@ func (r SetInboxImport) Validate() error {
 		return err
 	}
 	switch {
-	case r.ExpectedConnectionRevision < 1:
-		return Invalid("expected_connection_revision", "it is required")
-	case r.ExpectedMailboxRevision < 1:
-		return Invalid("expected_mailbox_revision", "it is required")
+	case r.ExpectedConnectionRevision < 0:
+		return Invalid("expected_connection_revision", "it must be at least 1, or left out")
+	case r.ExpectedMailboxRevision < 0:
+		return Invalid("expected_mailbox_revision", "it must be at least 1, or left out")
 	case r.ExpectedBindingRevision != nil && *r.ExpectedBindingRevision < 1:
 		return Invalid("expected_binding_revision", "it must be at least 1, or left out")
-	case !hash256.MatchString(r.ExpectedFingerprint):
-		return Invalid("expected_account_fingerprint", "it must be the one of the preview")
-	case !hash256.MatchString(r.ExpectedDigest):
-		return Invalid("expected_consent_digest", "it must be the one of the preview")
-	case !r.Confirm || !r.AcknowledgesWholeInbox:
-		return ErrConfirmationRequired
+	case r.ExpectedFingerprint != "" && !hash256.MatchString(r.ExpectedFingerprint):
+		return Invalid("expected_account_fingerprint", "it must be the one of the preview, or left out")
+	case r.ExpectedDigest != "" && !hash256.MatchString(r.ExpectedDigest):
+		return Invalid("expected_consent_digest", "it must be the one of the preview, or left out")
 	}
 	return nil
 }
 
+// wholePreview reports whether the request has all that a preview always says. Without
+// a binding in it, it then says that there was none.
+func (r SetInboxImport) wholePreview() bool {
+	return r.ExpectedConnectionRevision != 0 && r.ExpectedMailboxRevision != 0 && r.ExpectedFingerprint != "" && r.ExpectedDigest != ""
+}
+
 // Current checks the revisions that the person saw.
 func (r SetInboxImport) Current(f InboxImportFacts) error {
-	active := f.Active()
-	if r.ExpectedConnectionRevision != f.Connection.Revision || r.ExpectedMailboxRevision != f.Mailbox.Revision ||
-		(active == nil) != (r.ExpectedBindingRevision == nil) || active != nil && active.Revision != *r.ExpectedBindingRevision {
+	active, binding := f.Active(), r.ExpectedBindingRevision
+	switch {
+	case r.ExpectedConnectionRevision != 0 && r.ExpectedConnectionRevision != f.Connection.Revision,
+		r.ExpectedMailboxRevision != 0 && r.ExpectedMailboxRevision != f.Mailbox.Revision,
+		binding != nil && (active == nil || active.Revision != *binding),
+		binding == nil && active != nil && r.wholePreview():
 		return ErrRevisionConflict
 	}
 	return nil

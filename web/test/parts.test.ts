@@ -21,8 +21,7 @@ describe('the copy', () => {
         ...['No drafts waiting for review.', 'No quarantined messages.', 'Mark read', 'Mark unread', 'Star', 'Unstar', 'Move to trash', 'Move to inbox'],
         ...['Reply', 'Attachments', 'Download', 'Attachment removed', 'Opens outside WorkFort', 'Shown as plain text for safety.'],
         ...['Download link expired.', 'Get new link', 'Sender checks', 'From', 'To', 'Cc', 'Bcc', 'Reply-To', 'Subject', 'Message', 'Save draft'],
-        ...['Add file', 'Remove', 'Request review', 'Send message', 'Approve and send', 'Delete draft', 'Confirm send'],
-        ...['Check the sender, recipients, message, and files before sending.', 'Send this exact message', 'Confirm and send', 'Cancel'],
+        ...['Add file', 'Remove', 'Request review', 'Send message', 'Approve and send', 'Delete draft', 'Cancel'],
         ...['Drafted by agent', 'This draft changed. Reload to review the latest version.', 'Reload', 'Queued', 'Sending', 'Checking status'],
         ...['Canceled before send', 'Accepted', 'Delayed', 'Partially delivered', 'Partially failed', 'Delivered', 'Failed', 'Received', 'Reason'],
         ...['Size', 'Claimed recipients', 'Expires', 'Actions', 'Reprocess', 'Discard', 'Message routed.', 'Still unroutable.', 'Message rejected.'],
@@ -48,12 +47,9 @@ describe('the copy', () => {
         ...['Sent under agent rule', 'Approved by human', 'Rule changed or revoked', 'Sent this hour', 'Sent today'],
         // Inbox import
         ...['Inbox import', 'Importing into', 'Destination mailbox', 'Messages to import', 'New messages only', 'Existing and new messages'],
-        ...['Review import', 'Start import', 'Stop import', 'Source account', 'Folder', 'Who can read this mailbox', 'No current readers.', 'Show more'],
+        ...['Start import', 'Stop import', 'Source account', 'Folder', 'Imported', 'Imported from'],
         ...['Stop importing mail from this account? Already imported messages stay in the mailbox.'],
-        'All mail in this inbox — including forwards, aliases, and Bcc messages — goes to this mailbox only. Anyone who can read this mailbox now or later can see imported mail. Importing does not verify domains or grant sending permission.',
-        'Replacing an active import with new messages only skips mail not yet imported under the previous setting. Those messages stay untouched at your mail provider.',
-        ...['I understand who can read this mailbox and want to import this entire inbox into it', 'Refresh preview', 'Imported', 'Imported from'],
-        ...['Access or account details changed since this preview. Refresh to review the latest details.', 'Person', 'Group', 'Team', 'Everyone'],
+        'All mail in this inbox goes to the selected mailbox. Anyone who can read that mailbox can see it.',
         // Rows of at most four controls
         ...['More actions', 'More views', 'More settings', 'All statuses', 'Back', 'Unread', 'Starred'],
       ].sort(),
@@ -75,7 +71,6 @@ describe('the copy', () => {
       [copy.THROTTLE, proto.ThrottleState],
       [copy.AUTHORIZATION, proto.AgentSendAuthorizationState],
       [copy.IMPORT_MODE, proto.InboxImportMode],
-      [copy.READER, proto.InboxImportReaderKind],
     ] as [Record<number, string>, object][]) {
       const values = Object.values(of).filter((v) => typeof v === 'number' && v !== 0);
       expect(Object.keys(names).map(Number)).toEqual(values);

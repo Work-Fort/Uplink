@@ -115,32 +115,11 @@ function Snapshot(props: { draft: Draft }) {
   );
 }
 
-function ConfirmSend(props: { draft: Draft; keyFor: (request: string) => string; stale: boolean; onStale: () => void; reload: () => void; onClose: () => void }) {
+/** Sends a draft as it was shown. The same one goes out only once, however often that is tried. */
+function createSend() {
   const desk = useDesk();
-  const [sure, setSure] = createSignal(false);
-  // The dialog stays with the draft that it opened with, whatever comes in later.
-  const draft = props.draft;
-  const send = async () => {
-    try {
-      await desk.client.submit(draft, props.keyFor(JSON.stringify([draft.id, String(draft.revision), draft.snapshotHash])));
-    } catch (err) {
-      if (!conflict(err)) throw err;
-      return props.onStale();
-    }
-    desk.go(place('sent', { mailbox: draft.mailboxId }));
-  };
-  return (
-    <ActionDialog title={COPY.confirmTitle} action={COPY.confirmSend} disabled={!sure() || props.stale} run={send} onClose={props.onClose}>
-      <Show when={props.stale}>
-        <StaleNotice reload={props.reload} />
-      </Show>
-      <p>{COPY.confirmBody}</p>
-      <Snapshot draft={draft} />
-      <void-checkbox prop:checked={sure()} ref={on<{ checked: boolean }>('void-change', (d) => setSure(d.checked))}>
-        {COPY.confirmCheck}
-      </void-checkbox>
-    </ActionDialog>
-  );
+  const keyFor = createKeys();
+  return (d: Draft) => desk.client.submit(d, keyFor(JSON.stringify([d.id, String(d.revision), d.snapshotHash])));
 }
 
 function DeleteDraft(props: { draft: Draft; onStale: () => void; onClose: () => void; done: () => void }) {
@@ -168,16 +147,32 @@ export function Review(props: { mailbox: string; id: string; canDraft: boolean }
     () => props.id,
     (id, signal) => desk.client.draft(props.mailbox, id, signal),
   );
-  const [dialog, setDialog] = createSignal<'send' | 'delete' | ''>('', { ownedWrite: true });
-  const keyFor = createKeys();
+  const [deleting, setDeleting] = createSignal(false, { ownedWrite: true });
+  const action = createAction();
+  const submit = createSend();
+  let gone = false;
+  onCleanup(() => {
+    gone = true;
+  });
   const draft = () => answer().data;
-  const stale = createStale(() => props.id, () => draft()?.revision ?? 0n, () => !draft());
+  const stale = createStale(() => props.id, () => draft()?.revision ?? 0n, () => !draft() || action.busy());
   const again = () => {
-    setDialog('');
+    setDeleting(false);
     stale.clear();
+    action.clear();
     reload();
   };
-  const close = () => setDialog('');
+  const send = (d: Draft) =>
+    action.run(async () => {
+      try {
+        await submit(d);
+      } catch (err) {
+        if (!conflict(err)) throw err;
+        return stale.refuse();
+      }
+      if (!gone) desk.go(place('sent', { mailbox: d.mailboxId }));
+    });
+  const blocked = () => stale.is() || action.busy();
   const waiting = () => draft()?.status === DraftStatus.PENDING_REVIEW;
   return (
     <void-stack>
@@ -206,23 +201,21 @@ export function Review(props: { mailbox: string; id: string; canDraft: boolean }
             </void-stack>
           </void-card-body>
         </void-card>
+        <Failure error={action.error()} />
         <Show when={waiting()}>
           <void-actions>
-            <Button variant="filled" disabled={stale.is()} onPress={() => setDialog('send')}>
+            <Button variant="filled" disabled={blocked()} onPress={() => void send(draft()!)}>
               {byUser(draft()) ? COPY.send : COPY.approve}
             </Button>
             <Show when={props.canDraft}>
-              <Button color="error" disabled={stale.is()} onPress={() => setDialog('delete')}>
+              <Button color="error" disabled={blocked()} onPress={() => setDeleting(true)}>
                 {COPY.deleteDraft}
               </Button>
             </Show>
           </void-actions>
         </Show>
-        <Show when={dialog() === 'send'}>
-          <ConfirmSend draft={draft()!} keyFor={keyFor} stale={stale.is()} onStale={stale.refuse} reload={again} onClose={close} />
-        </Show>
-        <Show when={dialog() === 'delete'}>
-          <DeleteDraft draft={draft()!} onStale={stale.refuse} onClose={close} done={() => desk.go(place('review', { mailbox: props.mailbox }))} />
+        <Show when={deleting()}>
+          <DeleteDraft draft={draft()!} onStale={stale.refuse} onClose={() => setDeleting(false)} done={() => desk.go(place('review', { mailbox: props.mailbox }))} />
         </Show>
       </Show>
     </void-stack>
@@ -261,11 +254,11 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
   const [draft, setDraft] = createSignal<Draft | undefined>(undefined, { ownedWrite: true });
   const [form, setForm] = createSignal<Form>(BLANK, { ownedWrite: true });
   const [ready, setReady] = createSignal(false, { ownedWrite: true });
-  const [dialog, setDialog] = createSignal<'send' | 'delete' | ''>('', { ownedWrite: true });
+  const [deleting, setDeleting] = createSignal(false, { ownedWrite: true });
   const [paused, setPaused] = createSignal(false, { ownedWrite: true });
   const loading = createAction();
   const action = createAction();
-  const keyFor = createKeys();
+  const submit = createSend();
   // What the signals will say, for code that runs before they do.
   let current: Draft | undefined;
   let written = BLANK;
@@ -317,7 +310,7 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
       setReady(true);
     });
   const reload = () => {
-    setDialog('');
+    setDeleting(false);
     stale.clear();
     action.clear();
     void load();
@@ -379,10 +372,9 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
     });
   const send = () =>
     act(async () => {
-      await save();
-      if (!gone) setDialog('send');
+      await submit(await save());
+      if (!gone) desk.go(place('sent', { mailbox: props.mailbox }));
     });
-  const close = () => setDialog('');
   /** What an agent wrote is sent only after a review. */
   const sendable = () => !draft() || byUser(draft());
   const blocked = () => action.busy() || stale.is();
@@ -452,7 +444,7 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
             items={[
               { value: 'file', label: COPY.addFile, disabled: blocked(), run: () => picker?.click() },
               ...(sendable() ? [{ value: 'review', label: COPY.requestReview, disabled: blocked(), run: () => void review() }] : []),
-              ...(draft() ? [{ value: 'delete', label: COPY.deleteDraft, disabled: blocked(), destructive: true, run: () => setDialog('delete') }] : []),
+              ...(draft() ? [{ value: 'delete', label: COPY.deleteDraft, disabled: blocked(), destructive: true, run: () => setDeleting(true) }] : []),
             ]}
           />
         </void-actions>
@@ -471,11 +463,8 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
             if (files.length > 0) void attach(files);
           }}
         />
-        <Show when={dialog() === 'send' && draft()}>
-          <ConfirmSend draft={draft()!} keyFor={keyFor} stale={stale.is()} onStale={stale.refuse} reload={reload} onClose={close} />
-        </Show>
-        <Show when={dialog() === 'delete' && draft()}>
-          <DeleteDraft draft={draft()!} onStale={stale.refuse} onClose={close} done={() => desk.go(place('drafts', { mailbox: props.mailbox }))} />
+        <Show when={deleting() && draft()}>
+          <DeleteDraft draft={draft()!} onStale={stale.refuse} onClose={() => setDeleting(false)} done={() => desk.go(place('drafts', { mailbox: props.mailbox }))} />
         </Show>
       </Show>
     </void-stack>

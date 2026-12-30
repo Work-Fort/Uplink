@@ -115,7 +115,7 @@ func (f *importer) consent(box domain.Mailbox, mode domain.ImportMode) domain.Se
 	p, err := f.imports.Preview(f.Context(), ann, f.conn.ID, box.ID, mode, app.PageRequest{})
 	f.ok(err)
 	r := domain.SetInboxImport{MailboxID: box.ID, Mode: mode, ExpectedConnectionRevision: p.Connection.Revision, ExpectedMailboxRevision: p.Mailbox.Revision,
-		ExpectedFingerprint: p.Source.AccountFingerprint, ExpectedDigest: p.Digest, Confirm: true, AcknowledgesWholeInbox: true}
+		ExpectedFingerprint: p.Source.AccountFingerprint, ExpectedDigest: p.Digest}
 	if p.Existing != nil {
 		r.ExpectedBindingRevision = &p.Existing.Revision
 	}

@@ -264,7 +264,7 @@ func ofReaders(err error) error {
 	return err
 }
 
-// Set starts an import, when all that the person saw is still so.
+// Set starts an import, when all that the person says they saw is still so.
 func (s *InboxImports) Set(ctx context.Context, by domain.Caller, connectionID string, r domain.SetInboxImport) (v InboxImportView, err error) {
 	access, policy, err := s.consenter(ctx, by)
 	if err != nil {
@@ -285,9 +285,10 @@ func (s *InboxImports) Set(ctx context.Context, by domain.Caller, connectionID s
 		return v, err
 	}
 	f.PolicyRevision = policy.Revision
-	if _, err := s.agreed(access, f, source, r); err != nil {
+	if _, _, err := s.agreed(access, f, source, r); err != nil {
 		return v, err
 	}
+	read := f.Connection.Revision
 	var baseline *domain.InboxPosition
 	if r.Mode == domain.ImportNewOnly {
 		if baseline, err = readBaseline(ctx, reader, domain.Account{ConnectionID: connectionID, Credential: secret}, source); err != nil {
@@ -314,11 +315,14 @@ func (s *InboxImports) Set(ctx context.Context, by domain.Caller, connectionID s
 		if err := enabled(f.Connection); err != nil {
 			return b, err
 		}
-		version, err := s.agreed(now, f, source, r)
+		version, digest, err := s.agreed(now, f, source, r)
+		if err == nil && f.Connection.Revision != read {
+			err = domain.ErrRevisionConflict // the source and the baseline are of another one
+		}
 		if err == nil && f.PolicyRevision != policy.Revision {
 			err = domain.ErrConsentConflict
 		}
-		return domain.InboxImport{Mode: r.Mode, Source: source, ConsentDigest: r.ExpectedDigest, PolicyRevision: f.PolicyRevision, BundlesVersion: version, AuthorizedBy: by.Actor()}, err
+		return domain.InboxImport{Mode: r.Mode, Source: source, ConsentDigest: digest, PolicyRevision: f.PolicyRevision, BundlesVersion: version, AuthorizedBy: by.Actor()}, err
 	})
 	if err != nil {
 		return v, err
@@ -327,19 +331,20 @@ func (s *InboxImports) Set(ctx context.Context, by domain.Caller, connectionID s
 	return s.view(ctx, access, by, b)
 }
 
-// agreed checks what the person saw against what is so now.
-func (s *InboxImports) agreed(access domain.Access, f domain.InboxImportFacts, source domain.InboxSource, r domain.SetInboxImport) (version string, err error) {
-	_, version, digest, err := s.consent(access, f, source, r.Mode)
+// agreed checks what the person says they saw against what is so now, and returns the
+// digest of the latter.
+func (s *InboxImports) agreed(access domain.Access, f domain.InboxImportFacts, source domain.InboxSource, r domain.SetInboxImport) (version, digest string, err error) {
+	_, version, digest, err = s.consent(access, f, source, r.Mode)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := r.Current(f); err != nil {
-		return "", err
+		return "", "", err
 	}
-	if r.ExpectedFingerprint != source.AccountFingerprint || r.ExpectedDigest != digest {
-		return "", domain.ErrConsentConflict
+	if r.ExpectedFingerprint != "" && r.ExpectedFingerprint != source.AccountFingerprint || r.ExpectedDigest != "" && r.ExpectedDigest != digest {
+		return "", "", domain.ErrConsentConflict
 	}
-	return version, nil
+	return version, digest, nil
 }
 
 // readBaseline reads where the inbox ends now. It takes no mail.

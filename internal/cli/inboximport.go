@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strings"
 
 	uplinkv1 "github.com/Work-Fort/Proto/gen/go/workfort/uplink/v1"
 	"github.com/spf13/cobra"
@@ -14,11 +13,9 @@ import (
 	"github.com/Work-Fort/Uplink/internal/client"
 )
 
-// What the web UI says before a person agrees. web/src/copy.ts has the same.
+// importNote is what the web UI says too, in web/src/copy.ts.
 const (
-	importScope      = "All mail in this inbox — including forwards, aliases, and Bcc messages — goes to this mailbox only. Anyone who can read this mailbox now or later can see imported mail. Importing does not verify domains or grant sending permission."
-	importReplaces   = "Replacing an active import with new messages only skips mail not yet imported under the previous setting. Those messages stay untouched at your mail provider."
-	importConsent    = "I understand who can read this mailbox and want to import this entire inbox into it"
+	importNote       = "All mail in this inbox goes to the selected mailbox. Anyone who can read that mailbox can see it."
 	importNoReaders  = "No current readers."
 	importModeNew    = uplinkv1.InboxImportMode_INBOX_IMPORT_MODE_NEW_ONLY
 	importModeChoice = "which messages to import: "
@@ -94,13 +91,10 @@ func previewImport(c *connection) *cobra.Command {
 	}, func(p *page, r *uplinkv1.PreviewInboxImportResponse) {
 		p.facts("Source account", source(r.Source), "Destination mailbox", mailboxNamed(r.MailboxName, r.MailboxId), "Class", word(r.MailboxClass),
 			"Messages to import", word(r.ImportMode), "Preview token", r.ConsentDigest)
-		p.text(importScope)
+		p.text(importNote)
 		if b := r.ExistingBinding; b != nil {
 			p.line("")
 			p.facts("Importing into", mailboxNamed(b.MailboxName, b.MailboxId))
-			if r.ImportMode == importModeNew {
-				p.text(importReplaces)
-			}
 		}
 		total := ""
 		if r.EffectiveReadersTotal != nil {
@@ -122,36 +116,18 @@ func previewImport(c *connection) *cobra.Command {
 func setImport(c *connection) *cobra.Command {
 	var choice importChoice
 	var token string
-	var confirm bool
 	cmd := asking(c, "set <connection-id>", "Start an import, or replace the one that is there", 1, func(cmd *cobra.Command, api *client.Client, args []string) (*uplinkv1.InboxImportBinding, error) {
-		if !confirm {
-			return nil, fmt.Errorf("nothing was imported: look at \"uplink inbox-import preview\", then add --confirm-scope to say %q", importConsent)
-		}
 		in, err := choice.request()
 		if err != nil {
 			return nil, err
 		}
-		now, err := api.PreviewInboxImport(cmd.Context(), args[0], in)
-		if err != nil {
-			return nil, err
-		}
-		// The digest covers all else, so an older one is refused whatever is new.
-		if token == "" {
-			token = now.ConsentDigest
-		}
-		set := &uplinkv1.SetInboxImportRequest{MailboxId: now.MailboxId, ImportMode: now.ImportMode, ExpectedConnectionRevision: now.ConnectionRevision,
-			ExpectedMailboxRevision: now.MailboxRevision, ExpectedAccountFingerprint: now.GetSource().GetAccountFingerprint(), ExpectedConsentDigest: token,
-			Confirm: true, AcknowledgesWholeInbox: true}
-		if now.ExistingBinding != nil {
-			set.ExpectedBindingRevision = &now.ExistingBinding.Revision
-		}
-		return api.SetInboxImport(cmd.Context(), args[0], set)
+		// The digest of a preview covers all that it showed.
+		return api.SetInboxImport(cmd.Context(), args[0], &uplinkv1.SetInboxImportRequest{MailboxId: in.MailboxId, ImportMode: in.ImportMode, ExpectedConsentDigest: token})
 	}, (*page).binding)
-	cmd.Long = strings.Join([]string{"Starts an import.", importScope, `"uplink inbox-import preview" shows who can read the mailbox, and a preview token. With --preview-token
-the import only starts if all that the preview showed is still so.`}, "\n\n")
+	cmd.Long = "Starts an import.\n\n" + importNote
 	choice.addFlags(cmd)
-	cmd.Flags().StringVar(&token, "preview-token", "", "the preview that you looked at; Uplink refuses if something changed since (default a new one)")
-	cmd.Flags().BoolVar(&confirm, "confirm-scope", false, importConsent)
+	cmd.Flags().StringVar(&token, "preview-token", "", "the preview that you looked at; Uplink refuses if something changed since (optional)")
+	unneeded(cmd, "confirm-scope")
 	return cmd
 }
 
