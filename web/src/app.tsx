@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
-import { MailboxEventKind } from '@workfort/proto';
+import { MailboxEventKind, type Mailbox } from '@workfort/proto';
 import { APIError, type Client } from './client';
 import { COPY } from './copy';
 import { Composer, DraftList, Review } from './drafts';
 import { createLive } from './live';
 import { Folder, FOLDERS, Reader, type FolderView } from './mail';
-import { MailboxPicker, readable } from './mailboxes';
+import { MailboxPicker, ofAgent, readable } from './mailboxes';
 import { DeskContext, Link, type Desk } from './nav';
 import { Quarantine } from './quarantine';
 import { createQuery } from './query';
@@ -104,10 +104,38 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
 
   const providers = createQuery(() => 'providers', allowed((signal) => client.providers({ token: '', size: 1 }, signal)));
   const quarantine = createQuery(() => 'quarantine', allowed((signal) => client.quarantine({ token: '', size: 1 }, signal)));
+  // It doesn't say either who may let agents send. That can differ between mailboxes,
+  // so this looks for one: the mailbox that is open, or one on this page of the picker.
+  const [sendable, setSendable] = createSignal('', { ownedWrite: true });
+  let found = '';
+  const agents = createMemo(() => {
+    const open = chosen.answer().data;
+    const ids = [...(open ? [open] : []), ...(mailboxes.answer().data?.items ?? [])].filter(ofAgent).map((m: Mailbox) => m.id);
+    return JSON.stringify([...new Set(ids)]);
+  });
+  const sending = createQuery(agents, async (key, signal) => {
+    const ids = JSON.parse(key) as string[];
+    const may = async (id: string) => {
+      try {
+        await client.authorizations(id, { token: '', size: 1 }, signal);
+        return true;
+      } catch (err) {
+        if (err instanceof APIError && (err.status === 403 || err.status === 404)) return false;
+        throw err;
+      }
+    };
+    for (let i = 0; !found && i < ids.length; i += 5) {
+      const some = ids.slice(i, i + 5);
+      const answers = await Promise.all(some.map(may));
+      found = some.find((_, n) => answers[n]) ?? '';
+    }
+    setSendable(found); // it stays while other mailboxes are looked at
+  });
   /** The service doesn't say who manages mailboxes, except of those that they can't read. */
   const tabs = createMemo<readonly Tab[]>(() => {
-    if (providers.answer().data) return TABS;
-    return mailboxes.answer().data?.items.some((m) => !readable(m)) ? ['mailboxes'] : [];
+    const may = sendable() !== '';
+    if (providers.answer().data) return TABS.filter((t) => t !== 'sending' || may);
+    return [...(mailboxes.answer().data?.items.some((m) => !readable(m)) ? (['mailboxes'] as const) : []), ...(may ? (['sending'] as const) : [])];
   });
   const views = () => VIEWS.filter((v) => (v === 'quarantine' ? quarantine.answer().data : v === 'settings' ? tabs().length > 0 : true));
 
@@ -127,8 +155,8 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
     const box = untrack(mailbox);
     if (v === 'settings') {
       return (
-        <Show when={tabs().length > 0} fallback={<Show when={providers.answer().loading} fallback={<Notice color="warning">{COPY.denied}</Notice>}><Loading /></Show>}>
-          <Settings tab={at().tab} tabs={tabs()} go={(tab) => desk.go(place('settings', { tab }))} />
+        <Show when={tabs().length > 0} fallback={<Show when={providers.answer().loading || mailboxes.answer().loading || sending.answer().loading} fallback={<Notice color="warning">{COPY.denied}</Notice>}><Loading /></Show>}>
+          <Settings tab={at().tab} tabs={tabs()} sending={sendable()} go={(tab) => desk.go(place('settings', { tab }))} />
         </Show>
       );
     }
@@ -171,7 +199,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
             list={mailboxes}
             value={mailbox()}
             chosen={chosen.answer().data}
-            onlyReadable
+            only={readable}
             onChange={(id) => desk.go(place(view(), { mailbox: id }))}
           />
         </Show>

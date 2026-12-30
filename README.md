@@ -147,7 +147,8 @@ An agent only drafts, and a person sends what it wrote, unless somebody with
 `/v1/mailboxes/{mailbox_id}/send-authorizations`. That is for one agent, its own
 mailbox and one sender, to any recipient or to a list of exact addresses, with
 limits or without. The agent then submits with `submit-authorized`. Revoking or
-changing the authorization stops what no provider was asked to send yet.
+changing the authorization stops what no provider was asked to send yet. In the web
+UI that is Settings, Agent sending.
 
 ## Develop
 

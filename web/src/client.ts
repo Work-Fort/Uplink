@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create, type DescMessage, type MessageInitShape, type MessageShape } from '@bufbuild/protobuf';
 import {
+  AgentSendAuthorizationSchema,
+  AgentSendAuthorizationUsageSchema,
   AttachmentDownloadLinkSchema,
+  CreateAgentSendAuthorizationRequestSchema,
   CreateDomainRequestSchema,
   CreateDraftAttachmentUploadIntentRequestSchema,
   CreateDraftRequestSchema,
@@ -18,6 +21,7 @@ import {
   DraftStatusSchema,
   FinalizeDraftAttachmentRequestSchema,
   fromWireJson,
+  ListAgentSendAuthorizationsResponseSchema,
   ListDeliveriesResponseSchema,
   ListDomainsResponseSchema,
   ListDraftsResponseSchema,
@@ -36,12 +40,14 @@ import {
   ReprocessQuarantinedRequestSchema,
   ReprocessQuarantinedResponseSchema,
   RequestDraftReviewRequestSchema,
+  RevokeAgentSendAuthorizationRequestSchema,
   SenderIdentitySchema,
   UplinkSubmissionSchema as SubmissionSchema,
   SubmissionStateSchema,
   SubmitDraftRequestSchema,
   SuppressionEntrySchema,
   toWireJson,
+  UpdateAgentSendAuthorizationRequestSchema,
   UpdateDeliveryRequestSchema,
   UpdateDomainRequestSchema,
   UpdateDraftRequestSchema,
@@ -49,6 +55,7 @@ import {
   UpdateProviderConnectionRequestSchema,
   UpdateSenderIdentityRequestSchema,
   VerifyDomainRequestSchema,
+  type AgentSendAuthorization,
   type AttachmentDownloadLink,
   type DeliveryFolder,
   type DeliverySummary,
@@ -185,6 +192,7 @@ export function createClient(apiBase: string) {
   const at = (revision: bigint) => ({ expected_revision: String(revision) });
   const box = (mailbox: string) => `/mailboxes/${id(mailbox)}`;
   const one = (d: Pick<Draft, 'id' | 'mailboxId'>) => `${box(d.mailboxId)}/drafts/${id(d.id)}`;
+  const rule = (a: Pick<AgentSendAuthorization, 'id' | 'mailboxId'>) => `${box(a.mailboxId)}/send-authorizations/${id(a.id)}`;
   const link = async (path: string): Promise<AttachmentDownloadLink> => {
     const l = read(AttachmentDownloadLinkSchema, await call('POST', `${path}/download-link`));
     storageURL(l.url);
@@ -204,6 +212,20 @@ export function createClient(apiBase: string) {
     createMailbox: (m: MessageInitShape<typeof CreateMailboxRequestSchema>) => tell('POST', '/mailboxes', CreateMailboxRequestSchema, m, MailboxSchema),
     updateMailbox: (mailbox: string, m: MessageInitShape<typeof UpdateMailboxRequestSchema>) =>
       tell('PATCH', box(mailbox), UpdateMailboxRequestSchema, m, MailboxSchema),
+
+    // What people let the agent of a mailbox send without a review.
+    authorizations: async (mailbox: string, p: PageRequest, signal?: AbortSignal): Promise<Page<AgentSendAuthorization>> => {
+      const m = await ask(ListAgentSendAuthorizationsResponseSchema, paged(`${box(mailbox)}/send-authorizations`, p), signal);
+      return { items: m.authorizations, next: m.nextPageToken };
+    },
+    authorization: (a: AgentSendAuthorization, signal?: AbortSignal) => ask(AgentSendAuthorizationSchema, rule(a), signal),
+    authorizationUsage: (a: AgentSendAuthorization, signal?: AbortSignal) => ask(AgentSendAuthorizationUsageSchema, `${rule(a)}/usage`, signal),
+    createAuthorization: (mailbox: string, m: MessageInitShape<typeof CreateAgentSendAuthorizationRequestSchema>) =>
+      tell('POST', `${box(mailbox)}/send-authorizations`, CreateAgentSendAuthorizationRequestSchema, m, AgentSendAuthorizationSchema),
+    updateAuthorization: (a: AgentSendAuthorization, m: MessageInitShape<typeof UpdateAgentSendAuthorizationRequestSchema>) =>
+      tell('PUT', rule(a), UpdateAgentSendAuthorizationRequestSchema, m, AgentSendAuthorizationSchema),
+    revokeAuthorization: (a: AgentSendAuthorization) =>
+      tell('POST', `${rule(a)}/revoke`, RevokeAgentSendAuthorizationRequestSchema, { expectedRevision: a.revision }, AgentSendAuthorizationSchema),
 
     // Deliveries.
     deliveries: async (

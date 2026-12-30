@@ -1,0 +1,57 @@
+{
+  "authorizations": [
+    {
+      "id": "asa_now",
+      "mailbox_id": "mbx_helper",
+      "agent_id": "agt_helper",
+      "sender_identity_id": "snd_helper",
+      "reply_to_address": "helper@example.com",
+      "recipients": {
+        "mode": "AGENT_SEND_RECIPIENT_MODE_ALLOWLIST",
+        "allowed_addresses": [
+          "ann@example.org",
+          "bo@example.net"
+        ]
+      },
+      "limits": {
+        "mode": "AGENT_SEND_LIMIT_MODE_LIMITED",
+        "hourly_recipient_limit": "10",
+        "daily_recipient_limit": "50"
+      },
+      "state": "AGENT_SEND_AUTHORIZATION_STATE_ACTIVE",
+      "revision": "3",
+      "authorized_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "created_at": "2026-12-21T03:15:00Z",
+      "updated_at": "2026-12-21T04:15:00Z"
+    },
+    {
+      "id": "asa_old",
+      "mailbox_id": "mbx_helper",
+      "agent_id": "agt_helper",
+      "sender_identity_id": "snd_helper",
+      "reply_to_address": "helper@example.com",
+      "recipients": {
+        "mode": "AGENT_SEND_RECIPIENT_MODE_ANY"
+      },
+      "limits": {
+        "mode": "AGENT_SEND_LIMIT_MODE_UNLIMITED"
+      },
+      "state": "AGENT_SEND_AUTHORIZATION_STATE_REVOKED",
+      "revision": "2",
+      "authorized_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "created_at": "2026-12-21T01:15:00Z",
+      "updated_at": "2026-12-21T02:15:00Z",
+      "revoked_by": {
+        "kind": "user",
+        "subject": "bo"
+      },
+      "revoked_at": "2026-12-21T02:15:00Z"
+    }
+  ]
+}

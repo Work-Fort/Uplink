@@ -4,7 +4,7 @@ import * as proto from '@workfort/proto';
 import { validLink } from '../src/body';
 import * as copy from '../src/copy';
 import { COPY, named, SUBMISSION } from '../src/copy';
-import { readAddresses, showAddress, showAddresses } from '../src/format';
+import { canonicalList, readAddresses, showAddress, showAddresses } from '../src/format';
 import { parsePlace, place, placeHref } from '../src/route';
 
 const sources = import.meta.glob<string>('../src/**/*.{ts,tsx}', { eager: true, query: '?raw', import: 'default' });
@@ -38,6 +38,14 @@ describe('the copy', () => {
         ...['Pending', 'Not supported', 'Unverified routing', 'Unknown address', 'Multiple destinations', 'Message too large', 'Bounced'],
         ...['Spam complaint', 'Added manually', 'Human', 'Editing', 'Waiting for review', 'Submitted', 'Pass', 'Fail', 'Soft fail', 'Neutral'],
         ...['Temporary error', 'Permanent error', 'Suppressed', 'Active', 'Provider rate limit', 'Mailbox limit reached', 'Fort limit reached'],
+        // Agent sending
+        ...['Agent sending', 'No agent sending rules yet. Agents only write drafts by default.', 'Allow agent sending', 'Sender', 'Sending limits'],
+        ...['Approved addresses', 'Max per message', 'Authorized by', 'Revoked by', 'Only approved addresses (Recommended)', 'Any recipient'],
+        ...['Set sending limits (Recommended)', 'No Uplink limit'],
+        ...['Unrestricted sending lets this agent email without review or limits. You can revoke it anytime.'],
+        ...['One email address per line. Addresses are saved in lowercase.', 'Save rule', 'Revoke rule', 'Clear limit', 'Revoke agent sending'],
+        ...['This agent will return to drafts only, and queued messages under this rule will not send.', 'Revoke', 'Revoked'],
+        ...['Sent under agent rule', 'Approved by human', 'Rule changed or revoked', 'Sent this hour', 'Sent today'],
       ].sort(),
     );
   });
@@ -55,10 +63,14 @@ describe('the copy', () => {
       [copy.SUPPRESSED, proto.SuppressionReason],
       [copy.CLASS, proto.MailboxClass],
       [copy.THROTTLE, proto.ThrottleState],
+      [copy.AUTHORIZATION, proto.AgentSendAuthorizationState],
     ] as [Record<number, string>, object][]) {
       const values = Object.values(of).filter((v) => typeof v === 'number' && v !== 0);
       expect(Object.keys(names).map(Number)).toEqual(values);
     }
+    const known = (of: object) => Object.values(of).filter((v) => typeof v === 'number' && v !== 0).sort();
+    expect(Object.keys(copy.SEND_TO).map(Number).sort()).toEqual(known(proto.AgentSendRecipientMode));
+    expect(Object.keys(copy.SEND_LIMIT).map(Number).sort()).toEqual(known(proto.AgentSendLimitMode));
     expect(named(SUBMISSION, 99 as proto.SubmissionState)).toBe('—');
   });
 
@@ -116,6 +128,10 @@ describe('addresses', () => {
     expect(readAddresses(showAddresses(list))).toEqual(list);
     expect(readAddresses(' a@example.org ;\nb@example.org,, ')).toEqual(['a@example.org', 'b@example.org'].map((address) => ({ address, displayName: '' })));
   });
+  it('are kept in lower case, each once, and only ASCII letters change', () => {
+    expect(canonicalList(' Ann@Example.ORG\nann@example.org\n\nbo@example.net ')).toEqual(['ann@example.org', 'bo@example.net']);
+    expect(canonicalList('\u212aim@example.org')).toEqual(['\u212aim@example.org']); // the Kelvin sign isn't a k
+  });
   it('always show the address, in its own order', () => {
     expect(showAddress({ address: 'evil@example.org', displayName: 'bank\u202e@example.com' })).toBe('bank@example.com <evil@example.org>');
   });
@@ -127,6 +143,7 @@ describe('places', () => {
     place('trash', { mailbox: 'mbx_1', item: 'dlv 1' }),
     place('drafts', { mailbox: 'mbx_1', item: 'new', reply: 'dlv_1' }),
     place('settings', { tab: 'senders' }),
+    place('settings', { tab: 'sending' }),
     place('quarantine'),
   ])('have an address: %o', (p) => {
     expect(parsePlace(placeHref('home', p))).toEqual(p);

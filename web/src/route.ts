@@ -4,7 +4,7 @@
 export const VIEWS = ['inbox', 'sent', 'drafts', 'review', 'archive', 'trash', 'quarantine', 'settings'] as const;
 export type View = (typeof VIEWS)[number];
 
-export const TABS = ['providers', 'domains', 'senders', 'mailboxes', 'suppressions'] as const;
+export const TABS = ['providers', 'domains', 'senders', 'mailboxes', 'suppressions', 'sending'] as const;
 export type Tab = (typeof TABS)[number];
 
 export interface Place {

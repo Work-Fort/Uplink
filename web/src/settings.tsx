@@ -19,34 +19,14 @@ import {
 import type { Page, PageRequest } from './client';
 import { ADAPTER, CAPABILITY, CLASS, COPY, named, NONE, SUPPRESSED, THROTTLE, VERIFICATION } from './copy';
 import { on } from './events';
+import { cap, createForm, enumOptions, MANY, shown } from './form';
 import { readList, when } from './format';
 import { MailboxBadges, MailboxPicker } from './mailboxes';
 import { useDesk } from './nav';
 import { createQuery } from './query';
 import { TABS, type Tab } from './route';
+import { Sending } from './sending';
 import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Notice, Search, Switch, Text, type List, type Option } from './ui';
-
-/** Enough for all connections and domains of a Fort, which don't grow with its people. */
-const MANY = 100;
-
-/** The form's values, each under its name in the contract. */
-function createForm<T extends object>(start: T) {
-  const [values, setValues] = createSignal<{ of: T }>({ of: start }, { ownedWrite: true });
-  let now = start;
-  return {
-    values: () => values().of,
-    now: () => now,
-    set: <K extends keyof T>(name: K) => (value: T[K]) => {
-      now = { ...now, [name]: value };
-      setValues({ of: now });
-    },
-  };
-}
-
-const cap = (text: string): bigint | undefined => (/^\d+$/.test(text.trim()) ? BigInt(text.trim()) : undefined);
-const shown = (n: bigint | number | undefined): string => (n === undefined ? '' : String(n));
-const enumOptions = (names: Partial<Record<number, string>>): Option[] =>
-  Object.entries(names).map(([value, label]) => ({ value, label: label! }));
 
 /** A list with a button that adds to it. Choosing a row opens it. */
 function Section<T extends { id: string }>(props: {
@@ -576,15 +556,22 @@ function Suppressions() {
   );
 }
 
-const PANELS: Record<Tab, () => JSX.Element> = {
+const PANELS: Record<Tab, (sending: string) => JSX.Element> = {
   providers: () => <Providers />,
   domains: () => <Domains />,
   senders: () => <Senders />,
   mailboxes: () => <Mailboxes />,
   suppressions: () => <Suppressions />,
+  sending: (mailbox) => <Sending mailbox={mailbox} />,
 };
 
-export function Settings(props: { tab: Tab | ''; tabs: readonly Tab[]; go: (tab: Tab) => void }) {
+export function Settings(props: {
+  tab: Tab | '';
+  tabs: readonly Tab[];
+  /** A mailbox whose agent the caller may let send, for that tab to start with. */
+  sending: string;
+  go: (tab: Tab) => void;
+}) {
   const tab = () => TABS.find((t) => t === props.tab && props.tabs.includes(t)) ?? props.tabs[0]!;
   return (
     <void-tabs variant="underline" prop:value={tab()} ref={on<{ value: Tab }>('void-change', (d) => props.go(d.value))}>
@@ -594,7 +581,7 @@ export function Settings(props: { tab: Tab | ''; tabs: readonly Tab[]; go: (tab:
       <For each={props.tabs}>
         {(t) => (
           <void-tabs-content value={t}>
-            <Show when={tab() === t}>{PANELS[t]()}</Show>
+            <Show when={tab() === t}>{PANELS[t](props.sending)}</Show>
           </void-tabs-content>
         )}
       </For>

@@ -7,6 +7,9 @@ import { Badge, Choice, Pages, type List } from './ui';
 /** A list of mailboxes says this only of those that the caller may read. */
 export const readable = (m: Mailbox): boolean => m.unreadCount !== undefined;
 
+/** One whose agent can be allowed to send, by somebody who may read it too. */
+export const ofAgent = (m: Mailbox): boolean => m.mailboxClass === MailboxClass.AGENT && readable(m);
+
 export function MailboxBadges(props: { of: Mailbox }) {
   const badges = () => [
     ...(props.of.sensitive ? [COPY.sensitive] : []),
@@ -22,11 +25,11 @@ export function MailboxPicker(props: {
   /** The chosen one, which may be on another page. */
   chosen?: Mailbox;
   onChange: (id: string) => void;
-  /** Leaves out those that the caller only manages. */
-  onlyReadable?: boolean;
+  /** Leaves out the others. */
+  only?: (m: Mailbox) => boolean;
 }) {
   const options = () => {
-    const page = (props.list.answer().data?.items ?? []).filter((m) => !props.onlyReadable || readable(m));
+    const page = (props.list.answer().data?.items ?? []).filter((m) => props.only?.(m) ?? true);
     const found = page.map((m) => ({ value: m.id, label: m.unreadCount ? `${m.name} (${m.unreadCount})` : m.name }));
     if (found.some((o) => o.value === props.value)) return found;
     return [{ value: props.value, label: props.chosen?.name || props.value || NONE }, ...found];

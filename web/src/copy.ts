@@ -2,6 +2,9 @@
 // Every word that people see. Uplink's Lead writes them: don't add or change one
 // here on your own.
 import {
+  AgentSendAuthorizationState,
+  AgentSendLimitMode,
+  AgentSendRecipientMode,
   DomainVerificationStatus,
   DraftStatus,
   MailAuthResult,
@@ -9,6 +12,7 @@ import {
   ProviderAdapterKind,
   ProviderCapability,
   QuarantineReason,
+  SubmissionFailureReason,
   SubmissionRecipientState,
   SubmissionState,
   SuppressionReason,
@@ -98,6 +102,7 @@ export const COPY = {
     senders: 'Senders',
     mailboxes: 'Mailboxes',
     suppressions: 'Suppressions',
+    sending: 'Agent sending',
   },
   addProvider: 'Add provider',
   addDomain: 'Add domain',
@@ -148,6 +153,27 @@ export const COPY = {
   no: 'No',
   unlimited: 'Unlimited',
   none: 'None',
+
+  emptySending: 'No agent sending rules yet. Agents only write drafts by default.',
+  allowSending: 'Allow agent sending',
+  sender: 'Sender',
+  sendingLimits: 'Sending limits',
+  approvedAddresses: 'Approved addresses',
+  maxPerMessage: 'Max per message',
+  authorizedBy: 'Authorized by',
+  revokedBy: 'Revoked by',
+  unrestricted: 'Unrestricted sending lets this agent email without review or limits. You can revoke it anytime.',
+  addressHelp: 'One email address per line. Addresses are saved in lowercase.',
+  saveRule: 'Save rule',
+  revokeRule: 'Revoke rule',
+  clearLimit: 'Clear limit',
+  revokeTitle: 'Revoke agent sending',
+  revokeBody: 'This agent will return to drafts only, and queued messages under this rule will not send.',
+  revoke: 'Revoke',
+  sentThisHour: 'Sent this hour',
+  sentToday: 'Sent today',
+  underRule: 'Sent under agent rule',
+  approvedByHuman: 'Approved by human',
 
   unavailable: 'Unable to load right now. Try again.',
   denied: 'You do not have access to this action.',
@@ -246,6 +272,26 @@ export const THROTTLE: Names<ThrottleState> = {
   [ThrottleState.FORT_QUOTA_EXHAUSTED]: 'Fort limit reached',
 };
 
+export const SEND_TO: Names<AgentSendRecipientMode> = {
+  [AgentSendRecipientMode.ALLOWLIST]: 'Only approved addresses (Recommended)',
+  [AgentSendRecipientMode.ANY]: 'Any recipient',
+};
+
+export const SEND_LIMIT: Names<AgentSendLimitMode> = {
+  [AgentSendLimitMode.LIMITED]: 'Set sending limits (Recommended)',
+  [AgentSendLimitMode.UNLIMITED]: 'No Uplink limit',
+};
+
+export const AUTHORIZATION: Names<AgentSendAuthorizationState> = {
+  [AgentSendAuthorizationState.ACTIVE]: 'Active',
+  [AgentSendAuthorizationState.REVOKED]: 'Revoked',
+};
+
+/** Only the reasons that the Lead has written words for. */
+export const FAILURE: Names<SubmissionFailureReason> = {
+  [SubmissionFailureReason.AUTHORIZATION_REVOKED]: 'Rule changed or revoked',
+};
+
 /** Shown for what isn't known or isn't there. */
 export const NONE = '—';
 
@@ -274,4 +320,7 @@ export const FIELDS: Record<string, string> = {
   mailbox_id: COPY.mailbox,
   assigned_agent_id: COPY.assignedAgent,
   expires_at: COPY.expires,
+  agent_id: COPY.agent,
+  recipients: COPY.recipients,
+  limits: COPY.sendingLimits,
 };
