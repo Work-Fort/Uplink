@@ -49,6 +49,6 @@ func rootCommand() *cobra.Command {
 		},
 	}
 	config.AddFlags(daemon.Flags())
-	root.AddCommand(daemon)
+	root.AddCommand(daemon, probeCommand())
 	return root
 }

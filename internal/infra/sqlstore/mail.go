@@ -60,9 +60,35 @@ func addressTexts(lists ...[]domain.EmailAddress) (out []string) {
 	return out
 }
 
+// receipt notes that a message of a provider reached a destination, and reports
+// whether it did before.
+func (q querier) receipt(ctx context.Context, from domain.InboundSource, destination string) (repeat bool, err error) {
+	if from.MessageID == "" {
+		return false, nil
+	}
+	n, err := q.count(ctx, `SELECT 1 FROM inbound_receipts WHERE connection_id = ? AND message_id = ? AND destination = ?`, from.ConnectionID, from.MessageID, destination)
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	return false, q.exec(ctx, `INSERT INTO inbound_receipts (connection_id, message_id, destination, created_at) VALUES (?, ?, ?, ?)`,
+		from.ConnectionID, from.MessageID, destination, ms(now()))
+}
+
 func (q querier) deliver(ctx context.Context, c domain.MessageContent, to []domain.Delivery) ([]domain.Delivery, error) {
 	c.ID, c.CreatedAt = newID("msg"), now()
-	out := slices.Clone(to)
+	var out []domain.Delivery
+	for _, d := range to {
+		repeat, err := q.receipt(ctx, d.Source, d.MailboxID)
+		if err != nil {
+			return nil, err
+		}
+		if !repeat {
+			out = append(out, d)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
 	// Only what every mailbox with the message may see. Bcc is with its delivery.
 	texts := append(addressTexts([]domain.EmailAddress{c.From}, c.ReplyTo, c.To, c.Cc), c.Subject, c.BodyText)
 	for _, f := range c.Attachments {
@@ -697,8 +723,15 @@ func (s *Store) Dispatch(ctx context.Context, id string, t time.Time) (out domai
 // AcceptSubmission implements domain.SubmissionStore.
 func (s *Store) AcceptSubmission(ctx context.Context, id string, c domain.MessageContent, to domain.Delivery, next func(domain.Submission) (domain.Submission, error)) (out domain.Submission, err error) {
 	err = s.tx(ctx, func(q querier) error {
-		if err := q.execOne(ctx, `DELETE FROM outbox WHERE submission_id = ?`, id); err != nil {
-			return err // another worker was faster
+		waiting, err := q.submission(ctx, id)
+		if err != nil {
+			return err
+		}
+		if waiting.State != domain.SubmissionDispatching && waiting.State != domain.SubmissionReconciling {
+			return domain.ErrStateConflict // another worker was faster
+		}
+		if err := q.exec(ctx, `DELETE FROM outbox WHERE submission_id = ?`, id); err != nil {
+			return err
 		}
 		copies, err := q.deliver(ctx, c, []domain.Delivery{to})
 		if err != nil {
@@ -717,6 +750,15 @@ func (s *Store) AcceptSubmission(ctx context.Context, id string, c domain.Messag
 func (s *Store) ThrottleConnection(ctx context.Context, id string, until time.Time) error {
 	return s.tx(ctx, func(q querier) error {
 		return q.exec(ctx, `UPDATE provider_connections SET throttled_until = ? WHERE id = ? AND throttled_until < ?`, ms(until), id, ms(until))
+	})
+}
+
+// Suppress implements domain.SubmissionStore.
+func (s *Store) Suppress(ctx context.Context, address string, why domain.SuppressionReason) error {
+	return s.tx(ctx, func(q querier) error {
+		return q.exec(ctx, `INSERT INTO suppressions (id, address, reason, created_at, expires_at) VALUES (?, ?, ?, ?, 0)
+			ON CONFLICT (address) DO UPDATE SET id = excluded.id, reason = excluded.reason, created_at = excluded.created_at, expires_at = 0 WHERE suppressions.expires_at > 0`,
+			newID("spr"), address, why, ms(now()))
 	})
 }
 
@@ -829,6 +871,10 @@ func scanQuarantined(scan scan) (i domain.QuarantinedItem, err error) {
 func (s *Store) Quarantine(ctx context.Context, i domain.QuarantinedItem) (out domain.QuarantinedItem, err error) {
 	id := newID("qua")
 	err = s.tx(ctx, func(q querier) error {
+		repeat, err := q.receipt(ctx, domain.InboundSource{ConnectionID: i.ConnectionID, MessageID: i.ProviderMessageID}, "quarantine "+string(i.Reason))
+		if err != nil || repeat {
+			return err
+		}
 		if err := q.exec(ctx, `INSERT INTO quarantine (id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
 			id, i.ConnectionID, i.Reason, i.ObjectKey, ms(i.ReceivedAt), i.SizeBytes, i.ClaimedRecipients, ms(i.RetentionExpiresAt), i.StoredBytes); err != nil {
 			return err

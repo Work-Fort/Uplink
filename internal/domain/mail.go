@@ -80,7 +80,12 @@ type Delivery struct {
 	ReceivedAt   time.Time
 	Revision     int64
 	Attachments  []Attachment
+	// Source is where inbound mail came from. Only the store sees it.
+	Source InboundSource
 }
+
+// InboundSource names a message at a provider, or nothing.
+type InboundSource struct{ ConnectionID, MessageID string }
 
 // DeliverySummary is a delivery in a list, without its files and texts.
 type DeliverySummary struct {
@@ -382,6 +387,7 @@ const (
 type QuarantinedItem struct {
 	ID                 string
 	ConnectionID       string
+	ProviderMessageID  string // only to store it once
 	Reason             QuarantineReason
 	ObjectKey          string
 	ReceivedAt         time.Time

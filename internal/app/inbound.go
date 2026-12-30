@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,8 @@ const (
 	maxInboundFiles    = 100
 	maxInboundText     = 2 << 20
 	maxInboundHeaders  = 1000 // addresses
+	// maxClaimedDomains bounds the lookups that a forged message can cause.
+	maxClaimedDomains = 50
 )
 
 // InboundStores are the stores that inbound mail needs.
@@ -108,26 +111,81 @@ func overLimit(m domain.InboundMessage) bool {
 		len(c.To)+len(c.Cc)+len(c.ReplyTo) > maxInboundHeaders
 }
 
-// Receive takes one message of a connection. It is safe to call again after an
-// error, but not after a success.
+// claims counts the addresses of domains that the connection receives for, among
+// all that the message names.
+func (i *Inbound) claims(ctx context.Context, connectionID string, m domain.InboundMessage) (n int, err error) {
+	named := append(slices.Clone(m.EnvelopeRecipients), m.Claimed...)
+	for _, a := range slices.Concat(m.Content.To, m.Content.Cc) {
+		named = append(named, a.Address)
+	}
+	seen, ours := map[string]bool{}, map[string]bool{}
+	for _, raw := range named {
+		address, name, err := domain.NormalizeAddress("recipient", raw)
+		if err != nil || seen[address] {
+			continue
+		}
+		seen[address] = true
+		known, looked := ours[name]
+		if !looked {
+			if len(ours) == maxClaimedDomains {
+				continue
+			}
+			d, err := i.stores.Routes.DomainNamed(ctx, name)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return 0, err
+			}
+			known = err == nil && d.Inbound.ConnectionID == connectionID
+			ours[name] = known
+		}
+		if known {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func dropped(connectionID string) {
+	slog.Warn("dropped mail that isn't known to be for this Fort", "connection_id", connectionID)
+}
+
+// unproven puts mail into quarantine that nothing trusted has a destination for.
+// When it doesn't even name a domain of the connection it can be another Fort's,
+// and then nobody here learns of it.
+func (i *Inbound) unproven(ctx context.Context, connectionID string, m domain.InboundMessage, why domain.QuarantineReason) error {
+	n, err := i.claims(ctx, connectionID, m)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		dropped(connectionID)
+		return nil
+	}
+	if n > 1 && why == domain.QuarantineEnvelopeUnproven {
+		why = domain.QuarantineAmbiguous
+	}
+	return i.quarantine(ctx, connectionID, m, nil, why)
+}
+
+// Receive takes one message of a connection. It is safe to call again.
 func (i *Inbound) Receive(ctx context.Context, connectionID string, m domain.InboundMessage) error {
-	if overLimit(m) {
+	if m.Provenance != domain.EnvelopeVerified {
+		m.Provenance, m.EnvelopeRecipients = domain.AmbiguousUnproven, nil
+	}
+	if m.Unreadable || overLimit(m) {
 		// Only that it was here is kept.
-		return i.quarantine(ctx, connectionID, m, nil, domain.QuarantineLimit)
+		return i.unproven(ctx, connectionID, m, domain.QuarantineLimit)
 	}
 	if len(m.EnvelopeRecipients) == 0 {
-		return i.quarantine(ctx, connectionID, m, nil, domain.QuarantineEnvelopeUnproven)
+		return i.unproven(ctx, connectionID, m, domain.QuarantineEnvelopeUnproven)
 	}
 	r, err := i.route(ctx, connectionID, m.EnvelopeRecipients)
 	if err != nil {
 		return err
 	}
 	if len(r.mailboxes)+len(r.unknown)+len(r.unproven) == 0 {
-		slog.Warn("dropped mail that isn't for this Fort", "connection_id", connectionID)
+		dropped(connectionID)
 		return nil
 	}
-	// What can't be routed comes first: a repeat after an error may put it there
-	// twice, but never delivers twice.
 	for _, rest := range []struct {
 		envelope []string
 		why      domain.QuarantineReason
@@ -147,14 +205,15 @@ func (i *Inbound) Receive(ctx context.Context, connectionID string, m domain.Inb
 	}
 	to := make([]domain.Delivery, 0, len(r.mailboxes))
 	for _, box := range r.mailboxes {
-		to = append(to, i.delivery(box.ID, m, i.now()))
+		to = append(to, i.delivery(connectionID, box.ID, m, i.now()))
 	}
 	_, err = i.stores.Deliveries.Deliver(ctx, content, to)
 	return err
 }
 
-func (i *Inbound) delivery(mailboxID string, m domain.InboundMessage, received time.Time) domain.Delivery {
-	d := domain.Delivery{MailboxID: mailboxID, Direction: domain.Inbound, Folder: domain.FolderInbox, ReceivedAt: received}
+func (i *Inbound) delivery(connectionID, mailboxID string, m domain.InboundMessage, received time.Time) domain.Delivery {
+	d := domain.Delivery{MailboxID: mailboxID, Direction: domain.Inbound, Folder: domain.FolderInbox, ReceivedAt: received,
+		Source: domain.InboundSource{ConnectionID: connectionID, MessageID: m.ProviderMessageID}}
 	if m.ThreadID != "" {
 		d.ThreadKey = i.pages.thread(mailboxID, m.ThreadID)
 	}
@@ -229,7 +288,7 @@ func (i *Inbound) content(ctx context.Context, m domain.InboundMessage) (domain.
 // One over a limit is only counted.
 func (i *Inbound) quarantine(ctx context.Context, connectionID string, m domain.InboundMessage, envelope []string, why domain.QuarantineReason) error {
 	now := i.now()
-	item := domain.QuarantinedItem{ConnectionID: connectionID, Reason: why, ReceivedAt: now, SizeBytes: m.SizeBytes,
+	item := domain.QuarantinedItem{ConnectionID: connectionID, ProviderMessageID: m.ProviderMessageID, Reason: why, ReceivedAt: now, SizeBytes: m.SizeBytes,
 		ClaimedRecipients: int32(min(len(m.Content.To)+len(m.Content.Cc), 1<<20)), RetentionExpiresAt: now.Add(quarantineLifetime)} //nolint:gosec // was bounded
 	if why != domain.QuarantineLimit {
 		m.EnvelopeRecipients = envelope
@@ -307,7 +366,7 @@ func (i *Inbound) Reprocess(ctx context.Context, by domain.Caller, id string, ex
 		if err != nil {
 			return "", err
 		}
-		err = i.stores.Quarantine.ReleaseQuarantined(ctx, id, expected, content, i.delivery(to.ID, message, item.ReceivedAt), record)
+		err = i.stores.Quarantine.ReleaseQuarantined(ctx, id, expected, content, i.delivery(item.ConnectionID, to.ID, message, item.ReceivedAt), record)
 		return outcome, err
 	}
 	known, _, err := i.stores.Requests.Record(ctx, record)
@@ -330,6 +389,9 @@ func (i *Inbound) destination(ctx context.Context, by domain.Caller, access doma
 	err = json.NewDecoder(io.LimitReader(f, item.StoredBytes)).Decode(&m)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return "", m, to, fmt.Errorf("read a quarantined message: %w", err)
+	}
+	if m.Provenance != domain.EnvelopeVerified {
+		return StillUnroutable, m, to, nil
 	}
 	r, err := i.route(ctx, item.ConnectionID, m.EnvelopeRecipients)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -321,6 +322,66 @@ func TestMailboxes(t *testing.T) {
 		if got.Class != domain.MailboxAgent || got.AssignedAgentID != "agt_1" {
 			f.Errorf("%+v", got)
 		}
+	})
+}
+
+func TestWebhookEvents(t *testing.T) {
+	each(t, func(f *fixture) {
+		ctx, start := f.Context(), time.UnixMilli(5000).UTC()
+		e := domain.StoredWebhook{ConnectionID: "con_1", ReceivedAt: start, WebhookEvent: domain.WebhookEvent{ID: "msg_1", Kind: domain.WebhookInbound, Payload: []byte(`{"a":1}`)}}
+		var fresh atomic.Int32
+		var wg sync.WaitGroup
+		for range 5 {
+			wg.Go(func() {
+				repeat, err := f.SaveWebhook(ctx, e)
+				f.fails(err, nil)
+				if !repeat {
+					fresh.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		f.equal(fresh.Load(), int32(1))
+		other := e
+		other.ConnectionID, other.Kind = "con_2", domain.WebhookOther // the ID is of the connection
+		f.equal(must(f.SaveWebhook(ctx, other))(f), false)
+
+		claim := func(at time.Duration, want ...domain.StoredWebhook) {
+			f.Helper()
+			f.equal(must(f.ClaimWebhooks(ctx, start.Add(at), start.Add(at+time.Minute), 9))(f), want)
+		}
+		e.Attempts = 1
+		claim(0, e)
+		claim(time.Second) // it is leased
+		e.Attempts = 2
+		claim(2*time.Minute, e) // whoever had it is gone
+		f.fails(f.RetryWebhook(ctx, "con_1", "msg_1", start.Add(time.Hour)), nil)
+		claim(30 * time.Minute)
+		e.Attempts = 3
+		claim(time.Hour, e)
+		f.fails(f.FinishWebhook(ctx, "con_1", "msg_1"), nil)
+		claim(24 * time.Hour)
+		f.equal(must(f.SaveWebhook(ctx, e))(f), true)
+		claim(48 * time.Hour)
+	})
+}
+
+func TestSuppressForGood(t *testing.T) {
+	each(t, func(f *fixture) {
+		ctx := f.Context()
+		for _, s := range []domain.Suppression{{Address: "a@example.org", Reason: domain.SuppressedManual, ExpiresAt: time.Now().Add(time.Hour)}, {Address: "b@example.org", Reason: domain.SuppressedManual}} {
+			must(f.CreateSuppression(ctx, s))(f)
+		}
+		for _, address := range []string{"a@example.org", "b@example.org", "c@example.org", "c@example.org"} {
+			f.fails(f.Suppress(ctx, address, domain.SuppressedHardBounce), nil)
+		}
+		got := map[string]domain.SuppressionReason{}
+		for _, s := range must(f.Suppressions(ctx, "", domain.Page{Limit: 9}))(f) {
+			if got[s.Address] = s.Reason; !s.ExpiresAt.IsZero() {
+				f.Errorf("%s ends", s.Address)
+			}
+		}
+		f.equal(got, map[string]domain.SuppressionReason{"a@example.org": "HARD_BOUNCE", "b@example.org": "MANUAL", "c@example.org": "HARD_BOUNCE"})
 	})
 }
 

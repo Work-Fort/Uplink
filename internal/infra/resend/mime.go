@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package resend
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net/mail"
+	"strings"
+
+	"golang.org/x/net/html/charset"
+
+	"github.com/Work-Fort/Uplink/internal/domain"
+)
+
+// The limits of a message. Beyond any of them nothing of it is kept.
+const (
+	maxDepth   = 10 // multiparts in each other
+	maxParts   = 500
+	maxAttach  = 100
+	maxDecoded = 40 << 20 // of all parts
+	maxText    = 2 << 20  // of a body
+)
+
+var errMIME = errors.New("the message is malformed or over a limit")
+
+var words = &mime.WordDecoder{CharsetReader: charset.NewReaderLabel}
+
+func decoded(s string) string {
+	if out, err := words.DecodeHeader(s); err == nil {
+		return out
+	}
+	return s
+}
+
+func addresses(h mail.Header, name string) (out []domain.EmailAddress) {
+	raw := h.Get(name)
+	if raw == "" {
+		return nil
+	}
+	list, err := (&mail.AddressParser{WordDecoder: words}).ParseList(raw)
+	if err != nil {
+		return []domain.EmailAddress{{Address: decoded(raw)}}
+	}
+	for _, a := range list {
+		out = append(out, domain.EmailAddress{Address: a.Address, DisplayName: a.Name})
+	}
+	return out
+}
+
+// firstID returns the first Message-ID in a header, or "".
+func firstID(s string) string {
+	for _, f := range strings.Fields(s) {
+		if messageID.MatchString(f) {
+			return f
+		}
+	}
+	return ""
+}
+
+// walker reads the parts of a message within the limits.
+type walker struct {
+	m              *domain.InboundMessage
+	parts, decoded int
+	text, html     strings.Builder
+}
+
+// header is what mail and parts have in common.
+type header interface{ Get(string) string }
+
+// parse fills m from the raw message. It fails with errMIME.
+func parse(raw []byte, m *domain.InboundMessage) error {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return errMIME
+	}
+	h, c := msg.Header, &m.Content
+	if from := addresses(h, "From"); len(from) > 0 {
+		c.From = from[0]
+	}
+	c.ReplyTo, c.To, c.Cc = addresses(h, "Reply-To"), addresses(h, "To"), addresses(h, "Cc")
+	c.Subject, c.MessageID = decoded(h.Get("Subject")), firstID(h.Get("Message-Id"))
+	if t, err := h.Date(); err == nil && t.Year() > 1970 && t.Year() < 10000 {
+		c.SentAt = t.UTC()
+	}
+	for _, id := range []string{firstID(h.Get("References")), firstID(h.Get("In-Reply-To")), c.MessageID} {
+		if m.ThreadID == "" {
+			m.ThreadID = id
+		}
+	}
+	w := &walker{m: m}
+	if err := w.part(h, msg.Body, 0); err != nil {
+		return errMIME
+	}
+	c.BodyText, m.HTML = w.text.String(), w.html.String()
+	return nil
+}
+
+func (w *walker) part(h header, body io.Reader, depth int) error {
+	if w.parts++; w.parts > maxParts {
+		return errMIME
+	}
+	kind, params, err := mime.ParseMediaType(h.Get("Content-Type"))
+	if h.Get("Content-Type") == "" {
+		kind = "text/plain"
+	} else if err != nil {
+		kind, params = "application/octet-stream", nil
+	}
+	if strings.HasPrefix(kind, "multipart/") {
+		if depth++; depth > maxDepth || params["boundary"] == "" {
+			return errMIME
+		}
+		r := multipart.NewReader(body, params["boundary"])
+		for {
+			p, err := r.NextRawPart()
+			if err == io.EOF {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := w.part(p.Header, p, depth); err != nil {
+				return err
+			}
+		}
+	}
+	data, err := w.decode(h, body)
+	if err != nil {
+		return err
+	}
+	disposition, with, err := mime.ParseMediaType(h.Get("Content-Disposition"))
+	if err != nil {
+		with = nil
+	}
+	name := with["filename"]
+	if name == "" {
+		name = params["name"]
+	}
+	if disposition != "attachment" && name == "" && (kind == "text/plain" || kind == "text/html") {
+		into := &w.text
+		if kind == "text/html" {
+			into = &w.html
+		}
+		text := unicode(data, params["charset"])
+		if into.Len()+len(text) > maxText {
+			return errMIME
+		}
+		into.WriteString(text) // never fails
+		return nil
+	}
+	if len(w.m.Files) == maxAttach || len(data) > domain.MaxFileBytes {
+		return errMIME
+	}
+	if name = decoded(name); name == "" {
+		name = "attachment"
+		if kind == "message/rfc822" {
+			name = "message.eml"
+		}
+	}
+	w.m.Files = append(w.m.Files, domain.InboundFile{Filename: name, MediaType: kind, Data: data})
+	return nil
+}
+
+// decode undoes the transfer encoding. All parts together have one limit.
+func (w *walker) decode(h header, r io.Reader) ([]byte, error) {
+	switch strings.ToLower(strings.TrimSpace(h.Get("Content-Transfer-Encoding"))) {
+	case "base64":
+		r = base64.NewDecoder(base64.StdEncoding, r)
+	case "quoted-printable":
+		r = quotedprintable.NewReader(r)
+	}
+	data, err := readAll(r, int64(maxDecoded-w.decoded))
+	w.decoded += len(data)
+	return data, err
+}
+
+func unicode(data []byte, label string) string {
+	if label == "" {
+		return string(data)
+	}
+	r, err := charset.NewReaderLabel(label, bytes.NewReader(data))
+	if err != nil {
+		return string(data)
+	}
+	out, err := io.ReadAll(io.LimitReader(r, maxText+1))
+	if err != nil {
+		return string(data)
+	}
+	return string(out)
+}

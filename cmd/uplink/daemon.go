@@ -23,6 +23,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/infra/mtls"
 	"github.com/Work-Fort/Uplink/internal/infra/oidc"
 	"github.com/Work-Fort/Uplink/internal/infra/policydoc"
+	"github.com/Work-Fort/Uplink/internal/infra/resend"
 	"github.com/Work-Fort/Uplink/internal/infra/secretfile"
 	"github.com/Work-Fort/Uplink/internal/infra/sqlstore"
 	"github.com/Work-Fort/Uplink/web"
@@ -30,8 +31,8 @@ import (
 
 const shutdownTimeout = 10 * time.Second
 
-// adapters are the providers of this build. The Resend adapter comes first.
-var adapters = domain.ProviderRegistry{}
+// adapters are the providers of this build.
+var adapters = domain.ProviderRegistry{domain.AdapterResend: resend.New(resend.Config{})}
 
 // runDaemon serves until ctx ends or a listener fails.
 func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
@@ -94,15 +95,18 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	}
 	dispatcher := app.NewDispatcher(store, auth, adapters, secrets, objects, time.Now)
 	sweeper := app.NewSweeper(store, objects, time.Now)
+	inbound := app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
+		auth, objects, mailhtml.Reader{}, pages, time.Now)
+	webhooks := app.NewWebhooks(store, store, adapters, secrets, inbound, dispatcher, time.Now)
 	background.Go(func() { dispatcher.Run(ctx) })
+	background.Go(func() { webhooks.Run(ctx) })
 	background.Go(func() { sweeper.Run(ctx) })
 	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store},
 		auth, adapters, secrets, pages, time.Now)
 	api := &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy, Stopping: ctx.Done(),
 		Mail: app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store},
 			auth, objects, adapters, pages, time.Now, dispatcher.Wake),
-		Inbound: app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
-			auth, objects, mailhtml.Reader{}, pages, time.Now),
+		Inbound: inbound, Webhooks: webhooks,
 		Events:  app.NewEvents(store, store, auth, pages),
 		Storage: app.NewStorage(store, store, auth, pages, time.Now),
 		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes}

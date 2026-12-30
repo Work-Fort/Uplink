@@ -142,7 +142,7 @@ func (d *Dispatcher) fail(ctx context.Context, id string, why domain.FailureReas
 
 // wait puts a submission of which the provider has nothing back into the queue.
 func (d *Dispatcher) wait(ctx context.Context, s domain.Submission, why domain.FailureReason, until, now time.Time) error {
-	if now.Sub(s.CreatedAt) > maxWait {
+	if now.Sub(s.CreatedAt) > maxWait || until.Sub(s.CreatedAt) > maxWait+retryMax {
 		if why == "" {
 			why = domain.FailureRejected
 		}
@@ -272,12 +272,8 @@ func (d *Dispatcher) giveUp(ctx context.Context, id string) error {
 // call asks the provider to take the message for everyone who is still waiting.
 // A refusal of a repeat says nothing about the first try.
 func (d *Dispatcher) call(ctx context.Context, e domain.OutboxEntry, s domain.DispatchState, submitter domain.Submitter, account domain.Account, repeat bool) error {
-	draft, sub := s.Draft, s.Submission
-	content := domain.MessageContent{From: draft.From, ReplyTo: draft.ResolvedReplyTo(), To: draft.To, Cc: draft.Cc, Subject: draft.Subject, BodyText: draft.BodyText}
-	for _, a := range draft.Attachments {
-		content.Attachments = append(content.Attachments, a.StoredObject)
-	}
-	message := domain.OutgoingMessage{IdempotencyKey: sub.ID, Content: content, InReplyTo: s.InReplyTo,
+	sub := s.Submission
+	message := domain.OutgoingMessage{IdempotencyKey: sub.ID, Content: contentOf(s.Draft), InReplyTo: s.InReplyTo,
 		Open: func(ctx context.Context, o domain.StoredObject) (io.ReadCloser, error) {
 			return d.objects.Open(ctx, o.ObjectKey, o.ObjectVersion)
 		}}
@@ -297,16 +293,7 @@ func (d *Dispatcher) call(ctx context.Context, e domain.OutboxEntry, s domain.Di
 	var throttled *domain.ThrottledError
 	switch {
 	case err == nil:
-		if result.AcceptedAt.IsZero() {
-			result.AcceptedAt = now
-		}
-		content.SentAt = result.AcceptedAt
-		_, err := d.submissions.AcceptSubmission(ctx, sub.ID, content, domain.Delivery{MailboxID: sub.MailboxID, ThreadKey: s.ThreadKey, Direction: domain.Outbound,
-			Folder: domain.FolderSent, Read: true, Bcc: draft.Bcc, SubmissionID: sub.ID}, func(s domain.Submission) (domain.Submission, error) {
-			s.Accept(result, now)
-			return s, nil
-		})
-		return err
+		return d.accept(ctx, s, result, now)
 	case errors.Is(err, domain.ErrRejected) && repeat:
 		return d.giveUp(ctx, sub.ID)
 	case errors.Is(err, domain.ErrRejected):
@@ -319,29 +306,101 @@ func (d *Dispatcher) call(ctx context.Context, e domain.OutboxEntry, s domain.Di
 		if err := d.submissions.ThrottleConnection(ctx, account.ConnectionID, until); err != nil || repeat {
 			return errors.Join(err, d.unknown(ctx, sub.ID, until))
 		}
-		return d.wait(ctx, sub, domain.FailureThrottled, until, now)
+		why := domain.FailureThrottled
+		if throttled.Quota {
+			why = domain.FailureQuota
+		}
+		return d.wait(ctx, sub, why, until, now)
 	}
 	// The cause can quote the provider's answer, so it isn't logged.
 	slog.Warn("a provider did not say whether it took a message", "submission_id", sub.ID, "connection_id", account.ConnectionID)
 	return d.unknown(ctx, sub.ID, now.Add(backoff(e.Attempts)))
 }
 
-// Observe records what a provider says about messages of its connection. News
-// about a message that Uplink doesn't know changes nothing.
-func (d *Dispatcher) Observe(ctx context.Context, connectionID string, news []domain.DeliveryEvent) error {
-	for _, e := range news {
-		s, err := d.submissions.SubmissionOf(ctx, connectionID, e.ProviderMessageID)
-		if errors.Is(err, domain.ErrNotFound) {
-			continue
-		} else if err != nil {
-			return err
+func contentOf(d domain.Draft) domain.MessageContent {
+	c := domain.MessageContent{From: d.From, ReplyTo: d.ResolvedReplyTo(), To: d.To, Cc: d.Cc, Subject: d.Subject, BodyText: d.BodyText}
+	for _, a := range d.Attachments {
+		c.Attachments = append(c.Attachments, a.StoredObject)
+	}
+	return c
+}
+
+// accept records that the provider has the message. Whoever learns it first does
+// so: the answer to a call, or an event.
+func (d *Dispatcher) accept(ctx context.Context, s domain.DispatchState, result domain.SubmitResult, now time.Time) error {
+	if result.AcceptedAt.IsZero() {
+		result.AcceptedAt = now
+	}
+	content, sub := contentOf(s.Draft), s.Submission
+	content.SentAt = result.AcceptedAt
+	_, err := d.submissions.AcceptSubmission(ctx, sub.ID, content, domain.Delivery{MailboxID: sub.MailboxID, ThreadKey: s.ThreadKey, Direction: domain.Outbound,
+		Folder: domain.FolderSent, Read: true, Bcc: s.Draft.Bcc, SubmissionID: sub.ID}, func(s domain.Submission) (domain.Submission, error) {
+		s.Accept(result, now)
+		return s, nil
+	})
+	return ignore(err, domain.ErrStateConflict)
+}
+
+// Observe records what a provider says about a message of its connection. It
+// reports whether that is a message that Uplink knows; news about any other
+// changes nothing.
+func (d *Dispatcher) Observe(ctx context.Context, c domain.ProviderConnection, e domain.DeliveryEvent) (known bool, err error) {
+	s, err := d.submissions.SubmissionOf(ctx, c.ID, e.ProviderMessageID)
+	if errors.Is(err, domain.ErrNotFound) {
+		if known, err := d.recover(ctx, c, e); err != nil || !known {
+			return false, err
 		}
-		if _, err := d.submissions.UpdateSubmission(ctx, s.ID, func(s domain.Submission) (domain.Submission, error) {
-			s.Observe(e, d.now())
-			return s, nil
-		}); err != nil {
-			return err
+		s, err = d.submissions.SubmissionOf(ctx, c.ID, e.ProviderMessageID)
+	}
+	if err != nil {
+		return false, err
+	}
+	var named []string
+	if _, err := d.submissions.UpdateSubmission(ctx, s.ID, func(s domain.Submission) (domain.Submission, error) {
+		named = s.Observe(e, d.now())
+		return s, nil
+	}); err != nil {
+		return true, err
+	}
+	if e.Suppress == "" {
+		return true, nil
+	}
+	for _, address := range named {
+		if err := d.submissions.Suppress(ctx, address, e.Suppress); err != nil {
+			return true, err
 		}
 	}
-	return nil
+	return true, nil
+}
+
+// recover finds the submission that nobody knew the outcome of, when an event
+// claims to be about it. The event alone is no evidence: the provider is asked for
+// the message by its ID. This also works after the time for repeats is over.
+func (d *Dispatcher) recover(ctx context.Context, c domain.ProviderConnection, e domain.DeliveryEvent) (bool, error) {
+	if e.IdempotencyKey == "" {
+		return false, nil
+	}
+	s, err := d.submissions.Dispatch(ctx, e.IdempotencyKey, d.now())
+	if err != nil {
+		return false, ignore(err, domain.ErrNotFound)
+	}
+	// While it is DISPATCHING the answer to the call may still come.
+	if s.Submission.ConnectionID != c.ID || s.Submission.State != domain.SubmissionReconciling {
+		return false, nil
+	}
+	finder, ok := d.adapters[c.Adapter].(domain.SubmissionFinder)
+	if !ok {
+		return false, nil
+	}
+	_, account, err := d.account(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	limited, cancel := context.WithTimeout(ctx, providerTimeout)
+	defer cancel()
+	result, key, err := finder.FindSubmission(limited, account, e.ProviderMessageID)
+	if err != nil || key != s.Submission.ID {
+		return false, err
+	}
+	return true, d.accept(ctx, s, result, d.now())
 }
