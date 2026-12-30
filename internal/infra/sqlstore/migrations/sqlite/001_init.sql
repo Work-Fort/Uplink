@@ -115,7 +115,7 @@ CREATE TABLE message_contents (
     cc_addresses TEXT NOT NULL,
     subject TEXT NOT NULL,
     body_text TEXT NOT NULL,
-    body_blocks TEXT NOT NULL,
+    body_blocks BLOB,
     has_html BOOLEAN NOT NULL,
     spf TEXT NOT NULL,
     dkim TEXT NOT NULL,

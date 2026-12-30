@@ -140,7 +140,7 @@ func (l *issues) grant(at string, g domain.Grant) {
 		return
 	}
 	switch {
-	case slices.ContainsFunc(found, func(c domain.Capability) bool { return c.Privileged && !(named && c.ByMailbox) }):
+	case slices.ContainsFunc(found, func(c domain.Capability) bool { return c.Privileged && (!named || !c.ByMailbox) }):
 		l.fail("privileged_scoped", at+".scope", "this permission can't have a scope here")
 	case !slices.ContainsFunc(found, func(c domain.Capability) bool { return c.ByMailbox }):
 		l.fail("unknown_scope_key", at+".scope", "this permission has no scope")

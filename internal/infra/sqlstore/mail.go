@@ -34,7 +34,8 @@ func (q querier) addAttachments(ctx context.Context, ownerID string, from int, f
 
 func (q querier) attachments(ctx context.Context, ownerID string) ([]domain.Attachment, error) {
 	return all(ctx, q, func(scan scan) (a domain.Attachment, err error) {
-		return a, scan(&a.ID, &a.ObjectKey, &a.ObjectVersion, &a.Filename, &a.MediaType, &a.SizeBytes, &a.SHA256, &a.Removed)
+		err = scan(&a.ID, &a.ObjectKey, &a.ObjectVersion, &a.Filename, &a.MediaType, &a.SizeBytes, &a.SHA256, &a.Removed)
+		return a, err
 	}, `SELECT id, object_key, object_version, filename, media_type, size_bytes, sha256, removed FROM attachments WHERE owner_id = ? ORDER BY position`, ownerID)
 }
 
@@ -45,7 +46,7 @@ func (s *Store) Deliver(ctx context.Context, c domain.MessageContent, to []domai
 	return out, s.tx(ctx, func(q querier) error {
 		if err := q.exec(ctx, `INSERT INTO message_contents (id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, toJSON([]domain.EmailAddress{c.From}), toJSON(c.ReplyTo), toJSON(c.To), toJSON(c.Cc), c.Subject, c.BodyText,
-			string(c.Blocks), c.HasHTML, c.SPF, c.DKIM, c.DMARC, ms(c.SentAt), ms(c.CreatedAt)); err != nil {
+			c.Blocks, c.HasHTML, c.SPF, c.DKIM, c.DMARC, ms(c.SentAt), ms(c.CreatedAt)); err != nil {
 			return err
 		}
 		for i := range out {
@@ -96,16 +97,13 @@ func (s *Store) Delivery(ctx context.Context, mailboxID, id string) (d domain.De
 	if d, err = q.delivery(ctx, mailboxID, id); err != nil {
 		return d, c, err
 	}
-	var from, replyTo, to, cc, blocks string
+	var from, replyTo, to, cc string
 	var sent, created int64
 	if err := q.row(ctx, `SELECT id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at
-		FROM message_contents WHERE id = ?`, d.ContentID).Scan(&c.ID, &from, &replyTo, &to, &cc, &c.Subject, &c.BodyText, &blocks, &c.HasHTML, &c.SPF, &c.DKIM, &c.DMARC, &sent, &created); err != nil {
+		FROM message_contents WHERE id = ?`, d.ContentID).Scan(&c.ID, &from, &replyTo, &to, &cc, &c.Subject, &c.BodyText, &c.Blocks, &c.HasHTML, &c.SPF, &c.DKIM, &c.DMARC, &sent, &created); err != nil {
 		return d, c, notFound(err)
 	}
 	c.SentAt, c.CreatedAt = at(sent), at(created)
-	if blocks != "" {
-		c.Blocks = []byte(blocks)
-	}
 	for _, a := range d.Attachments {
 		c.Attachments = append(c.Attachments, a.StoredObject)
 	}
@@ -113,7 +111,8 @@ func (s *Store) Delivery(ctx context.Context, mailboxID, id string) (d domain.De
 	if err == nil && len(sender) == 1 {
 		c.From = sender[0]
 	}
-	return d, c, errors.Join(err, addressLists(map[*[]domain.EmailAddress]string{&c.ReplyTo: replyTo, &c.To: to, &c.Cc: cc}))
+	err = errors.Join(err, addressLists(map[*[]domain.EmailAddress]string{&c.ReplyTo: replyTo, &c.To: to, &c.Cc: cc}))
+	return d, c, err
 }
 
 func addressLists(lists map[*[]domain.EmailAddress]string) (err error) {
@@ -155,7 +154,8 @@ func (q querier) drafts(ctx context.Context, where string, args ...any) ([]domai
 			return d, err
 		}
 		d.CreatedAt, d.UpdatedAt = at(created), at(updated)
-		return d, addressLists(map[*[]domain.EmailAddress]string{&d.ReplyTo: replyTo, &d.To: to, &d.Cc: cc, &d.Bcc: bcc})
+		err = addressLists(map[*[]domain.EmailAddress]string{&d.ReplyTo: replyTo, &d.To: to, &d.Cc: cc, &d.Bcc: bcc})
+		return d, err
 	}, `SELECT id, mailbox_id, author_kind, author_id, author_issuer, sender_identity_id, reply_to, to_addresses, cc_addresses, bcc_addresses, subject, body_text,
 		in_reply_to, status, revision, created_at, updated_at FROM drafts `+where, args...)
 	for i := range out {

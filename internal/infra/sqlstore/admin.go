@@ -179,7 +179,8 @@ func scanDomain(scan scan) (d domain.MailDomain, err error) {
 		return d, notFound(err)
 	}
 	d.CreatedAt, d.UpdatedAt = at(created), at(updated)
-	return d, errors.Join(out.into(&d.Outbound), in.into(&d.Inbound))
+	err = errors.Join(out.into(&d.Outbound), in.into(&d.Inbound))
+	return d, err
 }
 
 func (q querier) domain(ctx context.Context, id string) (domain.MailDomain, error) {
@@ -485,7 +486,10 @@ func (q querier) mailboxes(ctx context.Context, where string, args ...any) ([]do
 	}
 	// All of them lie between the first and the last one.
 	type row struct{ mailbox, address string }
-	rows, err := all(ctx, q, func(scan scan) (r row, err error) { return r, scan(&r.mailbox, &r.address) },
+	rows, err := all(ctx, q, func(scan scan) (r row, err error) {
+		err = scan(&r.mailbox, &r.address)
+		return r, err
+	},
 		`SELECT mailbox_id, address FROM mailbox_addresses WHERE mailbox_id >= ? AND mailbox_id <= ? ORDER BY mailbox_id, position`, out[0].ID, out[len(out)-1].ID)
 	for _, r := range rows {
 		if m := index[r.mailbox]; m != nil {

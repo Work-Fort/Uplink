@@ -10,7 +10,8 @@ type EmailAddress struct {
 	DisplayName string `json:"display_name,omitempty"`
 }
 
-// MessageContent is a message. It is stored once, and nothing changes it.
+// MessageContent is a message. It is stored once, and nothing changes it. Whoever
+// makes one cleans its texts: they are UTF-8 without NUL.
 type MessageContent struct {
 	ID        string
 	From      EmailAddress

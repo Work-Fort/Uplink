@@ -226,8 +226,9 @@ func (p *Policy) save(ctx context.Context, by domain.Caller, base *int64, propos
 // check reads a draft, and returns it with the document to save.
 func (p *Policy) check(ctx context.Context, dir domain.Directory, before string, d Draft) (domain.Policy, string, Report, error) {
 	var report Report
-	policy, text := domain.Policy{}, d.HuJSON
+	var policy domain.Policy
 	var err error
+	text := d.HuJSON
 	if d.Structured != nil {
 		policy = *d.Structured
 		text, report.Dropped, err = p.codec.Encode(before, policy)

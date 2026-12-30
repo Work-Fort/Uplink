@@ -115,7 +115,7 @@ CREATE TABLE message_contents (
     cc_addresses TEXT COLLATE "C" NOT NULL,
     subject TEXT COLLATE "C" NOT NULL,
     body_text TEXT COLLATE "C" NOT NULL,
-    body_blocks TEXT COLLATE "C" NOT NULL,
+    body_blocks BYTEA,
     has_html BOOLEAN NOT NULL,
     spf TEXT COLLATE "C" NOT NULL,
     dkim TEXT COLLATE "C" NOT NULL,
