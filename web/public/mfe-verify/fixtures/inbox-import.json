@@ -1,0 +1,29 @@
+{
+  "binding": {
+    "id": "imp_team",
+    "connection_id": "con_inbox",
+    "mailbox_id": "mbx_support",
+    "mailbox_name": "Support",
+    "mailbox_class": "MAILBOX_CLASS_HUMAN",
+    "state": "INBOX_IMPORT_STATE_ACTIVE",
+    "import_mode": "INBOX_IMPORT_MODE_INCLUDE_EXISTING",
+    "source": {
+      "protocol": "INBOX_IMPORT_PROTOCOL_IMAP",
+      "host": "imap.example.net",
+      "port": 993,
+      "username": "team@example.net",
+      "folder": "INBOX",
+      "account_fingerprint": "abababababababababababababababababababababababababababababababab"
+    },
+    "revision": "3",
+    "consent_digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "policy_revision": "7",
+    "authorized_by": {
+      "kind": "user",
+      "subject": "ann"
+    },
+    "authorized_at": "2026-12-21T01:15:00Z",
+    "created_at": "2026-12-21T01:15:00Z",
+    "updated_at": "2026-12-21T01:15:00Z"
+  }
+}

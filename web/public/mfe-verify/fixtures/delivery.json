@@ -133,5 +133,6 @@
     "spf": "MAIL_AUTH_RESULT_PASS",
     "dkim": "MAIL_AUTH_RESULT_PASS",
     "dmarc": "MAIL_AUTH_RESULT_SOFT_FAIL"
-  }
+  },
+  "inbound_provenance": "INBOUND_DELIVERY_PROVENANCE_ENVELOPE_VERIFIED"
 }

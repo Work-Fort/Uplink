@@ -254,6 +254,8 @@ export function ActionDialog(props: {
   disabled?: boolean;
   run?: () => Promise<unknown>;
   onClose: () => void;
+  /** Instead of closing, once it is done. */
+  onDone?: () => void;
   /** More buttons, before those that every dialog has. */
   more?: JSX.Element;
   children?: JSX.Element;
@@ -262,7 +264,7 @@ export function ActionDialog(props: {
   const submit = async (e: Event) => {
     e.preventDefault();
     e.stopPropagation(); // a dialog can be opened from inside the form of another
-    if (props.run && !props.disabled && (await action.run(props.run))) props.onClose();
+    if (props.run && !props.disabled && (await action.run(props.run))) (props.onDone ?? props.onClose)();
   };
   return (
     <void-dialog prop:open={true} ref={on('void-close', () => props.onClose())}>

@@ -3,6 +3,8 @@
 import { createSignal, Show } from 'solid-js';
 import {
   DeliveryFolder,
+  InboundDeliveryProvenance,
+  InboxImportProtocol,
   MailboxEventKind as Kind,
   MailDirection,
   SubmissionFailureReason,
@@ -69,6 +71,9 @@ function Badges(props: { of: Submission }) {
     </void-actions>
   );
 }
+
+/** It came with a whole inbox: nothing proves that it was sent to this mailbox. */
+const imported = (d: Delivery | DeliverySummary): boolean => d.inboundProvenance === InboundDeliveryProvenance.INBOX_IMPORT;
 
 const STATES = Object.entries(SUBMISSION).map(([value, label]) => ({ value, label }));
 const MOST = 3;
@@ -142,6 +147,10 @@ export function Folder(props: { mailbox: string; view: FolderView }) {
                   <strong>{subject(d)}</strong>
                 </Show>
               </Link>
+              <Show when={imported(d)}>
+                {' '}
+                <Badge color="info">{COPY.importedBadge}</Badge>
+              </Show>
               <Show when={d.isStarred}>
                 {' '}
                 <span role="img" aria-label={COPY.star}>
@@ -220,6 +229,11 @@ export function Reader(props: { mailbox: string; view: FolderView; delivery: str
           return (
             <>
               <h2>{inLine(d().subject).trim() || NONE}</h2>
+              <Show when={imported(d())}>
+                <void-actions>
+                  <Badge color="info">{COPY.importedBadge}</Badge>
+                </void-actions>
+              </Show>
               <void-actions>
                 <Show when={props.canDraft}>
                   <Button variant="filled" onPress={() => desk.go(place('drafts', { mailbox: props.mailbox, item: NEW, reply: d().id }))}>
@@ -257,9 +271,15 @@ export function Reader(props: { mailbox: string; view: FolderView; delivery: str
                   [COPY.cc, showAddresses(d().cc)],
                   [COPY.bcc, showAddresses(d().bcc)],
                   inbound() ? [COPY.received, when(d().receivedAt)] : [COPY.nav.sent, when(d().sentAt)],
+                  ...(imported(d())
+                    ? ([
+                        [COPY.importedFrom, inLine(d().inboxImport?.accountLabel ?? '')],
+                        [COPY.importFolder, d().inboxImport?.protocol === InboxImportProtocol.IMAP ? inLine(d().inboxImport!.folder) : ''],
+                      ] as const)
+                    : []),
                 ]}
               />
-              <Show when={d().authSignals}>
+              <Show when={!imported(d()) && d().authSignals}>
                 {(signals) => (
                   <void-collapsible>
                     <void-collapsible-trigger>{COPY.senderChecks}</void-collapsible-trigger>

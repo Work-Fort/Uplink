@@ -21,7 +21,8 @@ import { ADAPTER, CAPABILITY, CLASS, COPY, named, NONE, SUPPRESSED, THROTTLE, VE
 import { on } from './events';
 import { cap, createForm, enumOptions, MANY, shown } from './form';
 import { readList, when } from './format';
-import { MailboxBadges, MailboxPicker } from './mailboxes';
+import { InboxImport } from './inbox-import';
+import { MailboxBadges, PickMailbox } from './mailboxes';
 import { useDesk } from './nav';
 import { createQuery } from './query';
 import { TABS, type Tab } from './route';
@@ -343,27 +344,6 @@ function SenderDialog(props: { item?: SenderIdentity; close: () => void }) {
   );
 }
 
-function PickMailbox(props: { value: string; onChange: (id: string) => void }) {
-  const { client } = useDesk();
-  const list = createList(
-    () => 'pick',
-    (page, signal) => client.mailboxes(page, signal),
-    MANY,
-  );
-  const [chosen, setChosen] = createSignal<Mailbox | undefined>(undefined, { ownedWrite: true });
-  return (
-    <MailboxPicker
-      list={list}
-      value={props.value}
-      chosen={chosen()}
-      onChange={(id) => {
-        setChosen(() => list.answer().data?.items.find((m) => m.id === id));
-        props.onChange(id);
-      }}
-    />
-  );
-}
-
 function MailboxDialog(props: { item?: Mailbox; close: () => void }) {
   const { client } = useDesk();
   const it = props.item;
@@ -480,7 +460,12 @@ function Providers() {
         p.credentialRef,
         p.capabilities.map((c) => named(CAPABILITY, c)).join(', ') || COPY.none,
         yes(p.enabled),
-        <Deletes name={p.name} size="sm" run={() => client.deleteProvider(p)} onClose={reload} />,
+        <void-actions>
+          <Show when={p.adapterKind === ProviderAdapterKind.IMAP_SMTP}>
+            <InboxImport of={p} />
+          </Show>
+          <Deletes name={p.name} size="sm" run={() => client.deleteProvider(p)} onClose={reload} />
+        </void-actions>,
       ]}
       dialog={(item, close) => <ProviderDialog item={item} close={close} />}
     />

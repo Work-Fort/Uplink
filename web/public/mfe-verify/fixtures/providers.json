@@ -13,6 +13,19 @@
       "revision": "2",
       "created_at": "2026-12-21T01:15:00Z",
       "updated_at": "2026-12-21T01:15:00Z"
+    },
+    {
+      "id": "con_inbox",
+      "name": "Team inbox",
+      "adapter_kind": "PROVIDER_ADAPTER_KIND_IMAP_SMTP",
+      "credential_ref": "mail-inbox",
+      "capabilities": [
+        "PROVIDER_CAPABILITY_CHECKPOINT_PULL"
+      ],
+      "enabled": true,
+      "revision": "4",
+      "created_at": "2026-12-21T01:15:00Z",
+      "updated_at": "2026-12-21T01:15:00Z"
     }
   ]
 }

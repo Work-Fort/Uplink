@@ -7,6 +7,8 @@ import {
   AgentSendRecipientMode,
   DomainVerificationStatus,
   DraftStatus,
+  InboxImportMode,
+  InboxImportReaderKind,
   MailAuthResult,
   MailboxClass,
   ProviderAdapterKind,
@@ -175,6 +177,36 @@ export const COPY = {
   underRule: 'Sent under agent rule',
   approvedByHuman: 'Approved by human',
 
+  inboxImport: 'Inbox import',
+  importingInto: 'Importing into',
+  importTargetMailbox: 'Destination mailbox',
+  importMode: 'Messages to import',
+  importModeNewOnly: 'New messages only',
+  importModeIncludeExisting: 'Existing and new messages',
+  importReview: 'Review import',
+  importStart: 'Start import',
+  importStop: 'Stop import',
+  importStopConfirm: 'Stop importing mail from this account? Already imported messages stay in the mailbox.',
+  importSource: 'Source account',
+  importFolder: 'Folder',
+  importReaders: 'Who can read this mailbox',
+  importReadersNone: 'No current readers.',
+  importReadersMore: 'Show more',
+  importScopeNotice:
+    'All mail in this inbox — including forwards, aliases, and Bcc messages — goes to this mailbox only. Anyone who can read this mailbox now or later can see imported mail. Importing does not verify domains or grant sending permission.',
+  importReplaceNewOnlyNotice:
+    'Replacing an active import with new messages only skips mail not yet imported under the previous setting. Those messages stay untouched at your mail provider.',
+  importConsentCheck: 'I understand who can read this mailbox and want to import this entire inbox into it',
+  importStale: 'Access or account details changed since this preview. Refresh to review the latest details.',
+  importRefresh: 'Refresh preview',
+  importedBadge: 'Imported',
+  importedFrom: 'Imported from',
+  readerKindUser: 'Person',
+  readerKindAgent: 'Agent',
+  readerKindGroup: 'Group',
+  readerKindTeam: 'Team',
+  readerKindEveryone: 'Everyone',
+
   unavailable: 'Unable to load right now. Try again.',
   denied: 'You do not have access to this action.',
   reconnecting: 'Reconnecting...',
@@ -287,6 +319,19 @@ export const AUTHORIZATION: Names<AgentSendAuthorizationState> = {
   [AgentSendAuthorizationState.REVOKED]: 'Revoked',
 };
 
+export const IMPORT_MODE: Names<InboxImportMode> = {
+  [InboxImportMode.NEW_ONLY]: COPY.importModeNewOnly,
+  [InboxImportMode.INCLUDE_EXISTING]: COPY.importModeIncludeExisting,
+};
+
+export const READER: Names<InboxImportReaderKind> = {
+  [InboxImportReaderKind.USER]: COPY.readerKindUser,
+  [InboxImportReaderKind.AGENT]: COPY.readerKindAgent,
+  [InboxImportReaderKind.GROUP]: COPY.readerKindGroup,
+  [InboxImportReaderKind.TEAM]: COPY.readerKindTeam,
+  [InboxImportReaderKind.EVERYONE]: COPY.readerKindEveryone,
+};
+
 /** Only the reasons that the Lead has written words for. */
 export const FAILURE: Names<SubmissionFailureReason> = {
   [SubmissionFailureReason.AUTHORIZATION_REVOKED]: 'Rule changed or revoked',
@@ -318,6 +363,7 @@ export const FIELDS: Record<string, string> = {
   addresses: COPY.addresses,
   display_name: COPY.displayName,
   mailbox_id: COPY.mailbox,
+  import_mode: COPY.importMode,
   assigned_agent_id: COPY.assignedAgent,
   expires_at: COPY.expires,
   agent_id: COPY.agent,

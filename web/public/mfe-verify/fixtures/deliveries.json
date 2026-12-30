@@ -22,7 +22,8 @@
         }
       ],
       "subject": "Question about my order",
-      "attachment_count": 1
+      "attachment_count": 1,
+      "inbound_provenance": "INBOUND_DELIVERY_PROVENANCE_ENVELOPE_VERIFIED"
     },
     {
       "id": "dlv_thanks",
@@ -44,7 +45,8 @@
           "display_name": "Example Support"
         }
       ],
-      "subject": "Thank you"
+      "subject": "Thank you",
+      "inbound_provenance": "INBOUND_DELIVERY_PROVENANCE_INBOX_IMPORT"
     }
   ]
 }

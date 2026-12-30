@@ -993,6 +993,282 @@ describe('agent sending', () => {
   });
 });
 
+describe('inbox import', () => {
+  const IMPORT = '/providers/con_inbox/inbox-import';
+  const SCOPE = 'All mail in this inbox — including forwards, aliases, and Bcc messages — goes to this mailbox only.';
+  const REPLACES = 'Replacing an active import with new messages only skips mail not yet imported under the previous setting.';
+  const STALE = 'Access or account details changed since this preview. Refresh to review the latest details.';
+  const binding = (more: object = {}) => ({ ...fixture('inbox-import').binding, ...more });
+  const preview = (more: object = {}) => ({
+    connection_id: 'con_inbox',
+    connection_revision: '4',
+    source: binding().source,
+    mailbox_id: 'mbx_support',
+    mailbox_name: 'Support',
+    mailbox_class: 'MAILBOX_CLASS_HUMAN',
+    mailbox_revision: '3',
+    import_mode: 'INBOX_IMPORT_MODE_NEW_ONLY',
+    effective_readers: [{ principal: 'user:ann', kind: 'INBOX_IMPORT_READER_KIND_USER' }],
+    effective_readers_total: 1,
+    includes_agents: false,
+    includes_groups: false,
+    includes_everyone: false,
+    policy_revision: '7',
+    includes_forwards_aliases_bcc: true,
+    verifies_domain_or_sending: false,
+    consent_digest: 'cd'.repeat(32),
+    ...more,
+  });
+  const choose = async (label: string, value: string) => {
+    const select = field(label) as HTMLSelectElement;
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+  const title = () => dialog().querySelector('void-dialog-title')!.textContent;
+  const start = () => dialog().querySelector('void-button[type="submit"]') as any;
+  const agree = () => send(dialog().querySelector('void-checkbox')!, 'void-change', { checked: true });
+  const readers = () => [...dialog().querySelectorAll('void-list-item')].map((i) => i.textContent!.trim());
+  const dialogOf = async () => {
+    await open('/settings');
+    await press('Inbox import');
+  };
+  const review = async (routes: Record<string, unknown>, mode?: string) => {
+    answer({ [`GET ${IMPORT}`]: {}, [`POST ${IMPORT}/preview`]: preview(), ...routes });
+    await dialogOf();
+    await choose('Destination mailbox', 'mbx_support');
+    if (mode) await choose('Messages to import', mode);
+    await submit();
+  };
+
+  it('is there only for IMAP and POP3, and says where mail goes', async () => {
+    await open('/settings');
+    const rows = [...el.querySelectorAll('tbody tr')].map((r) => r.textContent!);
+    expect(rows[0]).not.toContain('Inbox import');
+    expect(rows[1]).toContain('Importing into Support');
+    expect(buttons('Inbox import')).toHaveLength(1);
+    expect(new Set(sent('GET', /inbox-import/).map((c) => c.path))).toEqual(new Set([IMPORT]));
+  });
+
+  it('is not said to be active once it has ended', async () => {
+    answer({ [`GET ${IMPORT}`]: { binding: binding({ state: 'INBOX_IMPORT_STATE_REVOKED' }) } });
+    await dialogOf();
+    expect(text()).not.toContain('Importing into');
+    expect(buttons('Stop import')).toHaveLength(0);
+  });
+
+  it('is previewed, agreed to and started as it was shown', async () => {
+    let started = false;
+    await review({
+      [`GET ${IMPORT}`]: () => (started ? fixture('inbox-import') : {}),
+      [`PUT ${IMPORT}`]: () => ((started = true), binding()),
+    });
+    expect(sent('POST', `${IMPORT}/preview`)[0]!.body).toEqual({ mailbox_id: 'mbx_support', import_mode: 'INBOX_IMPORT_MODE_NEW_ONLY', readers_page_size: 100 });
+    expect(title()).toBe('Review import');
+    const shown = dialog().textContent!;
+    expect(shown).toContain('Source accountIMAP · imap.example.net:993 · team@example.net');
+    expect(shown).toContain('FolderINBOX');
+    expect(shown).toContain('Destination mailboxSupport');
+    expect(shown).toContain('Messages to importNew messages only');
+    expect(shown).toContain(SCOPE);
+    expect(shown).not.toContain(REPLACES);
+    expect(shown).not.toContain('mail-inbox');
+    expect(shown).toContain('Who can read this mailbox (1)');
+    expect([...dialog().querySelectorAll('void-badge')].map((b) => b.textContent)).toEqual(['Sensitive', 'Person']);
+    expect(start().disabled).toBe(true);
+    await submit();
+    expect(sent('PUT', IMPORT)).toHaveLength(0);
+    await agree();
+    expect(start().disabled).toBe(false);
+    await submit();
+    expect(sent('PUT', IMPORT).map((c) => c.body)).toEqual([
+      {
+        mailbox_id: 'mbx_support',
+        import_mode: 'INBOX_IMPORT_MODE_NEW_ONLY',
+        expected_connection_revision: '4',
+        expected_mailbox_revision: '3',
+        expected_account_fingerprint: 'ab'.repeat(32),
+        expected_consent_digest: 'cd'.repeat(32),
+        confirm: true,
+        acknowledges_whole_inbox: true,
+      },
+    ]);
+    expect(el.querySelector('void-dialog')).toBeNull();
+    expect(text()).toContain('Importing into Support');
+  });
+
+  it.each([
+    ['1', 'NEW_ONLY', true],
+    ['2', 'INCLUDE_EXISTING', false],
+  ])('says what replacing one skips, in mode %s (%s)', async (value, mode, skips) => {
+    await review(
+      {
+        [`GET ${IMPORT}`]: fixture('inbox-import'),
+        [`POST ${IMPORT}/preview`]: (c: Call) => preview({ import_mode: c.body.import_mode, existing_binding: binding() }),
+        [`PUT ${IMPORT}`]: binding({ revision: '4' }),
+      },
+      value,
+    );
+    expect(dialog().textContent!.includes(REPLACES)).toBe(skips);
+    await agree();
+    await submit();
+    expect(sent('PUT', IMPORT)[0]!.body).toMatchObject({ import_mode: `INBOX_IMPORT_MODE_${mode}`, expected_binding_revision: '3' });
+  });
+
+  it('has no folder with POP3', async () => {
+    await review({ [`POST ${IMPORT}/preview`]: preview({ source: { ...binding().source, protocol: 'INBOX_IMPORT_PROTOCOL_POP3', port: 995, folder: '' } }) });
+    expect(dialog().textContent).toContain('POP3 · imap.example.net:995');
+    expect(dialog().textContent).not.toContain('Folder');
+  });
+
+  it('needs a new preview and a new consent when something changed', async () => {
+    let digest = 'cd';
+    await review({
+      [`POST ${IMPORT}/preview`]: () => preview({ consent_digest: digest.repeat(32), effective_readers_total: digest === 'cd' ? 1 : 2 }),
+      [`PUT ${IMPORT}`]: (c: Call) => (c.body.expected_consent_digest === 'ef'.repeat(32) ? binding() : problem(409, 'consent_conflict')),
+    });
+    await agree();
+    digest = 'ef';
+    await submit();
+    expect(dialog().textContent).toContain(STALE);
+    expect(start().disabled).toBe(true);
+    await agree();
+    expect(start().disabled).toBe(true); // also with the box ticked
+    await press('Refresh preview');
+    expect(dialog().textContent).not.toContain(STALE);
+    expect(dialog().textContent).toContain('Who can read this mailbox (2)');
+    expect((dialog().querySelector('void-checkbox') as any).checked).toBe(false);
+    expect(start().disabled).toBe(true);
+    await agree();
+    await submit();
+    expect(sent('PUT', IMPORT)).toHaveLength(2);
+    expect(el.querySelector('void-dialog')).toBeNull();
+  });
+
+  it('stays open with the reason when it is refused otherwise', async () => {
+    await review({ [`PUT ${IMPORT}`]: problem(403, 'permission_denied') });
+    await agree();
+    await submit();
+    expect(dialog().textContent).toContain('You do not have access to this action.');
+    expect(dialog().textContent).not.toContain(STALE);
+  });
+
+  describe('with 1,000 readers', () => {
+    const all = [
+      { principal: '*', kind: 'INBOX_IMPORT_READER_KIND_EVERYONE' },
+      ...Array.from({ length: 500 }, (_, i) => ({ principal: `agent:a${i}`, kind: 'INBOX_IMPORT_READER_KIND_AGENT' })),
+      { principal: 'group:staff', kind: 'INBOX_IMPORT_READER_KIND_GROUP' },
+      { principal: 'team:support', kind: 'INBOX_IMPORT_READER_KIND_TEAM' },
+      ...Array.from({ length: 497 }, (_, i) => ({ principal: `user:u${i}`, kind: 'INBOX_IMPORT_READER_KIND_USER', display_name: i ? '' : 'Ann' })),
+    ];
+    const page = (c: Call) => {
+      const from = Number(c.body.readers_page_token ?? 0);
+      const to = from + c.body.readers_page_size;
+      return preview({ effective_readers: all.slice(from, to), effective_readers_total: all.length, next_readers_page_token: to < all.length ? String(to) : '' });
+    };
+
+    it('shows them a page at a time', async () => {
+      await review({ [`POST ${IMPORT}/preview`]: page });
+      expect(all).toHaveLength(1000);
+      expect(dialog().textContent).toContain(`Who can read this mailbox (${(1000).toLocaleString()})`);
+      expect(readers()).toHaveLength(100);
+      expect(readers().slice(0, 2)).toEqual(['Everyone', 'Agent a0']);
+      for (let i = 0; i < 9; i++) await press('Show more');
+      expect(readers()).toHaveLength(1000);
+      expect(readers().slice(501, 505)).toEqual(['Group staff', 'Team support', 'Person Ann (u0)', 'Person u1']);
+      expect(buttons('Show more')).toHaveLength(0);
+    });
+
+    it.each([
+      ['its place is refused', () => problem(400, 'invalid_request')],
+      ['another preview answers', (c: Call) => ({ ...page(c), consent_digest: 'ef'.repeat(32) })],
+    ])('is out of date when %s', async (_, second) => {
+      await review({ [`POST ${IMPORT}/preview`]: (c: Call) => (c.body.readers_page_token ? second(c) : page(c)) });
+      await agree();
+      await press('Show more');
+      expect(dialog().textContent).toContain(STALE);
+      expect(readers()).toHaveLength(100);
+      expect(start().disabled).toBe(true);
+    });
+  });
+
+  it('says when nobody can read the mailbox', async () => {
+    await review({ [`POST ${IMPORT}/preview`]: preview({ effective_readers: [], effective_readers_total: 0 }) });
+    expect(dialog().textContent).toContain('No current readers.');
+  });
+
+  const stop = async () => {
+    await press('Stop import', dialog());
+    const [, question] = el.querySelectorAll('void-dialog');
+    expect(question!.textContent).toContain('Stop importing mail from this account? Already imported messages stay in the mailbox.');
+    return () => send(question!.querySelector('form')!, 'submit');
+  };
+
+  it.each([true, false])('is stopped after a question, with the connection on: %s', async (enabled) => {
+    let ended = false;
+    const list = fixture('providers');
+    list.connections[1].enabled = enabled;
+    answer({
+      'GET /providers': list,
+      [`GET ${IMPORT}`]: () => (ended ? { binding: binding({ state: 'INBOX_IMPORT_STATE_REVOKED' }) } : fixture('inbox-import')),
+      [`POST ${IMPORT}/revoke`]: () => ((ended = true), binding({ state: 'INBOX_IMPORT_STATE_REVOKED' })),
+    });
+    await dialogOf();
+    expect(dialog().textContent).toContain('Importing intoSupport');
+    expect(dialog().textContent).toContain('Messages to importExisting and new messages');
+    expect(dialog().textContent).toContain('Authorized byann');
+    expect(buttons('Stop import')).toHaveLength(1);
+    expect(dialog().querySelectorAll('select')).toHaveLength(enabled ? 2 : 0);
+    expect(start() !== null).toBe(enabled);
+    const confirm = await stop();
+    expect(ended).toBe(false);
+    await confirm();
+    expect(sent('POST', `${IMPORT}/revoke`).map((c) => c.body)).toEqual([{ expected_revision: '3' }]);
+    expect(el.querySelectorAll('void-dialog')).toHaveLength(1);
+    expect(text()).not.toContain('Importing into');
+    expect(buttons('Stop import')).toHaveLength(0);
+  });
+
+  it('is stopped also when somebody replaced it meanwhile', async () => {
+    let revision = '3';
+    answer({
+      [`GET ${IMPORT}`]: () => ({ binding: binding({ revision }) }),
+      [`POST ${IMPORT}/revoke`]: (c: Call) => (c.body.expected_revision === '5' ? binding({ revision: '6' }) : problem(409, 'revision_conflict')),
+    });
+    await dialogOf();
+    const confirm = await stop();
+    revision = '5';
+    await confirm();
+    expect(sent('POST', `${IMPORT}/revoke`).map((c) => c.body.expected_revision)).toEqual(['3', '5']);
+    expect(el.querySelectorAll('void-dialog')).toHaveLength(1);
+  });
+
+  it('is told on the messages that it brought in, and only on those', async () => {
+    await open(`${BOX}/inbox`);
+    const rows = [...el.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('void-badge')].map((b) => b.textContent));
+    expect(rows).toEqual([['Attachments 1'], ['Imported']]);
+  });
+
+  it.each([
+    ['IMAP', { protocol: 'INBOX_IMPORT_PROTOCOL_IMAP', folder: 'INBOX' }, true],
+    ['POP3', { protocol: 'INBOX_IMPORT_PROTOCOL_POP3' }, false],
+  ])('is told in a message from %s', async (_, more, folder) => {
+    const inbox_import = { binding_id: 'imp_team', connection_id: 'con_inbox', account_label: 'Team inbox', ...more };
+    answer({ [`GET ${BOX}/deliveries/dlv_order`]: { ...fixture('delivery'), inbound_provenance: 'INBOUND_DELIVERY_PROVENANCE_INBOX_IMPORT', inbox_import } });
+    await open(`${BOX}/inbox/dlv_order`);
+    expect([...el.querySelectorAll('void-badge')].map((b) => b.textContent)).toContain('Imported');
+    expect(text()).toContain('Imported fromTeam inbox');
+    expect(text().includes('FolderINBOX')).toBe(folder);
+    expect(text()).not.toContain('Sender checks');
+  });
+
+  it('is not told in a message with a verified envelope', async () => {
+    await open(`${BOX}/inbox/dlv_order`);
+    expect(text()).toContain('Sender checks');
+    expect(text()).not.toContain('Imported');
+  });
+});
+
 it('keeps what it had when the service is away', async () => {
   online();
   await open();

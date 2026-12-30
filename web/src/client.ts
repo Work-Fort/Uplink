@@ -21,6 +21,8 @@ import {
   DraftStatusSchema,
   FinalizeDraftAttachmentRequestSchema,
   fromWireJson,
+  GetInboxImportResponseSchema,
+  InboxImportBindingSchema,
   ListAgentSendAuthorizationsResponseSchema,
   ListDeliveriesResponseSchema,
   ListDomainsResponseSchema,
@@ -34,6 +36,8 @@ import {
   ListSuppressionsResponseSchema,
   MailboxQuotaStatusSchema,
   MailboxSchema,
+  PreviewInboxImportRequestSchema,
+  PreviewInboxImportResponseSchema,
   ProblemSchema,
   ProviderConnectionSchema,
   ProviderQuotaStatusSchema,
@@ -41,7 +45,9 @@ import {
   ReprocessQuarantinedResponseSchema,
   RequestDraftReviewRequestSchema,
   RevokeAgentSendAuthorizationRequestSchema,
+  RevokeInboxImportRequestSchema,
   SenderIdentitySchema,
+  SetInboxImportRequestSchema,
   UplinkSubmissionSchema as SubmissionSchema,
   SubmissionStateSchema,
   SubmitDraftRequestSchema,
@@ -193,6 +199,7 @@ export function createClient(apiBase: string) {
   const box = (mailbox: string) => `/mailboxes/${id(mailbox)}`;
   const one = (d: Pick<Draft, 'id' | 'mailboxId'>) => `${box(d.mailboxId)}/drafts/${id(d.id)}`;
   const rule = (a: Pick<AgentSendAuthorization, 'id' | 'mailboxId'>) => `${box(a.mailboxId)}/send-authorizations/${id(a.id)}`;
+  const inbox = (connection: string) => `/providers/${id(connection)}/inbox-import`;
   const link = async (path: string): Promise<AttachmentDownloadLink> => {
     const l = read(AttachmentDownloadLinkSchema, await call('POST', `${path}/download-link`));
     storageURL(l.url);
@@ -342,6 +349,15 @@ export function createClient(apiBase: string) {
     updateProvider: (provider: string, m: MessageInitShape<typeof UpdateProviderConnectionRequestSchema>) =>
       tell('PATCH', `/providers/${id(provider)}`, UpdateProviderConnectionRequestSchema, m, ProviderConnectionSchema),
     deleteProvider: (p: ProviderConnection) => call('DELETE', query(`/providers/${id(p.id)}`, at(p.revision))),
+
+    // A whole inbox that goes to one mailbox.
+    getInboxImport: (connectionId: string, signal?: AbortSignal) => ask(GetInboxImportResponseSchema, inbox(connectionId), signal),
+    previewInboxImport: (connectionId: string, m: MessageInitShape<typeof PreviewInboxImportRequestSchema>) =>
+      tell('POST', `${inbox(connectionId)}/preview`, PreviewInboxImportRequestSchema, m, PreviewInboxImportResponseSchema),
+    setInboxImport: (connectionId: string, m: MessageInitShape<typeof SetInboxImportRequestSchema>) =>
+      tell('PUT', inbox(connectionId), SetInboxImportRequestSchema, m, InboxImportBindingSchema),
+    revokeInboxImport: (connectionId: string, m: MessageInitShape<typeof RevokeInboxImportRequestSchema>) =>
+      tell('POST', `${inbox(connectionId)}/revoke`, RevokeInboxImportRequestSchema, m, InboxImportBindingSchema),
 
     domains: async (p: PageRequest, signal?: AbortSignal): Promise<Page<Domain>> => {
       const m = await ask(ListDomainsResponseSchema, paged('/domains', p), signal);
