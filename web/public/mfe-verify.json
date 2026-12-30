@@ -1,0 +1,329 @@
+{
+  "version": 1,
+  "fixtures": [
+    {
+      "path": "/v1/mailboxes",
+      "file": "mailboxes.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support",
+      "file": "mailbox.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/quota",
+      "file": "mailbox-quota.json"
+    },
+    {
+      "path": "/v1/sender-identities",
+      "file": "senders.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/deliveries",
+      "file": "deliveries.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/deliveries/dlv_order",
+      "file": "delivery.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/drafts",
+      "file": "drafts-review.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/drafts?status=DRAFT_STATUS_EDITING&page_size=25",
+      "file": "drafts-editing.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/drafts/drf_answer",
+      "file": "draft-review.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/drafts/drf_mine",
+      "file": "draft-editing.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/submissions",
+      "file": "submissions.json"
+    },
+    {
+      "path": "/v1/quarantine",
+      "file": "quarantine.json"
+    },
+    {
+      "path": "/v1/providers",
+      "file": "providers.json"
+    },
+    {
+      "path": "/v1/providers/con_main/quota",
+      "file": "provider-quota.json"
+    },
+    {
+      "path": "/v1/domains",
+      "file": "domains.json"
+    },
+    {
+      "path": "/v1/suppressions",
+      "file": "suppressions.json"
+    },
+    {
+      "path": "/v1/events",
+      "status": 403,
+      "file": "events-denied.json"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "read-message",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Compose"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "link",
+            "name": "Question about my order"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "heading",
+            "name": "Question about my order"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Shown as plain text for safety."
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Attachment removed"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "link",
+            "name": "the order"
+          }
+        }
+      ]
+    },
+    {
+      "id": "approve-agent-draft",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/mailboxes/mbx_support/review"
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "link",
+            "name": "Re: Question about my order"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Drafted by agent"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Approve and send"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "dialog",
+            "name": "Confirm send"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Send this exact message"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel"
+          }
+        },
+        {
+          "action": "expect_hidden",
+          "target": {
+            "role": "dialog",
+            "name": "Confirm send"
+          }
+        }
+      ]
+    },
+    {
+      "id": "write-draft",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/mailboxes/mbx_support/drafts/drf_mine"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Send message"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Add file"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Request review"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sent",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/mailboxes/mbx_support/sent"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "table",
+            "name": "Sent"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "table",
+            "name": "Status"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quarantine",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/quarantine"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Reprocess"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Discard"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "dialog",
+            "name": "Discard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/settings"
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "tab",
+            "name": "Domains"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "example.com"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Verify outbound"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "tab",
+            "name": "Mailboxes"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Add mailbox"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "tab",
+            "name": "Suppressions"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Add suppression"
+          }
+        }
+      ]
+    }
+  ]
+}

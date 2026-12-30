@@ -1,0 +1,32 @@
+{
+  "drafts": [
+    {
+      "id": "drf_mine",
+      "mailbox_id": "mbx_support",
+      "author": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "sender_identity_id": "snd_support",
+      "from": {
+        "address": "support@example.com",
+        "display_name": "Example Support"
+      },
+      "to": [
+        {
+          "address": "ann@example.org",
+          "display_name": "Ann Example"
+        }
+      ],
+      "subject": "Opening hours",
+      "body_text": "We are closed on Friday.\n",
+      "in_reply_to_delivery_id": "",
+      "status": "DRAFT_STATUS_EDITING",
+      "revision": "2",
+      "snapshot_hash": "snap-2",
+      "created_at": "2026-12-21T08:15:00Z",
+      "updated_at": "2026-12-21T09:15:00Z",
+      "attachments": []
+    }
+  ]
+}

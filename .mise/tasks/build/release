@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-#MISE description="Build a static release binary (VERSION, GOOS, GOARCH and OUT override the defaults)"
+#MISE description="Build a static release binary with the web UI (VERSION, GOOS, GOARCH and OUT override the defaults)"
+#MISE depends=["web:build"]
 set -euo pipefail
 
 version="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
@@ -8,4 +9,4 @@ out="${OUT:-build/release/uplink}"
 
 mkdir -p "$(dirname "$out")"
 CGO_ENABLED=0 GOOS="${GOOS:-linux}" GOARCH="${GOARCH:-$(go env GOARCH)}" \
-  go build -trimpath -ldflags "-s -w -X main.Version=${version}" -o "$out" ./cmd/uplink
+  go build -tags ui -trimpath -ldflags "-s -w -X main.Version=${version}" -o "$out" ./cmd/uplink

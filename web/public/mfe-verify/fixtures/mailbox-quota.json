@@ -1,0 +1,7 @@
+{
+  "mailbox_id": "mbx_support",
+  "daily_used": "12",
+  "hourly_used": "1",
+  "daily_cap": "500",
+  "throttle_state": "THROTTLE_STATE_OK"
+}

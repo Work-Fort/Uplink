@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Test the daemon with the web UI in it, as in a release"
+#MISE depends=["web:build"]
+set -euo pipefail
+
+go vet -tags ui ./web ./cmd/uplink
+go test -tags ui -run 'TestEmbeddedUI' ./cmd/uplink

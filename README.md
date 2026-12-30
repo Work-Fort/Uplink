@@ -3,10 +3,10 @@
 WorkFort mail service for people and agents: mailboxes, senders and domains, over
 a mail provider that each Fort brings itself.
 
-This version has the service core and the mail API: the database, permissions and
-administration, deliveries, drafts with their reviews, the outbox, quarantine,
-events and storage usage. It sends through [Resend](#resend). Mail that comes in
-through Resend stays in quarantine for now. More adapters and the web UI come later.
+This version has the service core, the mail API and the web UI: the database,
+permissions and administration, deliveries, drafts with their reviews, the outbox,
+quarantine, events and storage usage. It sends through [Resend](#resend). Mail that
+comes in through Resend stays in quarantine for now. More adapters come later.
 
 ## Run it
 
@@ -101,6 +101,12 @@ service's manifest.
 ```sh
 mise run ci
 ```
+
+The web UI in `web/` is a Module Federation remote that Scope loads from `/ui/`.
+Releases have it inside the binary: `mise run web:build` builds it and the Go tag
+`ui` embeds it. A build without the tag serves a placeholder instead.
+`mise run web:test` checks and tests the UI alone. `web/public/mfe-verify.json`
+has the journeys for Scope's `mfe-verify`.
 
 The tests of the database also run on PostgreSQL when
 `UPLINK_TEST_POSTGRES_DSN` names a server where they may create databases.

@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Void components aren't loaded here: their events are sent by hand. The
+// answers are the fixtures of the verifier, unless a test says otherwise.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { manifest, mount, unmount } from '../src/index';
+
+const files = import.meta.glob<any>('../public/**/*.json', { eager: true, import: 'default' });
+const read = (file: string) => files[`../public/${file}`];
+const declared = read('mfe-verify.json') as { fixtures: { path: string; status?: number; file: string }[] };
+const fixture = (file: string) => structuredClone(read(`mfe-verify/fixtures/${file}.json`));
+
+const later = globalThis.setTimeout; // the real one, also while a test has a fake clock
+const BOX = '/mailboxes/mbx_support';
+const API = '/forts/home/api/uplink/v1';
+
+interface Call {
+  method: string;
+  path: string;
+  body: any;
+  init: RequestInit;
+}
+
+/** Enough of a WebSocket to be opened, spoken on and closed by a test. */
+class Socket {
+  static all: Socket[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((m: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  closed = false;
+  constructor(readonly url: URL) {
+    Socket.all.push(this);
+  }
+  close() {
+    this.closed = true;
+    this.onclose?.();
+  }
+}
+
+let el: HTMLElement;
+let calls: Call[];
+let opened: string[];
+/** What a test answers instead of a fixture: a body, or a status with one. */
+let instead: (call: Call) => unknown;
+
+const settle = (ms = 400) => vi.advanceTimersByTimeAsync(ms);
+const text = () => el.textContent!.replace(/\s+/g, ' ');
+const sent = (method: string, path: string | RegExp) =>
+  calls.filter((c) => c.method === method && (typeof path === 'string' ? c.path.split('?')[0] === path : path.test(c.path)));
+const send = (on: Element, type: string, detail?: unknown) => {
+  on.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, cancelable: true }));
+  return settle();
+};
+const buttons = (name: string, within: Element = el) => [...within.querySelectorAll('void-button')].filter((b) => b.textContent!.trim() === name);
+const press = (name: string, within?: Element) => {
+  const [found] = buttons(name, within);
+  if (!found) throw new Error(`no button ${name} in ${text()}`);
+  return send(found, 'void-click');
+};
+const disabled = (name: string) => (buttons(name)[0] as any).disabled as boolean;
+const dialog = () => el.querySelector('void-dialog')!;
+const submit = () => send(dialog().querySelector('form')!, 'submit');
+const field = (label: string) => el.querySelector(`void-field[label="${label}"]`)!.querySelector('void-input, void-textarea, select')!;
+const type = (label: string, value: string) => send(field(label), 'void-input', { value });
+const problem = (status: number, code: string, detail = code) => [status, { status, code, detail }];
+const event = (kind: string, resource: string, revision = '9', id = `evt_${kind}_${revision}`) => ({
+  event_id: id,
+  mailbox_id: 'mbx_support',
+  kind: `MAILBOX_EVENT_KIND_${kind}`,
+  resource_id: resource,
+  revision,
+});
+
+async function open(route = '') {
+  mount(el, { fort: 'home', apiBase: '/forts/home/api/uplink', connected: true, route: `/forts/home/uplink${route}` });
+  await settle();
+}
+/** Answers the routes named here, and lets the event stream open. */
+const answer = (routes: Record<string, unknown>) => {
+  const before = instead;
+  instead = (call) => {
+    const key = `${call.method} ${call.path.split('?')[0]}`;
+    if (key in routes) return typeof routes[key] === 'function' ? (routes[key] as (c: Call) => unknown)(call) : routes[key];
+    return before(call);
+  };
+};
+const online = () => answer({ 'GET /events': { events: [], next_cursor: 'cur_0' } });
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: Date.parse('2026-12-21T12:00:00Z') });
+  el = document.body.appendChild(document.createElement('div'));
+  calls = [];
+  opened = [];
+  Socket.all = [];
+  instead = () => undefined;
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('open', (url: string, target: string, features: string) => {
+    expect([target, features]).toEqual(['_blank', 'noopener,noreferrer']);
+    opened.push(url);
+    return null;
+  });
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const own = url.startsWith(`${API}/`);
+    if (own) expect(Object.keys(init.headers!)).not.toContain('Authorization');
+    const path = own ? url.slice(API.length) : url;
+    const call = { method: init.method!, path, body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body, init };
+    calls.push(call);
+    const said = instead(call);
+    if (said instanceof Error) throw said;
+    const known = declared.fixtures.find((f) => f.path === `/v1${path}`) ?? declared.fixtures.find((f) => f.path === `/v1${path.split('?')[0]}`);
+    const got =
+      said ?? (call.method === 'GET' && known ? [known.status ?? 200, read(`mfe-verify/fixtures/${known.file}`)] : problem(404, 'not_found'));
+    const [status, body] = Array.isArray(got) ? got : [200, got];
+    return new Response(status === 204 ? null : JSON.stringify(body), { status });
+  });
+});
+
+afterEach(() => {
+  unmount(el);
+  el.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('the module', () => {
+  it('says the same as /ui/health', () => {
+    expect(manifest).toEqual({ name: 'uplink', label: 'Uplink', route: '/uplink', display: 'nav', icon: 'mail' });
+  });
+
+  it('leaves nothing behind', async () => {
+    online();
+    await open();
+    expect(Socket.all).toHaveLength(1);
+    unmount(el);
+    const before = calls.length;
+    await settle(120_000);
+    expect(calls.length).toBe(before);
+    expect(Socket.all).toHaveLength(1);
+    expect(Socket.all[0]!.closed).toBe(true);
+    expect(el.childElementCount).toBe(0);
+  });
+
+  it('keeps the address, and follows it', async () => {
+    await open();
+    el.querySelector<HTMLElement>('tbody a')!.click();
+    await settle();
+    expect(window.location.pathname).toBe('/forts/home/uplink/mailboxes/mbx_support/inbox/dlv_order');
+    expect(el.querySelector('h2')!.textContent).toBe('Question about my order');
+    window.history.pushState(null, '', '/forts/home/uplink/quarantine');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await settle();
+    expect(text()).toContain('Unverified routing');
+    window.dispatchEvent(new CustomEvent('workfort:deep-link', { detail: { serviceRoute: '/uplink', path: '/uplink/settings?tab=domains' } }));
+    await settle();
+    expect(text()).toContain('example.com');
+  });
+});
+
+describe('a folder', () => {
+  it('is searched and paged by the service', async () => {
+    const list = fixture('deliveries');
+    answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (c.path.includes('page_token') ? { deliveries: [list.deliveries[1]] } : { ...list, next_page_token: 'p2' }) });
+    await open();
+    expect(calls.find((c) => c.path.includes('/deliveries'))!.path).toBe(`${BOX}/deliveries?folder=DELIVERY_FOLDER_INBOX&page_size=25`);
+    expect(el.querySelectorAll('tbody tr')).toHaveLength(2);
+    await send(el.querySelector('void-pagination')!, 'void-change', { value: 2 });
+    expect(calls.at(-1)!.path).toContain('page_token=p2');
+    expect(el.querySelectorAll('tbody tr')).toHaveLength(1);
+    answer({ [`GET ${BOX}/deliveries`]: {} });
+    await send(el.querySelector('void-input[type="search"]')!, 'void-input', { value: 'invoice' });
+    expect(calls.at(-1)!.path).toContain('q=invoice');
+    expect(calls.at(-1)!.path).not.toContain('page_token');
+    expect(text()).toContain('No matching messages.');
+  });
+
+  it('asks for mailboxes a page at a time', async () => {
+    const mailboxes = Array.from({ length: 50 }, (_, i) => ({ id: `mbx_${i}`, name: `Box ${i}`, unread_count: '0', mailbox_class: 'MAILBOX_CLASS_HUMAN' }));
+    answer({ 'GET /mailboxes': { mailboxes, next_page_token: 'more' } });
+    await open(`${BOX}/inbox`);
+    expect(sent('GET', '/mailboxes')).toHaveLength(1);
+    expect(el.querySelector('select')!.options).toHaveLength(51); // and the one that is open
+    expect(el.querySelector('select')!.value).toBe('mbx_support');
+    expect(el.querySelector('void-pagination')!.getAttribute('aria-label')).toBe('Mailbox');
+  });
+
+  it('says when there is nothing', async () => {
+    answer({ 'GET /mailboxes': {} });
+    await open();
+    expect(text()).toContain('No mailboxes available.');
+    expect(sent('GET', /deliveries/)).toHaveLength(0);
+  });
+
+  it('shows what became of sent mail', async () => {
+    await open(`${BOX}/sent`);
+    expect(text()).toContain('Partially delivered');
+    const [state] = [...el.querySelectorAll('select')].slice(-1);
+    state!.value = '10';
+    state!.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(calls.at(-1)!.path).toContain('state=SUBMISSION_STATE_FAILED_PERMANENT');
+  });
+});
+
+describe('a message', () => {
+  const EVIL = [
+    '<script>window.pwned = 1</script>',
+    '<img src="https://tracker.example/p.gif" onerror="window.pwned = 1">',
+    '<svg onload="window.pwned = 1"><use href="https://tracker.example/x.svg#a"/></svg>',
+    '<iframe srcdoc="<script>window.pwned = 1</script>"></iframe>',
+    '<style>@import "https://tracker.example/x.css";</style>',
+    '<a href="javascript:window.pwned = 1">click</a>',
+  ].join('\n');
+  const ACTIVE = 'script, img, svg, iframe, style, link, object, embed, form[action], video, audio, [onerror], [onload], [srcdoc], [style*="url"]';
+  const show = async (more: object) => {
+    answer({ [`GET ${BOX}/deliveries/dlv_order`]: { ...fixture('delivery'), attachments: [], ...more } });
+    await open(`${BOX}/inbox/dlv_order`);
+  };
+  const harmless = () => {
+    expect(el.querySelectorAll(ACTIVE)).toHaveLength(0);
+    expect((window as any).pwned).toBeUndefined();
+    expect(calls.every((c) => c.path.startsWith('/'))).toBe(true);
+    expect(opened).toEqual([]);
+  };
+
+  it('is text, whatever markup is in it', async () => {
+    const loads = vi.spyOn(window.Image.prototype, 'src', 'set');
+    await show({ body_text: EVIL, body_blocks: [], subject: EVIL, from: { address: 'x@example.org', display_name: EVIL } });
+    expect(el.querySelector('void-prose')!.textContent).toBe(EVIL);
+    expect(el.querySelector('h2')!.textContent).toBe(EVIL);
+    expect(el.querySelector('void-prose')!.innerHTML).toContain('&lt;script&gt;');
+    expect(text()).toContain('Shown as plain text for safety.');
+    harmless();
+    expect(loads).not.toHaveBeenCalled();
+  });
+
+  it('is text in its blocks too', async () => {
+    const spans = [{ text: EVIL }, { emphasis: { strong: true, spans: [{ text: EVIL }] } }, { link: { href: 'https://shop.example.com/', text: EVIL } }];
+    await show({ body_blocks: [{ paragraph: { spans } }, { quote: { blocks: [{ list: { ordered: true, items: [{ blocks: [{ paragraph: { spans } }] }] } }] } }] });
+    expect(el.querySelectorAll('void-prose a')).toHaveLength(2);
+    expect(el.querySelector('void-prose blockquote ol li strong')!.textContent).toBe(EVIL);
+    harmless();
+  });
+
+  it('shows where a link goes, and opens it outside', async () => {
+    await show({});
+    const link = el.querySelector<HTMLAnchorElement>('void-prose a')!;
+    expect([link.textContent, link.getAttribute('href'), link.target, link.rel, link.title]).toEqual([
+      'the order',
+      'https://shop.example.com/orders/17',
+      '_blank',
+      'noopener noreferrer',
+      'Opens outside WorkFort',
+    ]);
+    expect(el.querySelector('void-prose')!.textContent).toContain('(https://shop.example.com/orders/17)');
+    expect([...el.querySelectorAll('void-prose > *')].map((e) => e.tagName)).toEqual(['P', 'P', 'UL', 'BLOCKQUOTE']);
+  });
+
+  it.each(['javascript:alert(1)', 'data:text/html,x', 'HTTPS://example.com/', 'https://user@example.com/', '//example.com', 'https://a\\b.com/'])(
+    'shows its text instead of blocks with the link %s',
+    async (href) => {
+      await show({ body_blocks: [{ paragraph: { spans: [{ link: { href, text: 'click' } }] } }] });
+      expect(el.querySelector('void-prose a')).toBeNull();
+      expect(el.querySelector('void-prose')!.textContent).toContain('where is my order? See https://shop.example.com');
+    },
+  );
+
+  it('keeps the checks of the sender closed', async () => {
+    await show({});
+    const checks = el.querySelector('void-collapsible')!;
+    expect(checks.hasAttribute('open')).toBe(false);
+    expect(checks.textContent).toBe('Sender checksSPFPassDKIMPassDMARCSoft fail');
+  });
+
+  it('is changed at the revision that is shown, and again after a conflict', async () => {
+    let tries = 0;
+    answer({ [`PATCH ${BOX}/deliveries/dlv_order`]: () => (tries++ === 0 ? problem(409, 'revision_conflict') : fixture('delivery')) });
+    await open(`${BOX}/inbox/dlv_order`);
+    await press('Mark read');
+    expect(sent('PATCH', /dlv_order/).map((c) => c.body)).toEqual(Array(2).fill({ expected_revision: '1', is_read: true }));
+    await press('Move to trash');
+    expect(calls.findLast((c) => c.method === 'PATCH')!.body).toEqual({ expected_revision: '1', folder: 'DELIVERY_FOLDER_TRASH' });
+    expect(window.location.pathname).toBe('/forts/home/uplink/mailboxes/mbx_support/inbox');
+  });
+});
+
+describe('an attachment', () => {
+  const LINK = `POST ${BOX}/deliveries/dlv_order/attachments/att_receipt/download-link`;
+  const link = (n: number, expires: string) => ({ url: `https://storage.example.net/r${n}?sig=${n}`, expires_at: expires });
+
+  it('is opened from the storage, with a new link once the first has expired', async () => {
+    let n = 0;
+    answer({ [LINK]: () => link(++n, `2026-12-21T12:0${n * 4}:00Z`) });
+    await open(`${BOX}/inbox/dlv_order`);
+    expect(buttons('Download')).toHaveLength(1);
+    expect(text()).toContain('Attachment removed');
+    await press('Download');
+    await press('Download'); // still valid
+    expect(opened).toEqual([link(1, '').url, link(1, '').url]);
+    expect(n).toBe(1);
+    await settle(5 * 60_000);
+    await press('Download');
+    expect(opened).toHaveLength(2);
+    expect(text()).toContain('Download link expired.');
+    await press('Get new link');
+    expect(opened.at(-1)).toBe(link(2, '').url);
+    expect(text()).not.toContain('Download link expired.');
+    expect(calls.every((c) => c.path.startsWith('/'))).toBe(true); // the page itself fetches no file
+  });
+
+  it.each(['http://storage.example.net/r', 'javascript:alert(1)', '/v1/files/r'])('is not opened from %s', async (url) => {
+    answer({ [LINK]: { url, expires_at: '2026-12-21T13:00:00Z' } });
+    await open(`${BOX}/inbox/dlv_order`);
+    await press('Download');
+    expect(opened).toEqual([]);
+    expect(text()).toContain('Unable to load right now. Try again.');
+  });
+});
+
+describe('a draft', () => {
+  const DRAFT = `${BOX}/drafts/drf_mine`;
+  const at = (revision: number, more: object = {}) => ({ ...fixture('draft-editing'), revision: String(revision), snapshot_hash: `snap-${revision}`, ...more });
+  const choose = async (...names: string[]) => {
+    const input = el.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = (n: string) => {
+      const f = new File([`bytes of ${n}`], n, { type: 'text/plain' });
+      // jsdom has no File.arrayBuffer.
+      return Object.assign(f, { arrayBuffer: async () => new TextEncoder().encode(`bytes of ${n}`).buffer });
+    };
+    Object.defineProperty(input, 'files', { configurable: true, value: names.map(file) });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    // Hashing doesn't go by the fake clock.
+    for (let i = 0; i < 20; i++) {
+      await new Promise<void>((done) => later(done, 1));
+      await settle(10);
+    }
+  };
+
+  it('is created, then changed at its revision', async () => {
+    answer({ [`POST ${BOX}/drafts`]: [201, at(1)], [`PUT ${DRAFT}`]: at(2) });
+    await open();
+    await press('Compose');
+    await type('To', '"Example, Ann" <ann@example.org>; bo@example.net');
+    await type('Subject', 'Hi');
+    await type('Message', 'One\nTwo');
+    await press('Save draft');
+    expect(sent('POST', `${BOX}/drafts`)[0]!.body).toEqual({
+      sender_identity_id: 'snd_support',
+      to: [{ address: 'ann@example.org', display_name: 'Example, Ann' }, { address: 'bo@example.net' }],
+      subject: 'Hi',
+      body_text: 'One\nTwo',
+    });
+    expect(window.location.pathname).toBe('/forts/home/uplink/mailboxes/mbx_support/drafts/drf_mine');
+    await press('Save draft'); // nothing changed
+    expect(sent('PUT', DRAFT)).toHaveLength(0);
+    await type('Subject', 'Hello');
+    await press('Save draft');
+    expect(sent('PUT', DRAFT)[0]!.body).toMatchObject({ expected_revision: '1', subject: 'Hello' });
+  });
+
+  it('answers a message', async () => {
+    answer({ [`POST ${BOX}/drafts`]: [201, at(1)] });
+    await open(`${BOX}/inbox/dlv_order`);
+    await press('Reply');
+    await press('Save draft');
+    expect(sent('POST', `${BOX}/drafts`)[0]!.body).toMatchObject({
+      to: [{ address: 'ann@example.org', display_name: 'Ann Example' }],
+      subject: 'Re: Question about my order',
+      in_reply_to_delivery_id: 'dlv_order',
+    });
+  });
+
+  it('gets files one after the other, straight to the storage', async () => {
+    let revision = 2;
+    const headers = { 'content-type': 'text/plain', 'x-amz-checksum-sha256': 'c3Vt', 'if-none-match': '*' };
+    answer({
+      [`POST ${DRAFT}/attachments/upload-intent`]: () => [
+        201,
+        { attachment_id: `att_${revision}`, upload_url: `https://storage.example.net/up${revision}?sig=1`, expires_at: '2026-12-21T12:10:00Z', required_headers: headers },
+      ],
+      'PUT https://storage.example.net/up2': [200, {}],
+      'PUT https://storage.example.net/up3': [200, {}],
+      [`POST ${DRAFT}/attachments/att_2/finalize`]: () => at(++revision),
+      [`POST ${DRAFT}/attachments/att_3/finalize`]: () => at(++revision),
+    });
+    await open(`${BOX}/drafts/drf_mine`);
+    await choose('a.txt', 'b.txt');
+    const steps = calls.filter((c) => c.method !== 'GET');
+    expect(steps.map((c) => c.path.split('/').at(-1))).toEqual(['upload-intent', 'up2?sig=1', 'finalize', 'upload-intent', 'up3?sig=1', 'finalize']);
+    expect(steps[0]!.body).toEqual({
+      expected_revision: '2',
+      filename: 'a.txt',
+      media_type: 'text/plain',
+      size_bytes: '14',
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(steps[1]!.init).toEqual({ method: 'PUT', credentials: 'omit', headers, body: expect.any(File) });
+    expect((steps[1]!.init.body as File).name).toBe('a.txt');
+    expect(steps.filter((c) => c.body?.expected_revision).map((c) => c.body.expected_revision)).toEqual(['2', '2', '3', '3']);
+  });
+
+  it('is not finished when the storage refuses the file', async () => {
+    answer({
+      [`POST ${DRAFT}/attachments/upload-intent`]: [201, { attachment_id: 'att_1', upload_url: 'https://storage.example.net/up' }],
+      'PUT https://storage.example.net/up': [403, {}],
+    });
+    await open(`${BOX}/drafts/drf_mine`);
+    await choose('a.txt');
+    expect(sent('POST', /finalize/)).toHaveLength(0);
+    expect(text()).toContain('Unable to load right now. Try again.');
+  });
+
+  it('is sent as it was shown, once', async () => {
+    let tries = 0;
+    answer({ [`POST ${DRAFT}/submit`]: () => (tries++ === 0 ? new Error('connection lost') : [202, fixture('submissions').submissions[0]]) });
+    await open(`${BOX}/drafts/drf_mine`);
+    await press('Send message');
+    expect(dialog().textContent).toContain('Check the sender, recipients, message, and files before sending.');
+    expect(dialog().textContent).toContain('We are closed on Friday.');
+    await submit(); // not confirmed
+    expect(tries).toBe(0);
+    await send(dialog().querySelector('void-checkbox')!, 'void-change', { checked: true });
+    await submit();
+    expect(dialog().textContent).toContain('Unable to load right now. Try again.');
+    await submit();
+    const [one, two] = sent('POST', `${DRAFT}/submit`).map((c) => c.body);
+    expect(one).toEqual({ expected_revision: '2', expected_snapshot_hash: 'snap-2', confirm: true, idempotency_key: expect.stringMatching(/.{16,}/) });
+    expect(two).toEqual(one);
+    expect(window.location.pathname).toBe('/forts/home/uplink/mailboxes/mbx_support/sent');
+  });
+
+  it('of an agent has to go through review, whoever edits it', async () => {
+    answer({ [`GET ${DRAFT}`]: at(2, { author: { kind: 'agent', id: 'agt_helper' } }) });
+    await open(`${BOX}/drafts/drf_mine`);
+    expect(text()).toContain('Drafted by agent');
+    expect(buttons('Send message')).toHaveLength(0);
+    answer({ [`POST ${DRAFT}/request-review`]: at(3) });
+    await press('Request review');
+    expect(sent('POST', `${DRAFT}/request-review`)[0]!.body).toEqual({ expected_revision: '2', expected_snapshot_hash: 'snap-2' });
+  });
+
+  it("doesn't overwrite what someone else changed", async () => {
+    answer({ [`PUT ${DRAFT}`]: problem(409, 'revision_conflict') });
+    await open(`${BOX}/drafts/drf_mine`);
+    await type('Subject', 'Mine');
+    await press('Save draft');
+    expect(text()).toContain('This draft changed. Reload to review the latest version.');
+    expect(disabled('Save draft')).toBe(true);
+    answer({ [`GET ${DRAFT}`]: at(5, { subject: 'Theirs' }) });
+    await press('Reload');
+    expect(text()).not.toContain('This draft changed.');
+    expect((field('Subject') as any).value).toBe('Theirs');
+  });
+
+  it('says when sending is paused', async () => {
+    answer({ [`GET ${BOX}/quota`]: { mailbox_id: 'mbx_support', throttle_state: 'THROTTLE_STATE_MAILBOX_QUOTA_EXHAUSTED' } });
+    await open(`${BOX}/drafts/new`);
+    expect(text()).toContain('Sending is paused until quota resets.');
+  });
+});
+
+describe('the review queue', () => {
+  const DRAFT = `${BOX}/drafts/drf_answer`;
+  const approve = async () => {
+    await press('Approve and send');
+    await send(dialog().querySelector('void-checkbox')!, 'void-change', { checked: true });
+  };
+
+  it('asks only for drafts that wait', async () => {
+    await open(`${BOX}/review`);
+    expect(sent('GET', `${BOX}/drafts`)[0]!.path).toContain('status=DRAFT_STATUS_PENDING_REVIEW');
+    expect(text()).toContain('Drafted by agent');
+  });
+
+  it('shows everything that is sent, and sends that', async () => {
+    answer({ [`POST ${DRAFT}/submit`]: [202, fixture('submissions').submissions[0]] });
+    await open(`${BOX}/review/drf_answer`);
+    await approve();
+    for (const part of ['Example Support <support@example.com>', 'Ann Example <ann@example.org>', 'your order ships on Monday.', 'label.pdf'])
+      expect(dialog().textContent).toContain(part);
+    await submit();
+    expect(sent('POST', `${DRAFT}/submit`)[0]!.body).toMatchObject({ expected_revision: '4', expected_snapshot_hash: 'snap-4', confirm: true });
+  });
+
+  it.each(['revision_conflict', 'snapshot_conflict', 'state_conflict'])('reloads after %s before anything can be sent', async (code) => {
+    answer({ [`POST ${DRAFT}/submit`]: problem(409, code) });
+    await open(`${BOX}/review/drf_answer`);
+    await approve();
+    await submit();
+    expect(el.querySelector('void-dialog')).toBeNull();
+    expect(text()).toContain('This draft changed. Reload to review the latest version.');
+    expect(disabled('Approve and send')).toBe(true);
+    answer({ [`GET ${DRAFT}`]: { ...fixture('draft-review'), revision: '7', snapshot_hash: 'snap-7' } });
+    await press('Reload');
+    await approve();
+    await submit();
+    expect(sent('POST', `${DRAFT}/submit`).at(-1)!.body).toMatchObject({ expected_revision: '7', expected_snapshot_hash: 'snap-7' });
+  });
+
+  it('stops a confirmation when the draft changes under it', async () => {
+    online();
+    await open(`${BOX}/review/drf_answer`);
+    await approve();
+    Socket.all[0]!.onmessage!({ data: JSON.stringify(event('DRAFT_UPDATED', 'drf_answer', '5')) });
+    await settle();
+    expect(dialog().textContent).toContain('This draft changed.');
+    await submit();
+    expect(sent('POST', `${DRAFT}/submit`)).toHaveLength(0);
+  });
+
+  it('says when the caller may not approve', async () => {
+    answer({ [`POST ${DRAFT}/submit`]: problem(403, 'permission_denied') });
+    await open(`${BOX}/review/drf_answer`);
+    await approve();
+    await submit();
+    expect(dialog().textContent).toContain('You do not have access to this action.');
+  });
+});
+
+describe('live events', () => {
+  const lists = () => sent('GET', `${BOX}/deliveries`).length;
+
+  it('reload what they are about', async () => {
+    online();
+    await open();
+    const [socket] = Socket.all;
+    expect(socket!.url.pathname + socket!.url.search).toBe(`${API}/events/stream?mailbox_id=mbx_support`);
+    socket!.onopen!();
+    await settle();
+    const before = lists();
+    socket!.onmessage!({ data: JSON.stringify(event('DELIVERY_CREATED', 'dlv_new')) });
+    socket!.onmessage!({ data: JSON.stringify(event('DELIVERY_UPDATED', 'dlv_new')) });
+    await settle();
+    expect(lists()).toBe(before + 1);
+    socket!.onmessage!({ data: JSON.stringify(event('DRAFT_UPDATED', 'drf_mine')) });
+    await settle();
+    expect(lists()).toBe(before + 1);
+  });
+
+  it('go on after the last one when the connection comes back', async () => {
+    online();
+    await open();
+    Socket.all[0]!.onopen!();
+    Socket.all[0]!.onmessage!({ data: JSON.stringify(event('DELIVERY_CREATED', 'dlv_new', '1', 'cur_1')) });
+    await settle();
+    expect(text()).not.toContain('Reconnecting...');
+    const before = lists();
+    const missed: Record<string, unknown> = { cur_1: { events: [event('DELIVERY_CREATED', 'dlv_b', '1', 'cur_2')], next_cursor: 'cur_2' } };
+    answer({ 'GET /events': (c: Call) => missed[new URLSearchParams(c.path.split('?')[1]).get('after_cursor')!] ?? { next_cursor: 'cur_2' } });
+    Socket.all[0]!.onclose!();
+    await settle(10);
+    expect(text()).toContain('Reconnecting...');
+    await settle(2_000);
+    expect(lists()).toBe(before + 1);
+    expect(Socket.all).toHaveLength(2);
+    expect(Socket.all[1]!.url.searchParams.get('after_cursor')).toBe('cur_2');
+    Socket.all[1]!.onopen!();
+    await settle();
+    expect(text()).not.toContain('Reconnecting...');
+  });
+
+  it('read everything again when the cursor is too old', async () => {
+    online();
+    await open();
+    Socket.all[0]!.onopen!();
+    Socket.all[0]!.onmessage!({ data: JSON.stringify(event('DRAFT_UPDATED', 'drf_mine', '1', 'cur_old')) });
+    await settle();
+    const before = lists();
+    answer({ 'GET /events': problem(410, 'cursor_expired') });
+    Socket.all[0]!.onclose!();
+    await settle(2_000);
+    expect(Socket.all).toHaveLength(2);
+    expect(Socket.all[1]!.url.searchParams.has('after_cursor')).toBe(false);
+    expect(lists()).toBe(before); // not before the new stream is there, or changes in between get lost
+    Socket.all[1]!.onopen!();
+    await settle();
+    expect(lists()).toBe(before + 1);
+    expect(text()).not.toContain('Reconnecting...');
+  });
+
+  it('end when the mailbox is closed to the caller', async () => {
+    online();
+    await open();
+    Socket.all[0]!.onopen!();
+    answer({ 'GET /events': problem(404, 'not_found') });
+    Socket.all[0]!.onclose!();
+    await settle(120_000);
+    expect(Socket.all).toHaveLength(1);
+  });
+});
+
+describe('quarantine', () => {
+  it.each([
+    ['REPROCESSED', 'Message routed.'],
+    ['STILL_UNROUTABLE', 'Still unroutable.'],
+    ['REJECTED', 'Message rejected.'],
+  ])('says %s', async (outcome, words) => {
+    answer({ 'POST /quarantine/qrt_1/reprocess': { quarantine_id: 'qrt_1', outcome: `REPROCESS_OUTCOME_${outcome}` } });
+    await open('/quarantine');
+    expect([...el.querySelectorAll('th')].map((t) => t.textContent)).toEqual(['Received', 'Reason', 'Size', 'Claimed recipients', 'Expires', 'Actions']);
+    await press('Reprocess');
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ expected_revision: '1', idempotency_key: expect.any(String) });
+    expect(el.querySelector('void-toast')!.textContent).toBe(words);
+  });
+
+  it('discards after a question', async () => {
+    answer({ 'POST /quarantine/qrt_1/discard': [204, null] });
+    await open('/quarantine');
+    await press('Discard');
+    expect(sent('POST', /discard/)).toHaveLength(0);
+    await submit();
+    expect(sent('POST', /discard/)[0]!.body).toEqual({ expected_revision: '1' });
+    expect(el.querySelector('void-dialog')).toBeNull();
+  });
+});
+
+describe('settings', () => {
+  const nav = () => [...el.querySelectorAll('nav a')].map((a) => a.textContent);
+
+  it('are there only for those who may use them', async () => {
+    answer({ 'GET /providers': problem(403, 'permission_denied'), 'GET /quarantine': problem(403, 'permission_denied') });
+    await open();
+    expect(nav()).toEqual(['Inbox', 'Sent', 'Drafts', 'Review', 'Archive', 'Trash']);
+    unmount(el);
+    const list = fixture('mailboxes');
+    delete list.mailboxes[1].unread_count; // managed, not read
+    answer({ 'GET /mailboxes': list });
+    await open('/settings');
+    expect([...el.querySelectorAll('void-tabs-trigger')].map((t) => t.textContent)).toEqual(['Mailboxes']);
+  });
+
+  it('never ask for a key, and keep a secret reference that did not change', async () => {
+    answer({ 'PATCH /providers/con_main': fixture('providers').connections[0] });
+    await open('/settings');
+    expect([...el.querySelectorAll('void-tabs-trigger')].map((t) => t.textContent)).toEqual(['Providers', 'Domains', 'Senders', 'Mailboxes', 'Suppressions']);
+    await press('Main');
+    expect(el.querySelector('void-field[helper]')!.getAttribute('helper')).toBe('Enter a secret reference name, never a raw key.');
+    await type('Daily limit', '');
+    await submit();
+    expect(sent('PATCH', '/providers/con_main')[0]!.body).toEqual({
+      expected_revision: '2',
+      name: 'Main',
+      enabled: true,
+      fort_daily_recipient_cap: {},
+      fort_monthly_recipient_cap: {},
+    });
+  });
+
+  it('delete only after a question, and save nothing then', async () => {
+    answer({ 'DELETE /domains/dom_example': [204, null], 'PATCH /domains/dom_example': fixture('domains').domains[0] });
+    await open('/settings?tab=domains');
+    await press('example.com');
+    await press('Delete');
+    expect(sent('DELETE', /domains/)).toHaveLength(0);
+    const [, question] = el.querySelectorAll('void-dialog');
+    await send(question!.querySelector('form')!, 'submit');
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`)).toEqual(['DELETE /domains/dom_example?expected_revision=2']);
+    expect(el.querySelector('void-dialog')).toBeNull();
+  });
+
+  it('delete a provider from its row, and read the list again', async () => {
+    let gone = false;
+    answer({
+      'DELETE /providers/con_main': () => ((gone = true), [204, null]),
+      'GET /providers': () => (gone ? { connections: [] } : fixture('providers')),
+    });
+    await open('/settings');
+    await press('Delete');
+    expect(gone).toBe(false);
+    await submit();
+    expect(sent('DELETE', /providers/).map((c) => c.path)).toEqual(['/providers/con_main?expected_revision=2']);
+    expect(el.querySelector('void-dialog')).toBeNull();
+    expect(buttons('Main')).toHaveLength(0);
+  });
+
+  it('verify one direction at a time', async () => {
+    const [domain] = fixture('domains').domains;
+    answer({ 'POST /domains/dom_example/verify': { ...domain, revision: '3' } });
+    await open('/settings?tab=domains');
+    await press('example.com');
+    expect(disabled('Verify inbound')).toBe(true); // it has no connection
+    await press('Verify outbound');
+    expect(sent('POST', '/domains/dom_example/verify')[0]!.body).toEqual({ direction: 'MAIL_DIRECTION_OUTBOUND', expected_revision: '2' });
+  });
+
+  it('filter suppressions on the server', async () => {
+    await open('/settings?tab=suppressions');
+    await send(el.querySelector('void-input[type="search"]')!, 'void-input', { value: 'gone@example.org' });
+    expect(calls.at(-1)!.path).toContain('address=gone%40example.org');
+  });
+});
+
+it('keeps what it had when the service is away', async () => {
+  online();
+  await open();
+  answer({ [`GET ${BOX}/deliveries`]: [503, { status: 503, code: 'unavailable' }] });
+  Socket.all[0]!.onopen!();
+  await settle();
+  expect(text()).toContain('Unable to load right now. Try again.');
+  expect(text()).toContain('Question about my order');
+});
