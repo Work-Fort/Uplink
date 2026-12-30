@@ -611,6 +611,7 @@ func TestDraftScenarios(t *testing.T) {
 	v := loadMail(t)
 	for _, c := range v.Drafts.Scenarios {
 		t.Run(c.ID, func(t *testing.T) {
+			t.Parallel()
 			dbtest.Each(t, func(t *testing.T, db string) {
 				auth, callers := &sceneAuthority{fixedAuthority: fixedAuthority{}}, map[string]domain.Caller{}
 				for name, who := range v.Drafts.Callers {
