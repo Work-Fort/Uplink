@@ -16,6 +16,15 @@ func (s *Store) SaveWebhook(ctx context.Context, e domain.StoredWebhook) (repeat
 		if repeat = n > 0; err != nil || repeat {
 			return err
 		}
+		if e.Once.KeyFingerprint != "" {
+			n, err := q.count(ctx, `SELECT 1 FROM webhook_tokens WHERE key_fingerprint = ? AND token = ?`, e.Once.KeyFingerprint, e.Once.Token)
+			if repeat = n > 0; err != nil || repeat {
+				return err
+			}
+			if err := q.exec(ctx, `INSERT INTO webhook_tokens (key_fingerprint, token, claimed_at) VALUES (?, ?, ?)`, e.Once.KeyFingerprint, e.Once.Token, ms(e.ReceivedAt)); err != nil {
+				return err
+			}
+		}
 		done, payload := e.Kind == domain.WebhookOther, string(e.Payload)
 		if done {
 			payload = ""
@@ -68,4 +77,17 @@ func (s *Store) FinishWebhook(ctx context.Context, connectionID, eventID string)
 	return s.tx(ctx, func(q querier) error {
 		return q.execOne(ctx, `UPDATE webhook_events SET done = ?, payload = '', leased_until = 0 WHERE connection_id = ? AND event_id = ?`, true, connectionID, eventID)
 	})
+}
+
+// ConfirmEvent implements domain.WebhookStore.
+func (s *Store) ConfirmEvent(ctx context.Context, connectionID, eventID string, t time.Time) error {
+	return s.tx(ctx, func(q querier) error {
+		return q.exec(ctx, `INSERT INTO confirmed_events (connection_id, event_id, confirmed_at) VALUES (?, ?, ?) ON CONFLICT (connection_id, event_id) DO NOTHING`, connectionID, eventID, ms(t))
+	})
+}
+
+// EventConfirmed implements domain.WebhookStore.
+func (s *Store) EventConfirmed(ctx context.Context, connectionID, eventID string) (bool, error) {
+	n, err := s.reader().count(ctx, `SELECT 1 FROM confirmed_events WHERE connection_id = ? AND event_id = ?`, connectionID, eventID)
+	return n > 0, err
 }

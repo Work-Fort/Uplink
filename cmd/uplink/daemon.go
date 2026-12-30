@@ -22,6 +22,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/infra/hive"
 	"github.com/Work-Fort/Uplink/internal/infra/httpapi"
 	"github.com/Work-Fort/Uplink/internal/infra/imapsmtp"
+	"github.com/Work-Fort/Uplink/internal/infra/mailgun"
 	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 	"github.com/Work-Fort/Uplink/internal/infra/mtls"
 	"github.com/Work-Fort/Uplink/internal/infra/oidc"
@@ -40,6 +41,7 @@ var adapters = domain.ProviderRegistry{
 	domain.AdapterResend:     resend.New(resend.Config{}),
 	domain.AdapterSES:        ses.New(ses.Config{}),
 	domain.AdapterCloudflare: cfworker.New(cfworker.Config{}),
+	domain.AdapterMailgun:    mailgun.New(mailgun.Config{}),
 }
 
 // providers are all adapters. Which private networks a mail server may be in comes

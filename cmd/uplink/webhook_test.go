@@ -16,6 +16,8 @@ import (
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/cfworker"
 	"github.com/Work-Fort/Uplink/internal/infra/cfworkertest"
+	"github.com/Work-Fort/Uplink/internal/infra/mailgun"
+	"github.com/Work-Fort/Uplink/internal/infra/mailguntest"
 	"github.com/Work-Fort/Uplink/internal/infra/resend"
 	"github.com/Work-Fort/Uplink/internal/infra/resendtest"
 	"github.com/Work-Fort/Uplink/internal/infra/ses"
@@ -27,6 +29,9 @@ var provider *resendtest.Server
 
 // aws stands for Amazon.
 var aws = sestest.New()
+
+// gun stands for Mailgun.
+var gun = mailguntest.New()
 
 // adapterFor is the real adapter, for a small Resend.
 func adapterFor(s *resendtest.Server) *resend.Adapter {
@@ -41,6 +46,7 @@ func TestMain(m *testing.M) {
 		domain.AdapterCloudflare: cfworker.New(cfworker.Config{LookupMX: func(context.Context, string) ([]*net.MX, error) {
 			return []*net.MX{{Host: "route1.mx.cloudflare.net.", Pref: 1}}, nil
 		}}),
+		domain.AdapterMailgun: mailgun.New(mailgun.Config{Transport: gun}),
 	}
 	code := m.Run()
 	provider.Close()
@@ -183,6 +189,68 @@ func TestSESAndWorker(t *testing.T) {
 		} {
 			if got := d.webhook("/v1/webhooks/delivery/"+c.path, nil, c.body); got != c.want {
 				d.Errorf("%s: %d, want %d", name, got, c.want)
+			}
+		}
+	})
+}
+
+// Two connections share a Mailgun account. Its tokens count once for both, and also
+// after a restart.
+func TestMailgunRoutes(t *testing.T) {
+	each(t, func(d *daemon) {
+		d.withFiles()
+		connect := func(ref string) string {
+			must(d.T, os.WriteFile(filepath.Join(d.cfg.SecretsDir, ref), []byte(mailguntest.Credential("synthetic-api", "synthetic-signing", "eu")+"\n"), 0o600))
+			return d.admin("201", "POST", "/v1/providers", obj{"name": ref, "adapter_kind": "PROVIDER_ADAPTER_KIND_MAILGUN", "credential_ref": ref, "enabled": true})["id"].(string)
+		}
+		a, b := connect("mg-a"), connect("mg-b")
+		d.admin("201", "POST", "/v1/domains", obj{"domain": "example.com", "outbound_connection_id": a, "inbound_connection_id": a})
+		d.allow("admin", "", "uplink:quarantine:manage")
+		in, out := "/v1/webhooks/inbound/", "/v1/webhooks/delivery/"
+		items := func() int {
+			list, _ := d.admin("200", "GET", "/v1/quarantine", nil)["items"].([]any)
+			return len(list)
+		}
+		key := "synthetic-storage-" + a
+		gun.Store("example.com", key, []byte("From: kim@example.org\r\nTo: team@example.com\r\n\r\nHello"))
+		sign := mailguntest.Sign("synthetic-signing", time.Now())
+		event, body := mailguntest.Webhook(sign, mailguntest.Event("ev-1", "delivered", "nobody@example.com", "kim@example.org"))
+		link := map[string]string{"message-url": "https://api.eu.mailgun.net/v3/domains/example.com/messages/" + key}
+		notice, form := mailguntest.Notice(sign, link)
+		forged, bad := mailguntest.Notice(mailguntest.Sign("synthetic-other", time.Now()), link)
+		if got := d.webhook(in+a, forged, bad); got != 401 {
+			d.Errorf("forged: %d", got)
+		}
+		raw, forward := mailguntest.Notice(mailguntest.Sign("synthetic-signing", time.Now()), map[string]string{"body-mime": "To: team@example.com\r\n\r\nHello"})
+		if got := d.webhook(in+a, raw, forward); got != 400 {
+			d.Errorf("forward(): %d", got)
+		}
+		if got := d.webhook(out+a, event, body); got != 200 {
+			d.Fatal(got)
+		}
+		d.stop()
+		d.start()
+		for _, path := range []string{in + a, in + b, out + b} {
+			if got := d.webhook(path, notice, form); got != 200 {
+				d.Errorf("%s: %d", path, got)
+			}
+		}
+		// A new one gets through, and by then the replays would have.
+		notice, form = mailguntest.Notice(mailguntest.Sign("synthetic-signing", time.Now()), link)
+		if got := d.webhook(out+b, notice, form); got != 200 {
+			d.Error(got)
+		}
+		time.Sleep(200 * time.Millisecond)
+		if n := items(); n != 0 {
+			d.Errorf("%d items from replays", n)
+		}
+		notice, form = mailguntest.Notice(mailguntest.Sign("synthetic-signing", time.Now()), link)
+		if got := d.webhook(out+a, notice, form); got != 200 {
+			d.Error(got)
+		}
+		for deadline := time.Now().Add(15 * time.Second); items() != 1; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				d.Fatalf("%d items", items())
 			}
 		}
 	})

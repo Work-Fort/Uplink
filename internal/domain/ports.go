@@ -181,7 +181,8 @@ type SubmissionStore interface {
 // WebhookStore keeps the verified events of providers until they are processed,
 // and their IDs after that.
 type WebhookStore interface {
-	// SaveWebhook stores an event once, by its connection and ID. A repeat changes
+	// SaveWebhook stores an event once, by its connection and ID, and its token once
+	// for the signing key, whatever the connection. A repeat of either changes
 	// nothing.
 	SaveWebhook(ctx context.Context, e StoredWebhook) (repeat bool, err error)
 	// ClaimWebhooks leases the events that are due, so that no other worker has them.
@@ -189,6 +190,11 @@ type WebhookStore interface {
 	RetryWebhook(ctx context.Context, connectionID, eventID string, notBefore time.Time) error
 	// FinishWebhook forgets all but the ID.
 	FinishWebhook(ctx context.Context, connectionID, eventID string) error
+	// ConfirmEvent remembers an event that the provider's API confirmed, once it was
+	// applied. These IDs have nothing to do with those of webhooks, which anybody
+	// could make up.
+	ConfirmEvent(ctx context.Context, connectionID, eventID string, now time.Time) error
+	EventConfirmed(ctx context.Context, connectionID, eventID string) (bool, error)
 }
 
 // PullStore keeps how far each mail account was read. Nothing of it is shown.

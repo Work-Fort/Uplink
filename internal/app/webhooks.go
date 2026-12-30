@@ -105,8 +105,12 @@ func (h *Webhooks) Accept(ctx context.Context, connectionID string, headers map[
 	if !c.Enabled {
 		return h.unavailable(connectionID, "the connection is off")
 	}
-	if _, err := h.store.SaveWebhook(ctx, domain.StoredWebhook{ConnectionID: c.ID, WebhookEvent: event, ReceivedAt: now}); err != nil {
+	repeat, err := h.store.SaveWebhook(ctx, domain.StoredWebhook{ConnectionID: c.ID, WebhookEvent: event, ReceivedAt: now})
+	if err != nil {
 		return h.unavailable(connectionID, "the event can't be stored")
+	}
+	if repeat {
+		return nil // nothing of a replay counts, not even its envelope
 	}
 	if err := h.observe(ctx, c, event.Envelope); err != nil {
 		// The event is safe, and the next one proves the same.
@@ -201,7 +205,10 @@ func (h *Webhooks) one(ctx context.Context, e domain.StoredWebhook) error {
 			err = h.inbound(ctx, c, handler, e)
 		}
 	case domain.WebhookDelivery:
-		if handler, ok := adapter.(domain.DeliveryEventHandler); ok {
+		switch handler := adapter.(type) {
+		case domain.DeliveryProver:
+			done, err = h.prove(ctx, c, handler, e)
+		case domain.DeliveryEventHandler:
 			done, err = h.delivery(ctx, c, handler, e)
 		}
 	case domain.WebhookConfirm:
@@ -230,6 +237,18 @@ func (h *Webhooks) one(ctx context.Context, e domain.StoredWebhook) error {
 var errFetch = errors.New("the provider did not hand out a message")
 
 func (h *Webhooks) inbound(ctx context.Context, c domain.ProviderConnection, handler domain.InboundWebhookHandler, e domain.StoredWebhook) error {
+	if hinter, ok := handler.(domain.InboundHinter); ok {
+		name, err := hinter.InboundDomain(e.Payload)
+		if err != nil {
+			return err
+		}
+		if bound, err := h.bound(ctx, c.ID, name, domain.Inbound); err != nil {
+			return err
+		} else if !bound {
+			dropped(c.ID) // the provider isn't even asked
+			return nil
+		}
+	}
 	secret, err := h.secrets.Resolve(ctx, c.CredentialRef)
 	if err != nil {
 		return err

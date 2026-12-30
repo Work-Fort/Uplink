@@ -5,11 +5,11 @@ a mail provider that each Fort brings itself.
 
 This version has the service core, the mail API and the web UI: the database,
 permissions and administration, deliveries, drafts with their reviews, the outbox,
-quarantine, events and storage usage. It sends through [Resend](#resend) or
-[Amazon SES](#amazon-ses), and receives through a
+quarantine, events and storage usage. It sends through [Resend](#resend),
+[Amazon SES](#amazon-ses) or [Mailgun](#mailgun), and receives through a
 [Cloudflare Email Worker](#cloudflare-email-worker). There is also an adapter for
-[your own mail server](#imap-pop3-and-smtp). Mail that comes in through Resend, IMAP
-or POP3 stays in quarantine for now. More adapters come later.
+[your own mail server](#imap-pop3-and-smtp). Mail that comes in through Resend,
+Mailgun, IMAP or POP3 stays in quarantine for now.
 
 ## Run it
 
@@ -119,6 +119,46 @@ of SNS, works too. Permanent bounces and complaints suppress the address.
 
 SES has no idempotency keys, so Uplink never repeats a call that got no answer. The
 events of the message then tell what became of it.
+
+### Mailgun
+
+The `credential_ref` of a connection names one secret, with this JSON:
+
+```json
+{
+  "api_key": "...",
+  "webhook_signing_key": "...",
+  "region": "us"
+}
+```
+
+- `region` is `us` or `eu`. Uplink calls only the API of that region.
+- The API key must be able to send, and to read domains, stored messages and logs.
+- Checking a domain only reads it (`/v4/domains`), so add it at Mailgun first. Each
+  direction needs an active domain, and all DNS records that Mailgun lists for it to
+  be valid. For sending that can include the CNAME for tracking.
+
+Add a webhook at Mailgun for delivered messages, permanent and temporary failures, and
+spam complaints:
+
+- `https://<uplink>/v1/webhooks/delivery/<connection ID>`
+
+To receive, add a route with
+`store(notify="https://<uplink>/v1/webhooks/inbound/<connection ID>")`. Uplink refuses
+what `forward()` sends.
+
+Mailgun signs a token with each webhook, but not what the webhook says. So Uplink takes
+each token once, for all connections with the same signing key, and believes nothing
+else of it:
+
+- What became of a message is read from Mailgun's Logs API, where Uplink looks for it
+  for about a day. Without it nothing changes and no address is suppressed. Hard
+  bounces and complaints in the logs suppress the address.
+- A stored message is fetched from the API, for the domains of the connection only.
+  Mailgun shows its `To` header, and not the recipients of the SMTP envelope. So all of
+  this mail goes to quarantine.
+
+Mailgun has no idempotency keys, so Uplink never repeats a call that got no answer.
 
 ### Cloudflare Email Worker
 

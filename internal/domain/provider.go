@@ -197,7 +197,7 @@ type SecretResolver interface {
 
 // EmailProvider is an adapter. What it can do is in the interfaces that it also
 // implements: Submitter, InboundWebhookHandler, DeliveryEventHandler,
-// DomainVerifier and CheckpointPuller. One that it doesn't is unsupported.
+// DeliveryProver, DomainVerifier and CheckpointPuller. One that it doesn't is unsupported.
 type EmailProvider interface {
 	Adapter() AdapterKind
 }
@@ -294,6 +294,16 @@ type WebhookEvent struct {
 	// Envelope has the recipients of the SMTP envelope when the provider signed
 	// them with the event. It isn't stored.
 	Envelope []string
+	// Once is there when the signature covers a token and not the body. It isn't
+	// stored with the event.
+	Once WebhookToken
+}
+
+// WebhookToken is a signed token that counts only once, whatever connection and
+// route it comes by: all that share the signing key accept its signature.
+type WebhookToken struct {
+	KeyFingerprint string // a hash of the signing key, or "" without a token
+	Token          string
 }
 
 // WebhookReader verifies webhooks. What an event is follows from its body, and
@@ -326,6 +336,14 @@ type WebhookOptioner interface {
 type WebhookConfirmer interface {
 	WebhookReader
 	ConfirmWebhook(ctx context.Context, account Account, payload []byte) error
+}
+
+// InboundHinter is an InboundWebhookHandler whose events aren't signed themselves.
+// They only say where to look, and that must be a domain of the connection.
+type InboundHinter interface {
+	InboundWebhookHandler
+	// InboundDomain returns the domain that the payload of an INBOUND event names.
+	InboundDomain(payload []byte) (string, error)
 }
 
 // StoredWebhook is an event that waits for its processing.
@@ -413,6 +431,42 @@ type DeliveryEventHandler interface {
 	DeliveryEvents(payload []byte) ([]DeliveryEvent, error)
 }
 
+// DeliveryHint is what an unsigned event claims to be about. It only helps to find
+// a submission, and to know which event to wait for.
+type DeliveryHint struct {
+	EventID           string
+	ProviderMessageID string
+	// IdempotencyKey is the one that the message seems to be sent with, or "".
+	IdempotencyKey string
+}
+
+// DeliveryQuery says what to look for. All of it comes from the submission.
+type DeliveryQuery struct {
+	Domain string // of the sender
+	// ProviderMessageID is "" when the provider's answer got lost.
+	ProviderMessageID string
+	IdempotencyKey    string
+	Since, Until      time.Time
+}
+
+// ProvenDelivery is an event that the provider's API confirmed. ID is the
+// provider's own.
+type ProvenDelivery struct {
+	ID string
+	DeliveryEvent
+}
+
+// DeliveryProver has webhooks about sent mail that prove nothing. What they are
+// about is read from the provider's API, and only that counts.
+type DeliveryProver interface {
+	WebhookReader
+	// DeliveryHint returns what the payload of a DELIVERY event claims.
+	DeliveryHint(payload []byte) (DeliveryHint, error)
+	// ProveDeliveries returns what the API has on exactly this message, the oldest
+	// first. Events that are missing or unclear are left out.
+	ProveDeliveries(ctx context.Context, account Account, q DeliveryQuery) ([]ProvenDelivery, error)
+}
+
 // DomainVerifier checks the DNS records of one direction of a domain.
 type DomainVerifier interface {
 	EmailProvider
@@ -473,7 +527,8 @@ func (r ProviderRegistry) Capabilities(kind AdapterKind) (out []ProviderCapabili
 	if _, ok := p.(InboundWebhookHandler); ok {
 		out = append(out, CapabilityInboundWebhook)
 	}
-	if _, ok := p.(DeliveryEventHandler); ok {
+	_, events := p.(DeliveryEventHandler)
+	if _, ok := p.(DeliveryProver); ok || events {
 		out = append(out, CapabilityDeliveryEvents)
 	}
 	if _, ok := p.(DomainVerifier); ok {
