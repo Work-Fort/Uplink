@@ -5,6 +5,7 @@ package sqlstore_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"sync"
@@ -363,6 +364,38 @@ func TestWebhookEvents(t *testing.T) {
 		claim(24 * time.Hour)
 		f.equal(must(f.SaveWebhook(ctx, e))(f), true)
 		claim(48 * time.Hour)
+	})
+}
+
+// All connections with the same signing key share its tokens.
+func TestWebhookTokens(t *testing.T) {
+	each(t, func(f *fixture) {
+		ctx, start := f.Context(), time.UnixMilli(5000).UTC()
+		save := func(connection, event, key, token string) (repeat bool) {
+			e := domain.StoredWebhook{ConnectionID: connection, ReceivedAt: start, WebhookEvent: domain.WebhookEvent{ID: event, Kind: domain.WebhookDelivery, Once: domain.WebhookToken{KeyFingerprint: key, Token: token}}}
+			return must(f.SaveWebhook(ctx, e))(f)
+		}
+		var fresh atomic.Int32
+		var wg sync.WaitGroup
+		for i := range 6 {
+			wg.Go(func() {
+				if !save(fmt.Sprint("con_", i), fmt.Sprint("event-", i), "key-1", "token-1") {
+					fresh.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		f.equal(fresh.Load(), int32(1))
+		f.equal(len(must(f.ClaimWebhooks(ctx, start, start.Add(time.Minute), 9))(f)), 1)
+		f.equal(save("con_1", "event-7", "key-1", "token-2"), false)
+		f.equal(save("con_1", "event-8", "key-2", "token-1"), false)
+
+		f.equal(must(f.EventConfirmed(ctx, "con_1", "event-7"))(f), false) // a webhook confirms nothing
+		for range 2 {
+			f.fails(f.ConfirmEvent(ctx, "con_1", "event-7", start), nil)
+		}
+		f.equal(must(f.EventConfirmed(ctx, "con_1", "event-7"))(f), true)
+		f.equal(must(f.EventConfirmed(ctx, "con_2", "event-7"))(f), false)
 	})
 }
 
