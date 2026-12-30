@@ -319,7 +319,7 @@ func toDelivery(d domain.Delivery, c domain.MessageContent) *uplinkv1.Delivery {
 		BodyBlocks: toBlocks(domain.DecodeBlocks(c.Blocks)), HasHtmlSource: c.HasHTML, Attachments: toFiles(d.Attachments)}
 	if d.Direction == domain.Outbound {
 		out.Bcc, out.SubmissionId = toAddresses(d.Bcc), d.SubmissionID
-	} else {
+	} else if c.SPF+c.DKIM+c.DMARC != "" { // else nothing is known
 		out.AuthSignals = &uplinkv1.MailAuthSignals{Spf: authResult(c.SPF), Dkim: authResult(c.DKIM), Dmarc: authResult(c.DMARC)}
 	}
 	return out
