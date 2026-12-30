@@ -16,8 +16,10 @@ import (
 	"github.com/Work-Fort/Uplink/internal/app"
 	"github.com/Work-Fort/Uplink/internal/config"
 	"github.com/Work-Fort/Uplink/internal/domain"
+	"github.com/Work-Fort/Uplink/internal/infra/blobs3"
 	"github.com/Work-Fort/Uplink/internal/infra/hive"
 	"github.com/Work-Fort/Uplink/internal/infra/httpapi"
+	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 	"github.com/Work-Fort/Uplink/internal/infra/mtls"
 	"github.com/Work-Fort/Uplink/internal/infra/oidc"
 	"github.com/Work-Fort/Uplink/internal/infra/policydoc"
@@ -85,14 +87,53 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	if err := policy.Bootstrap(ctx, cfg.BootstrapAdmins); err != nil {
 		return fmt.Errorf("save the first policy: %w", err)
 	}
-	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store},
-		auth, adapters, secretfile.Resolver{Dir: cfg.SecretsDir}, pages, time.Now)
-	servers, err := listeners(cfg, &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy,
-		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes})
+	secrets := secretfile.Resolver{Dir: cfg.SecretsDir}
+	objects, err := objectStore(ctx, cfg.S3, secrets)
 	if err != nil {
 		return err
 	}
-	return serve(ctx, servers)
+	dispatcher := app.NewDispatcher(store, auth, adapters, secrets, objects, time.Now)
+	sweeper := app.NewSweeper(store, objects, time.Now)
+	background.Go(func() { dispatcher.Run(ctx) })
+	background.Go(func() { sweeper.Run(ctx) })
+	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store},
+		auth, adapters, secrets, pages, time.Now)
+	api := &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy, Stopping: ctx.Done(),
+		Mail: app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store},
+			auth, objects, adapters, pages, time.Now, dispatcher.Wake),
+		Inbound: app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
+			auth, objects, mailhtml.Reader{}, pages, time.Now),
+		Events:  app.NewEvents(store, store, auth, pages),
+		Storage: app.NewStorage(store, store, auth, pages, time.Now),
+		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes}
+	servers, err := listeners(cfg, api)
+	if err != nil {
+		return err
+	}
+	err = serve(ctx, servers)
+	cancel()
+	last, done := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer done()
+	api.Drain(last)
+	return err
+}
+
+// objectStore returns nil when none is configured.
+func objectStore(ctx context.Context, c config.S3, secrets domain.SecretResolver) (domain.ObjectStore, error) {
+	if c.Endpoint == "" {
+		slog.Warn("no s3-endpoint is set, so messages can't have files")
+		return nil, nil
+	}
+	access, err := secrets.Resolve(ctx, c.AccessKey)
+	if err != nil {
+		return nil, fmt.Errorf("s3-access-key-ref: %w", err)
+	}
+	secret, err := secrets.Resolve(ctx, c.SecretKey)
+	if err != nil {
+		return nil, fmt.Errorf("s3-secret-key-ref: %w", err)
+	}
+	return blobs3.New(blobs3.Config{Endpoint: c.Endpoint, Region: c.Region, Bucket: c.Bucket, AccessKey: access, SecretKey: secret,
+		PathStyle: c.PathStyle, CACertFile: c.CACertFile}, time.Now)
 }
 
 func listeners(cfg *config.Config, api *httpapi.API) ([]*http.Server, error) {

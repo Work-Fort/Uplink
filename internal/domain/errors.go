@@ -21,8 +21,10 @@ var (
 	ErrSnapshotConflict     = errors.New("expected_snapshot_hash is not the current one")
 	ErrStateConflict        = errors.New("not possible in the current state")
 	ErrIdempotencyConflict  = errors.New("the key was used for another request")
-	ErrAddressInUse         = errors.New("the address is active on another mailbox")
-	ErrQuotaExhausted       = errors.New("the sending limit is reached")
+	// ErrCursorExpired means that events after the cursor may be gone.
+	ErrCursorExpired  = errors.New("the cursor is too old; read the lists again")
+	ErrAddressInUse   = errors.New("the address is active on another mailbox")
+	ErrQuotaExhausted = errors.New("the sending limit is reached")
 	// ErrUnavailable is for what a caller with the right to it can't get now.
 	ErrUnavailable = errors.New("not available now")
 	// ErrKeysPending means that the issuer's keys aren't here yet.

@@ -373,7 +373,7 @@ func (s *Store) UpdateSender(ctx context.Context, id string, next func(domain.Se
 			out.DisplayName, out.ReplyToAddress, out.Enabled, out.Revision, id); err != nil || !resnap {
 			return err
 		}
-		drafts, err := q.drafts(ctx, `WHERE sender_identity_id = ? AND status <> 'SUBMITTED' ORDER BY id`, id)
+		drafts, err := q.drafts(ctx, `WHERE d.sender_identity_id = ? AND d.status <> 'SUBMITTED' ORDER BY d.id`, id)
 		if err != nil {
 			return err
 		}

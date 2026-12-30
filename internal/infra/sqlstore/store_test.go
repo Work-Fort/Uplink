@@ -371,6 +371,39 @@ func TestDeliveries(t *testing.T) {
 	})
 }
 
+// An object counts once for the Fort, and once for each mailbox that has it, for
+// as long as one of them does.
+func TestSharedObjects(t *testing.T) {
+	each(t, func(f *fixture) {
+		ctx, a, b := f.Context(), f.mailbox(), f.mailbox()
+		f.fails(f.ExpectObject(ctx, "o/1", time.UnixMilli(1)), nil)
+		content := domain.MessageContent{Subject: "Hello", Attachments: []domain.StoredObject{{ObjectKey: "o/1", Filename: "a.txt", MediaType: "text/plain", SizeBytes: 1000, SHA256: "00"}}}
+		out := must(f.Deliver(ctx, content, []domain.Delivery{{MailboxID: a.ID, Direction: domain.Inbound, Folder: domain.FolderInbox}, {MailboxID: b.ID, Direction: domain.Inbound, Folder: domain.FolderInbox}}))(f)
+		file := func() (buckets []string) {
+			f.Helper()
+			f.fails(f.StoredObjects(ctx, func(o domain.StoredBytes) {
+				if o.Bytes == 1000 {
+					for _, r := range o.Buckets {
+						buckets = append(buckets, r.ID)
+					}
+				}
+			}), nil)
+			slices.Sort(buckets)
+			return buckets
+		}
+		want := []string{a.ID, b.ID}
+		slices.Sort(want)
+		f.equal(file(), want)
+		// There is no call that deletes a delivery yet.
+		f.fails(f.RawExec(ctx, "DELETE FROM attachments WHERE owner_id = '"+out[0].ID+"'"), nil)
+		f.fails(f.RawExec(ctx, "DELETE FROM deliveries WHERE id = '"+out[0].ID+"'"), nil)
+		f.equal(file(), []string{b.ID})
+		if g := must(f.Garbage(ctx, time.Now(), 9))(f); len(g) != 0 {
+			f.Errorf("an object in use is garbage: %+v", g)
+		}
+	})
+}
+
 func TestStoredContentIsImmutable(t *testing.T) {
 	each(t, func(f *fixture) {
 		m := f.mailbox()
@@ -400,16 +433,19 @@ func TestDraftsAndUploads(t *testing.T) {
 		intent := domain.UploadIntent{MailboxID: m.ID, DraftID: d.ID, DraftRevision: 1, Caller: author, Filename: "a.txt", MediaType: "text/plain", SizeBytes: 3, SHA256: "00", ExpiresAt: time.Now().Add(time.Hour)}
 		u, late := must(f.CreateUploadIntent(ctx, intent))(f), must(f.CreateUploadIntent(ctx, intent))(f)
 		f.equal(must(f.UploadIntent(ctx, d.ID, u.AttachmentID))(f), u)
-		_, err = f.FinalizeUpload(ctx, d.ID, u.AttachmentID, "v1", u.ExpiresAt)
+		expect := func(key string) { f.fails(f.ExpectObject(ctx, key, time.Now().Add(time.Hour)), nil) }
+		expect("o/1")
+		expect("o/2")
+		_, err = f.FinalizeUpload(ctx, d.ID, u.AttachmentID, "o/1", "v1", u.ExpiresAt)
 		f.fails(err, domain.ErrStateConflict)
-		_, err = f.FinalizeUpload(ctx, "drf_none", u.AttachmentID, "v1", time.Now())
+		_, err = f.FinalizeUpload(ctx, "drf_none", u.AttachmentID, "o/1", "v1", time.Now())
 		f.fails(err, domain.ErrNotFound)
-		d = must(f.FinalizeUpload(ctx, d.ID, u.AttachmentID, "v1", time.Now()))(f)
+		d = must(f.FinalizeUpload(ctx, d.ID, u.AttachmentID, "o/1", "v1", time.Now()))(f)
 		if d.Revision != 2 || len(d.Attachments) != 1 || d.Attachments[0].ObjectVersion != "v1" {
 			f.Fatalf("%+v", d)
 		}
-		f.equal(must(f.FinalizeUpload(ctx, d.ID, u.AttachmentID, "v2", time.Now()))(f), d) // a repeat
-		_, err = f.FinalizeUpload(ctx, d.ID, late.AttachmentID, "v1", time.Now())
+		f.equal(must(f.FinalizeUpload(ctx, d.ID, u.AttachmentID, "o/2", "v2", time.Now()))(f), d) // a repeat
+		_, err = f.FinalizeUpload(ctx, d.ID, late.AttachmentID, "o/2", "v1", time.Now())
 		f.fails(err, domain.ErrRevisionConflict)
 		_, err = f.CreateUploadIntent(ctx, intent)
 		f.fails(err, domain.ErrRevisionConflict)
@@ -432,10 +468,18 @@ func TestSubmissions(t *testing.T) {
 		ctx, now := f.Context(), time.Now().UTC().Truncate(time.Millisecond)
 		c, _, m, s := f.sending()
 		submit := func(draft domain.Draft, key, hash string, daily int64) (domain.Submission, error) {
-			return f.Submit(ctx, domain.Submit{Submission: domain.Submission{MailboxID: m.ID, DraftID: draft.ID, SenderIdentityID: s.ID, ConnectionID: c.ID,
-				SubmittedBy: domain.Actor{Kind: domain.KindUser, ID: "sub_a"}, ApprovedBy: &domain.Actor{Kind: domain.KindUser, ID: "sub_b"}, SnapshotHash: "h",
-				Recipients: []domain.Recipient{{Address: "x@example.org", Header: domain.HeaderTo}, {Address: "y@example.org", Header: domain.HeaderBcc}}},
-				ExpectedRevision: 1, IdempotencyKey: key, RequestHash: hash, Limits: domain.OutboundLimits{DailyCap: &daily}}, now)
+			by := domain.Actor{Kind: domain.KindUser, ID: "sub_a"}
+			return f.Submit(ctx, domain.SubmitRequest{MailboxID: m.ID, DraftID: draft.ID, By: by, IdempotencyKey: key, RequestHash: hash}, now, func(st domain.SubmitState) (domain.Submission, error) {
+				if st.Draft.Status != domain.DraftEditing {
+					return domain.Submission{}, domain.ErrStateConflict
+				}
+				if limits := (domain.OutboundLimits{DailyCap: &daily}); st.MailboxUsage.Day+2 > *limits.DailyCap {
+					return domain.Submission{}, domain.ErrQuotaExhausted
+				}
+				return domain.Submission{MailboxID: m.ID, DraftID: draft.ID, SenderIdentityID: s.ID, ConnectionID: c.ID,
+					SubmittedBy: by, ApprovedBy: &domain.Actor{Kind: domain.KindUser, ID: "sub_b"}, SnapshotHash: "h", State: domain.SubmissionQueued,
+					Recipients: []domain.Recipient{{Address: "x@example.org", Header: domain.HeaderTo, State: domain.RecipientQueued}, {Address: "y@example.org", Header: domain.HeaderBcc, State: domain.RecipientQueued}}}, nil
+			})
 		}
 		newDraft := func() domain.Draft {
 			return must(f.CreateDraft(ctx, domain.Draft{MailboxID: m.ID, SenderIdentityID: s.ID, Author: domain.Actor{Kind: domain.KindUser, ID: "sub_a"}}))(f)

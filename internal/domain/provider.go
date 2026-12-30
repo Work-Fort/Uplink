@@ -4,6 +4,8 @@ package domain
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"regexp"
 	"strings"
@@ -133,10 +135,14 @@ func checkText(field, s string) error {
 		return Invalid(field, "it is longer than %d bytes", maxName)
 	}
 	// Line breaks would add headers to a message.
-	if strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) {
+	if hasControl(s) {
 		return Invalid(field, "it has control characters")
 	}
 	return nil
+}
+
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
 }
 
 var (
@@ -206,17 +212,39 @@ type Account struct {
 type OutgoingMessage struct {
 	IdempotencyKey string
 	Content        MessageContent
+	// InReplyTo is the Message-ID that it answers, or "".
+	InReplyTo string
+	// Recipients are the only ones to send it to. Those in Bcc must not be in any
+	// header.
+	Recipients []Recipient
+	// Open reads an attachment of the content.
+	Open func(ctx context.Context, o StoredObject) (io.ReadCloser, error)
 }
+
+// ErrRejected is a provider's refusal: it didn't take the message and never will.
+var ErrRejected = errors.New("the provider refused the message")
+
+// ThrottledError is a provider that didn't take the message, but may later.
+type ThrottledError struct{ Until time.Time }
+
+func (*ThrottledError) Error() string { return "the provider asked to wait" }
 
 // SubmitResult is what the provider answered.
 type SubmitResult struct {
 	ProviderMessageID string // stays inside Uplink
 	AcceptedAt        time.Time
+	// Recipients has those that the provider didn't simply accept, by address.
+	Recipients map[string]RecipientState
 }
 
 // Submitter sends mail.
 type Submitter interface {
 	EmailProvider
+	// IdempotencyWindow is for how long after the first try a repeat with the same
+	// IdempotencyKey can't send a message twice. 0: never repeat one.
+	IdempotencyWindow() time.Duration
+	// Submit fails with ErrRejected or a ThrottledError only when the provider
+	// surely didn't take the message. After any other error that is unknown.
 	Submit(ctx context.Context, account Account, m OutgoingMessage) (SubmitResult, error)
 }
 
@@ -233,7 +261,20 @@ type InboundMessage struct {
 	EventID            string
 	EnvelopeRecipients []string
 	Content            MessageContent
-	SizeBytes          int64
+	// HTML is the formatted body. Uplink makes blocks from it, and the text when
+	// Content has none, and doesn't keep it.
+	HTML string
+	// ThreadID is the first Message-ID of the conversation, as claimed, or "".
+	ThreadID  string
+	Files     []InboundFile
+	SizeBytes int64
+}
+
+// InboundFile is a file in inbound mail.
+type InboundFile struct {
+	Filename  string
+	MediaType string
+	Data      []byte
 }
 
 // InboundWebhookHandler verifies and reads webhooks with inbound mail.

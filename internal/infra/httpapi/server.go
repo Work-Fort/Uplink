@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
@@ -38,6 +39,14 @@ type API struct {
 	Tokens  domain.TokenVerifier
 	Admin   *app.Admin
 	Policy  *app.Policy
+	Mail    *app.Mail
+	Inbound *app.Inbound
+	Events  *app.Events
+	Storage *app.Storage
+	// Stopping ends the open event streams. Nil never does.
+	Stopping <-chan struct{}
+
+	streams sync.WaitGroup
 	Version string
 	// UI is the built web UI, rooted at its remoteEntry.js.
 	UI fs.FS
@@ -54,6 +63,20 @@ type server struct {
 	mux         *http.ServeMux
 }
 
+// Drain waits until the event streams have ended, which Shutdown of a server
+// doesn't, or until ctx ends.
+func (a *API) Drain(ctx context.Context) {
+	ended := make(chan struct{})
+	go func() {
+		a.streams.Wait()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-ctx.Done():
+	}
+}
+
 // Server returns the server of one listener. cert is nil where clients have no
 // certificates.
 func (a *API) Server(addr string, cert func(*http.Request) (domain.Caller, error)) *http.Server {
@@ -62,6 +85,9 @@ func (a *API) Server(addr string, cert func(*http.Request) (domain.Caller, error
 	s.uiRoutes()
 	s.adminRoutes()
 	s.policyRoutes()
+	s.mailRoutes()
+	s.eventRoutes()
+	s.storageRoutes()
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { refuse(w, r, domain.ErrNotFound) })
 	return &http.Server{
 		Addr:              addr,
@@ -104,9 +130,11 @@ func (s *server) wrap(next http.Handler) http.Handler {
 		start, out := time.Now(), &statusWriter{ResponseWriter: w}
 		w.Header().Set("Cache-Control", noStore)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
-		defer cancel()
-		r = r.WithContext(ctx)
+		if r.URL.Path != streamPath { // which bounds its own steps
+			ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		r.Body = http.MaxBytesReader(out, r.Body, s.MaxBody)
 		defer func() {
 			if v := recover(); v != nil {
@@ -195,6 +223,7 @@ var refusals = []struct {
 	{domain.ErrStateConflict, http.StatusConflict, "state_conflict"},
 	{domain.ErrIdempotencyConflict, http.StatusConflict, "idempotency_conflict"},
 	{domain.ErrAddressInUse, http.StatusConflict, "address_in_use"},
+	{domain.ErrCursorExpired, http.StatusGone, "cursor_expired"},
 	{domain.ErrQuotaExhausted, http.StatusTooManyRequests, "quota_exhausted"},
 	{domain.ErrUnavailable, http.StatusServiceUnavailable, "unavailable"},
 }
@@ -247,7 +276,7 @@ func (s *server) uiRoutes() {
 		}
 		write(w, code, "application/json", &commonv1.ServiceManifest{
 			Name: domain.ServiceName, Label: "Uplink", Route: "/uplink", Display: "nav", Icon: "mail",
-			Version: &s.Version, Status: &status, UiHash: &hash, WsPaths: []string{"/v1/events/stream"},
+			Version: &s.Version, Status: &status, UiHash: &hash, WsPaths: []string{streamPath},
 			Capabilities: []string{policyContract}, CapabilityBasePaths: map[string]string{policyContract: policyBase},
 		})
 	})

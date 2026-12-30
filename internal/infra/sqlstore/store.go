@@ -65,6 +65,9 @@ var (
 	_ domain.EventStore       = (*Store)(nil)
 	_ domain.IdempotencyStore = (*Store)(nil)
 	_ domain.PolicyStore      = (*Store)(nil)
+	_ domain.RouteStore       = (*Store)(nil)
+	_ domain.GarbageStore     = (*Store)(nil)
+	_ domain.StorageStore     = (*Store)(nil)
 )
 
 // IsPostgres reports whether db is a PostgreSQL URL and not a file.

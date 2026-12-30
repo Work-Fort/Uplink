@@ -96,39 +96,57 @@ type QuotaStore interface {
 
 // DeliveryStore keeps messages and their deliveries.
 type DeliveryStore interface {
-	// Deliver stores the content once, and a delivery in each mailbox.
+	// Deliver stores the content once, and a delivery in each mailbox. It gives
+	// those without a ThreadKey a new one.
 	Deliver(ctx context.Context, content MessageContent, to []Delivery) ([]Delivery, error)
 	Delivery(ctx context.Context, mailboxID, id string) (Delivery, MessageContent, error)
+	// Deliveries are the newest first; the page starts before p.After.
+	Deliveries(ctx context.Context, f DeliveryFilter, p Page) ([]DeliverySummary, error)
 	UpdateDelivery(ctx context.Context, mailboxID, id string, next func(Delivery) (Delivery, error)) (Delivery, error)
 }
 
-// DraftStore keeps drafts and the uploads for them.
+// DraftStore keeps drafts and the uploads for them. A draft uses a sender and
+// answers a delivery of its own mailbox: any other is ErrInvalid.
 type DraftStore interface {
+	// Drafts are the last changed first. status "" is all.
+	Drafts(ctx context.Context, mailboxID string, status DraftStatus, p Page) ([]Draft, error)
 	CreateDraft(ctx context.Context, d Draft) (Draft, error)
 	Draft(ctx context.Context, mailboxID, id string) (Draft, error)
 	UpdateDraft(ctx context.Context, mailboxID, id string, next func(Draft) (Draft, error)) (Draft, error)
 	DeleteDraft(ctx context.Context, mailboxID, id string, expectedRevision int64) error
 	CreateUploadIntent(ctx context.Context, u UploadIntent) (UploadIntent, error)
 	UploadIntent(ctx context.Context, draftID, attachmentID string) (UploadIntent, error)
-	// FinalizeUpload pins the stored version and adds the file to the draft, while
-	// that still has the revision of the intent. A repeat returns the draft as long
-	// as nothing else changed it.
-	FinalizeUpload(ctx context.Context, draftID, attachmentID, objectVersion string, now time.Time) (Draft, error)
+	// FinalizeUpload adds the file with its pinned object, which ExpectObject
+	// named before, to the draft, while that still has the revision of the intent.
+	// A repeat returns the draft, without the new object, as long as nothing else
+	// changed it.
+	FinalizeUpload(ctx context.Context, draftID, attachmentID, objectKey, objectVersion string, now time.Time) (Draft, error)
 }
 
 // SubmissionStore queues drafts and keeps what became of them.
 type SubmissionStore interface {
 	// Submit makes the draft SUBMITTED, reserves its recipients in the quotas and
-	// adds an outbox entry: all or nothing. A repeat with the same key and hash
-	// returns the recorded submission.
-	Submit(ctx context.Context, s Submit, now time.Time) (Submission, error)
+	// adds an outbox entry: all or nothing. next checks the state and returns the
+	// submission. A repeat with the same key and hash returns the recorded one.
+	Submit(ctx context.Context, r SubmitRequest, now time.Time, next func(SubmitState) (Submission, error)) (Submission, error)
 	Submission(ctx context.Context, mailboxID, id string) (Submission, error)
+	// Submissions are the newest first. state "" is all.
+	Submissions(ctx context.Context, mailboxID string, state SubmissionState, p Page) ([]Submission, error)
 	UpdateSubmission(ctx context.Context, id string, next func(Submission) (Submission, error)) (Submission, error)
+	// SubmissionOf finds the submission of a provider's message.
+	SubmissionOf(ctx context.Context, connectionID, providerMessageID string) (Submission, error)
 	// ClaimOutbox leases the entries that are due, so that no other worker has them.
 	ClaimOutbox(ctx context.Context, now, until time.Time, limit int) ([]OutboxEntry, error)
+	// Dispatch returns a queued submission with all that it is checked against.
+	Dispatch(ctx context.Context, id string, now time.Time) (DispatchState, error)
+	// AcceptSubmission updates the submission, puts the copy into its mailbox and
+	// finishes the outbox entry: all or nothing.
+	AcceptSubmission(ctx context.Context, id string, copied MessageContent, to Delivery, next func(Submission) (Submission, error)) (Submission, error)
 	// RetryOutbox gives an entry back; FinishOutbox removes it.
 	RetryOutbox(ctx context.Context, submissionID string, notBefore time.Time) error
 	FinishOutbox(ctx context.Context, submissionID string) error
+	// ThrottleConnection remembers until when a provider asked to wait.
+	ThrottleConnection(ctx context.Context, connectionID string, until time.Time) error
 }
 
 // QuarantineStore keeps mail that can't be routed.
@@ -137,11 +155,24 @@ type QuarantineStore interface {
 	QuarantinedItem(ctx context.Context, id string) (QuarantinedItem, error)
 	QuarantinedItems(ctx context.Context, p Page) ([]QuarantinedItem, error)
 	DeleteQuarantined(ctx context.Context, id string, expectedRevision int64) error
+	// ReleaseQuarantined delivers the item, removes it and records the request:
+	// all or nothing. A repeat of a recorded request does nothing.
+	ReleaseQuarantined(ctx context.Context, id string, expectedRevision int64, c MessageContent, to Delivery, r IdempotencyRecord) error
+}
+
+// RouteStore finds where inbound mail goes. Both fail with ErrNotFound.
+type RouteStore interface {
+	DomainNamed(ctx context.Context, name string) (MailDomain, error)
+	MailboxWithAddress(ctx context.Context, address string) (Mailbox, error)
 }
 
 // EventStore reads the change events, which the other calls write along.
 type EventStore interface {
+	// Events fails with ErrCursorExpired when events after that one were removed.
+	// after 0 is from the oldest that is left.
 	Events(ctx context.Context, mailboxID string, after int64, limit int) ([]Event, error)
+	// LastEvent is the sequence of the newest event, also if it was removed.
+	LastEvent(ctx context.Context, mailboxID string) (int64, error)
 }
 
 // IdempotencyStore records requests by their keys, such as webhook events.
@@ -149,4 +180,6 @@ type IdempotencyStore interface {
 	// Record stores r, or returns the one with the same scope and key. With
 	// another request hash it fails with ErrIdempotencyConflict.
 	Record(ctx context.Context, r IdempotencyRecord) (recorded IdempotencyRecord, repeat bool, err error)
+	// Recorded is Record without storing anything.
+	Recorded(ctx context.Context, r IdempotencyRecord) (recorded IdempotencyRecord, repeat bool, err error)
 }
