@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Work-Fort/Uplink/internal/domain"
@@ -40,36 +42,112 @@ func (q querier) attachments(ctx context.Context, ownerID string) ([]domain.Atta
 }
 
 // Deliver implements domain.DeliveryStore.
-func (s *Store) Deliver(ctx context.Context, c domain.MessageContent, to []domain.Delivery) ([]domain.Delivery, error) {
+func (s *Store) Deliver(ctx context.Context, c domain.MessageContent, to []domain.Delivery) (out []domain.Delivery, err error) {
+	err = s.tx(ctx, func(q querier) error {
+		out, err = q.deliver(ctx, c, to)
+		return err
+	})
+	return out, err
+}
+
+// searchable is text to search in. Words never match across two parts.
+func searchable(parts ...string) string { return strings.ToLower(strings.Join(parts, "\n")) }
+
+func addressTexts(lists ...[]domain.EmailAddress) (out []string) {
+	for _, a := range slices.Concat(lists...) {
+		out = append(out, a.Address, a.DisplayName)
+	}
+	return out
+}
+
+func (q querier) deliver(ctx context.Context, c domain.MessageContent, to []domain.Delivery) ([]domain.Delivery, error) {
 	c.ID, c.CreatedAt = newID("msg"), now()
 	out := slices.Clone(to)
-	return out, s.tx(ctx, func(q querier) error {
-		if err := q.exec(ctx, `INSERT INTO message_contents (id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, toJSON([]domain.EmailAddress{c.From}), toJSON(c.ReplyTo), toJSON(c.To), toJSON(c.Cc), c.Subject, c.BodyText,
-			c.Blocks, c.HasHTML, c.SPF, c.DKIM, c.DMARC, ms(c.SentAt), ms(c.CreatedAt)); err != nil {
-			return err
+	// Only what every mailbox with the message may see. Bcc is with its delivery.
+	texts := append(addressTexts([]domain.EmailAddress{c.From}, c.ReplyTo, c.To, c.Cc), c.Subject, c.BodyText)
+	for _, f := range c.Attachments {
+		texts = append(texts, f.Filename)
+	}
+	size := len(c.Subject) + len(c.BodyText) + len(c.Blocks)
+	if err := q.exec(ctx, `INSERT INTO message_contents (id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at, size_bytes, search_text, message_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, toJSON([]domain.EmailAddress{c.From}), toJSON(c.ReplyTo), toJSON(c.To), toJSON(c.Cc), c.Subject, c.BodyText,
+		c.Blocks, c.HasHTML, c.SPF, c.DKIM, c.DMARC, ms(c.SentAt), ms(c.CreatedAt), size, searchable(texts...), c.MessageID); err != nil {
+		return nil, err
+	}
+	for _, f := range c.Attachments {
+		if err := q.exec(ctx, `DELETE FROM garbage WHERE object_key = ?`, f.ObjectKey); err != nil {
+			return nil, err
 		}
-		for i := range out {
-			d := &out[i]
-			d.ID, d.ContentID, d.Revision = newID("dlv"), c.ID, 1
-			d.Attachments = nil
-			for _, file := range c.Attachments {
-				d.Attachments = append(d.Attachments, domain.Attachment{ID: newID("att"), StoredObject: file})
-			}
-			if err := q.exec(ctx, `INSERT INTO deliveries (id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.MailboxID, d.ContentID, d.ThreadKey, d.Direction, d.Folder, d.Read, d.Starred, toJSON(d.Labels),
-				toJSON(d.Bcc), d.SubmissionID, ms(d.ReceivedAt), d.Revision); err != nil {
-				return err
-			}
-			if err := q.addAttachments(ctx, d.ID, 0, d.Attachments); err != nil {
-				return err
-			}
-			if err := q.event(ctx, d.MailboxID, domain.EventDeliveryCreated, d.ID, d.Revision); err != nil {
-				return err
-			}
+	}
+	for i := range out {
+		d := &out[i]
+		d.ID, d.ContentID, d.Revision = newID("dlv"), c.ID, 1
+		if d.ThreadKey == "" {
+			d.ThreadKey = newID("thr")
 		}
-		return nil
-	})
+		d.Attachments = nil
+		for _, file := range c.Attachments {
+			d.Attachments = append(d.Attachments, domain.Attachment{ID: newID("att"), StoredObject: file})
+		}
+		if err := q.exec(ctx, `INSERT INTO deliveries (id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision, search_text)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.MailboxID, d.ContentID, d.ThreadKey, d.Direction, d.Folder, d.Read, d.Starred, toJSON(d.Labels),
+			toJSON(d.Bcc), d.SubmissionID, ms(d.ReceivedAt), d.Revision, searchable(append(addressTexts(d.Bcc), d.Labels...)...)); err != nil {
+			return nil, err
+		}
+		if err := q.addAttachments(ctx, d.ID, 0, d.Attachments); err != nil {
+			return nil, err
+		}
+		if err := q.event(ctx, d.MailboxID, domain.EventDeliveryCreated, d.ID, d.Revision); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// likeEscape: the escape character is one that both databases take as it is.
+var likeEscape = strings.NewReplacer("~", "~~", "%", "~%", "_", "~_")
+
+func contains(text string) string { return "%" + likeEscape.Replace(text) + "%" }
+
+// Deliveries implements domain.DeliveryStore.
+func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domain.Page) ([]domain.DeliverySummary, error) {
+	where, args := `d.mailbox_id = ?`, []any{f.MailboxID}
+	and := func(condition string, values ...any) { where, args = where+` AND `+condition, append(args, values...) }
+	if f.Folder != "" {
+		and(`d.folder = ?`, f.Folder)
+	} else {
+		and(`d.folder <> 'TRASH'`)
+	}
+	if p.After != "" {
+		and(`d.id < ?`, p.After)
+	}
+	if f.Unread {
+		and(`NOT d.is_read`)
+	}
+	if f.Label != "" {
+		and(`d.labels LIKE ? ESCAPE '~'`, contains(strings.Trim(toJSON([]string{f.Label}), "[]")))
+	}
+	for _, w := range f.Words {
+		and(`(c.search_text LIKE ? ESCAPE '~' OR d.search_text LIKE ? ESCAPE '~')`, contains(w), contains(w))
+	}
+	return all(ctx, s.reader(), func(scan scan) (d domain.DeliverySummary, err error) {
+		var labels, from, to string
+		var received, sent int64
+		if err := scan(&d.ID, &d.MailboxID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &labels, &received, &d.Revision, &from, &to, &d.Subject, &sent, &d.AttachmentCount); err != nil {
+			return d, err
+		}
+		d.ReceivedAt, d.SentAt = at(received), at(sent)
+		if d.Labels, err = fromJSON[string](labels); err != nil {
+			return d, err
+		}
+		var sender []domain.EmailAddress
+		err = addressLists(map[*[]domain.EmailAddress]string{&sender: from, &d.To: to})
+		if len(sender) == 1 {
+			d.From = sender[0]
+		}
+		return d, err
+	}, `SELECT d.id, d.mailbox_id, d.thread_key, d.direction, d.folder, d.is_read, d.is_starred, d.labels, d.received_at, d.revision, c.from_address, c.to_addresses, c.subject, c.sent_at,
+		(SELECT COUNT(*) FROM attachments a WHERE a.owner_id = d.id) FROM deliveries d JOIN message_contents c ON c.id = d.content_id WHERE `+where+` ORDER BY d.id DESC LIMIT ?`, append(args, p.Limit)...)
 }
 
 func (q querier) delivery(ctx context.Context, mailboxID, id string) (d domain.Delivery, err error) {
@@ -99,8 +177,8 @@ func (s *Store) Delivery(ctx context.Context, mailboxID, id string) (d domain.De
 	}
 	var from, replyTo, to, cc string
 	var sent, created int64
-	if err := q.row(ctx, `SELECT id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at
-		FROM message_contents WHERE id = ?`, d.ContentID).Scan(&c.ID, &from, &replyTo, &to, &cc, &c.Subject, &c.BodyText, &c.Blocks, &c.HasHTML, &c.SPF, &c.DKIM, &c.DMARC, &sent, &created); err != nil {
+	if err := q.row(ctx, `SELECT id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at, message_id
+		FROM message_contents WHERE id = ?`, d.ContentID).Scan(&c.ID, &from, &replyTo, &to, &cc, &c.Subject, &c.BodyText, &c.Blocks, &c.HasHTML, &c.SPF, &c.DKIM, &c.DMARC, &sent, &created, &c.MessageID); err != nil {
 		return d, c, notFound(err)
 	}
 	c.SentAt, c.CreatedAt = at(sent), at(created)
@@ -134,8 +212,8 @@ func (s *Store) UpdateDelivery(ctx context.Context, mailboxID, id string, next f
 		if out, err = next(before); err != nil || out.Revision == before.Revision {
 			return err
 		}
-		if err := q.exec(ctx, `UPDATE deliveries SET folder = ?, is_read = ?, is_starred = ?, labels = ?, revision = ? WHERE id = ?`,
-			out.Folder, out.Read, out.Starred, toJSON(out.Labels), out.Revision, id); err != nil {
+		if err := q.exec(ctx, `UPDATE deliveries SET folder = ?, is_read = ?, is_starred = ?, labels = ?, search_text = ?, revision = ? WHERE id = ?`,
+			out.Folder, out.Read, out.Starred, toJSON(out.Labels), searchable(append(addressTexts(before.Bcc), out.Labels...)...), out.Revision, id); err != nil {
 			return err
 		}
 		return q.event(ctx, mailboxID, domain.EventDeliveryUpdated, id, out.Revision)
@@ -150,14 +228,18 @@ func (q querier) drafts(ctx context.Context, where string, args ...any) ([]domai
 		var replyTo, to, cc, bcc string
 		var created, updated int64
 		if err := scan(&d.ID, &d.MailboxID, &d.Author.Kind, &d.Author.ID, &d.Author.Issuer, &d.SenderIdentityID, &replyTo, &to, &cc, &bcc, &d.Subject, &d.BodyText,
-			&d.InReplyTo, &d.Status, &d.Revision, &created, &updated); err != nil {
+			&d.InReplyTo, &d.Status, &d.Revision, &created, &updated, &d.From.Address, &d.From.DisplayName, &d.SenderReplyTo); err != nil {
 			return d, err
 		}
 		d.CreatedAt, d.UpdatedAt = at(created), at(updated)
 		err = addressLists(map[*[]domain.EmailAddress]string{&d.ReplyTo: replyTo, &d.To: to, &d.Cc: cc, &d.Bcc: bcc})
 		return d, err
-	}, `SELECT id, mailbox_id, author_kind, author_id, author_issuer, sender_identity_id, reply_to, to_addresses, cc_addresses, bcc_addresses, subject, body_text,
-		in_reply_to, status, revision, created_at, updated_at FROM drafts `+where, args...)
+	}, `SELECT d.id, d.mailbox_id, d.author_kind, d.author_id, d.author_issuer, d.sender_identity_id, d.reply_to, d.to_addresses, d.cc_addresses, d.bcc_addresses, d.subject, d.body_text,
+		d.in_reply_to, d.status, d.revision, d.created_at, d.updated_at,
+		CASE WHEN d.status = 'SUBMITTED' THEN d.frozen_address ELSE COALESCE(s.address, '') END,
+		CASE WHEN d.status = 'SUBMITTED' THEN d.frozen_name ELSE COALESCE(s.display_name, '') END,
+		CASE WHEN d.status = 'SUBMITTED' THEN d.frozen_reply_to ELSE COALESCE(s.reply_to_address, '') END
+		FROM drafts d LEFT JOIN sender_identities s ON s.id = d.sender_identity_id `+where, args...)
 	for i := range out {
 		if err == nil {
 			out[i].Attachments, err = q.attachments(ctx, out[i].ID)
@@ -167,7 +249,7 @@ func (q querier) drafts(ctx context.Context, where string, args ...any) ([]domai
 }
 
 func (q querier) draft(ctx context.Context, id string) (domain.Draft, error) {
-	found, err := q.drafts(ctx, `WHERE id = ?`, id)
+	found, err := q.drafts(ctx, `WHERE d.id = ?`, id)
 	if err != nil {
 		return domain.Draft{}, err
 	}
@@ -186,30 +268,59 @@ func (q querier) writeDraft(ctx context.Context, d domain.Draft) error {
 	return q.event(ctx, d.MailboxID, domain.EventDraftUpdated, d.ID, d.Revision)
 }
 
-// checkSender: a draft uses an identity of its own mailbox.
-func (q querier) checkSender(ctx context.Context, d domain.Draft) error {
+// checkDraft: a draft uses an identity, and answers a delivery, of its own mailbox.
+func (q querier) checkDraft(ctx context.Context, d domain.Draft) error {
 	i, err := q.sender(ctx, d.SenderIdentityID)
 	if errors.Is(err, domain.ErrNotFound) || err == nil && i.MailboxID != d.MailboxID {
 		return domain.Invalid("sender_identity_id", "the mailbox has no such sender")
 	}
+	if err != nil || d.InReplyTo == "" {
+		return err
+	}
+	n, err := q.count(ctx, `SELECT 1 FROM deliveries WHERE id = ? AND mailbox_id = ?`, d.InReplyTo, d.MailboxID)
+	if err == nil && n == 0 {
+		err = domain.Invalid("in_reply_to_delivery_id", "the mailbox has no such delivery")
+	}
 	return err
 }
 
+// Drafts implements domain.DraftStore. A page starts after the time and the ID of
+// the last draft before it.
+func (s *Store) Drafts(ctx context.Context, mailboxID string, status domain.DraftStatus, p domain.Page) ([]domain.Draft, error) {
+	where, args := `WHERE d.mailbox_id = ?`, []any{mailboxID}
+	if status != "" {
+		where, args = where+` AND d.status = ?`, append(args, status)
+	}
+	if p.After != "" {
+		updated, id, _ := strings.Cut(p.After, " ")
+		n, err := strconv.ParseInt(updated, 10, 64)
+		if err != nil {
+			return nil, domain.Invalid("page_token", "it isn't one for this list")
+		}
+		where, args = where+` AND (d.updated_at < ? OR d.updated_at = ? AND d.id < ?)`, append(args, n, n, id)
+	}
+	return s.reader().drafts(ctx, where+` ORDER BY d.updated_at DESC, d.id DESC LIMIT ?`, append(args, p.Limit)...)
+}
+
 // CreateDraft implements domain.DraftStore.
-func (s *Store) CreateDraft(ctx context.Context, d domain.Draft) (domain.Draft, error) {
-	d.ID, d.Status, d.Revision, d.CreatedAt, d.Attachments = newID("drf"), domain.DraftEditing, 1, now(), nil
-	d.UpdatedAt = d.CreatedAt
-	return d, s.tx(ctx, func(q querier) error {
-		if err := q.checkSender(ctx, d); err != nil {
+func (s *Store) CreateDraft(ctx context.Context, d domain.Draft) (out domain.Draft, err error) {
+	id, created := newID("drf"), ms(now())
+	err = s.tx(ctx, func(q querier) error {
+		if err := q.checkDraft(ctx, d); err != nil {
 			return err
 		}
 		if err := q.exec(ctx, `INSERT INTO drafts (id, mailbox_id, author_kind, author_id, author_issuer, sender_identity_id, reply_to, to_addresses, cc_addresses, bcc_addresses, subject, body_text, in_reply_to, status, revision, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.MailboxID, d.Author.Kind, d.Author.ID, d.Author.Issuer, d.SenderIdentityID, toJSON(d.ReplyTo), toJSON(d.To),
-			toJSON(d.Cc), toJSON(d.Bcc), d.Subject, d.BodyText, d.InReplyTo, d.Status, d.Revision, ms(d.CreatedAt), ms(d.UpdatedAt)); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, id, d.MailboxID, d.Author.Kind, d.Author.ID, d.Author.Issuer, d.SenderIdentityID, toJSON(d.ReplyTo), toJSON(d.To),
+			toJSON(d.Cc), toJSON(d.Bcc), d.Subject, d.BodyText, d.InReplyTo, domain.DraftEditing, created, created); err != nil {
 			return err
 		}
-		return q.event(ctx, d.MailboxID, domain.EventDraftCreated, d.ID, d.Revision)
+		if err := q.event(ctx, d.MailboxID, domain.EventDraftCreated, id, 1); err != nil {
+			return err
+		}
+		out, err = q.draft(ctx, id)
+		return err
 	})
+	return out, err
 }
 
 // Draft implements domain.DraftStore.
@@ -241,12 +352,12 @@ func (s *Store) UpdateDraft(ctx context.Context, mailboxID, id string, next func
 		if out, err = next(before); err != nil || out.Revision == before.Revision {
 			return err
 		}
-		if err := q.checkSender(ctx, out); err != nil {
+		if err := q.checkDraft(ctx, out); err != nil {
 			return err
 		}
 		for _, a := range before.Attachments {
 			if !slices.ContainsFunc(out.Attachments, func(b domain.Attachment) bool { return a.ID == b.ID }) {
-				if err := q.exec(ctx, `DELETE FROM attachments WHERE id = ?`, a.ID); err != nil {
+				if err := q.removeFile(ctx, a); err != nil {
 					return err
 				}
 			}
@@ -273,8 +384,10 @@ func (s *Store) DeleteDraft(ctx context.Context, mailboxID, id string, expected 
 		if err := domain.CheckRevision(expected, d.Revision); err != nil {
 			return err
 		}
-		if err := q.exec(ctx, `DELETE FROM attachments WHERE owner_id = ?`, id); err != nil {
-			return err
+		for _, a := range d.Attachments {
+			if err := q.removeFile(ctx, a); err != nil {
+				return err
+			}
 		}
 		if err := q.execOne(ctx, `DELETE FROM drafts WHERE id = ?`, id); err != nil {
 			return err
@@ -286,7 +399,7 @@ func (s *Store) DeleteDraft(ctx context.Context, mailboxID, id string, expected 
 // CreateUploadIntent implements domain.DraftStore.
 func (s *Store) CreateUploadIntent(ctx context.Context, u domain.UploadIntent) (domain.UploadIntent, error) {
 	u.AttachmentID, u.Finalized, u.ExpiresAt = newID("att"), false, at(ms(u.ExpiresAt))
-	u.ObjectKey = "drafts/" + u.AttachmentID
+	u.ObjectKey = "uploads/" + u.AttachmentID
 	return u, s.tx(ctx, func(q querier) error {
 		d, err := inMailbox(q.draft(ctx, u.DraftID))(u.MailboxID)
 		if err != nil {
@@ -296,6 +409,11 @@ func (s *Store) CreateUploadIntent(ctx context.Context, u domain.UploadIntent) (
 			return domain.ErrStateConflict
 		}
 		if err := domain.CheckRevision(u.DraftRevision, d.Revision); err != nil {
+			return err
+		}
+		// What is uploaded there is only ever copied, so it is garbage in any case
+		// once nobody can write it any more.
+		if err := q.expect(ctx, u.ObjectKey, u.ExpiresAt.Add(uploadGrace)); err != nil {
 			return err
 		}
 		return q.exec(ctx, `INSERT INTO upload_intents (attachment_id, mailbox_id, draft_id, draft_revision, finalized_revision, caller_kind, caller_id, caller_issuer, object_key, filename, media_type, size_bytes, sha256, expires_at)
@@ -320,7 +438,7 @@ func (s *Store) UploadIntent(ctx context.Context, draftID, attachmentID string) 
 }
 
 // FinalizeUpload implements domain.DraftStore.
-func (s *Store) FinalizeUpload(ctx context.Context, draftID, attachmentID, objectVersion string, t time.Time) (out domain.Draft, err error) {
+func (s *Store) FinalizeUpload(ctx context.Context, draftID, attachmentID, objectKey, objectVersion string, t time.Time) (out domain.Draft, err error) {
 	err = s.tx(ctx, func(q querier) error {
 		u, finalized, err := q.intent(ctx, draftID, attachmentID)
 		if err != nil {
@@ -339,11 +457,17 @@ func (s *Store) FinalizeUpload(ctx context.Context, draftID, attachmentID, objec
 		case u.DraftRevision != out.Revision:
 			return domain.ErrRevisionConflict
 		}
+		// The object is still there, and from now on it isn't garbage.
+		if err := q.execOne(ctx, `DELETE FROM garbage WHERE object_key = ? AND not_before > ?`, objectKey, ms(t)); errors.Is(err, domain.ErrNotFound) {
+			return domain.ErrStateConflict
+		} else if err != nil {
+			return err
+		}
 		var last sql.NullInt64
 		if err := q.row(ctx, `SELECT MAX(position) FROM attachments WHERE owner_id = ?`, draftID).Scan(&last); err != nil {
 			return err
 		}
-		file := domain.Attachment{ID: attachmentID, StoredObject: domain.StoredObject{ObjectKey: u.ObjectKey, ObjectVersion: objectVersion,
+		file := domain.Attachment{ID: attachmentID, StoredObject: domain.StoredObject{ObjectKey: objectKey, ObjectVersion: objectVersion,
 			Filename: u.Filename, MediaType: u.MediaType, SizeBytes: u.SizeBytes, SHA256: u.SHA256}}
 		position := 0
 		if last.Valid {
@@ -370,45 +494,117 @@ func (s *Store) FinalizeUpload(ctx context.Context, draftID, attachmentID, objec
 
 func scanSubmission(scan scan) (s domain.Submission, err error) {
 	var approved domain.Actor
-	var retry, created, updated int64
+	var retry, created, updated, first int64
 	err = scan(&s.ID, &s.MailboxID, &s.DraftID, &s.SenderIdentityID, &s.ConnectionID, &s.SubmittedBy.Kind, &s.SubmittedBy.ID, &s.SubmittedBy.Issuer,
-		&approved.Kind, &approved.ID, &approved.Issuer, &s.SnapshotHash, &s.State, &s.FailureReason, &retry, &s.DeliveryID, &s.Revision, &created, &updated)
+		&approved.Kind, &approved.ID, &approved.Issuer, &s.SnapshotHash, &s.State, &s.FailureReason, &retry, &s.DeliveryID, &s.Revision, &created, &updated, &first, &s.ProviderMessageID)
 	if approved.ID != "" {
 		s.ApprovedBy = &approved
 	}
-	s.RetryAfter, s.CreatedAt, s.UpdatedAt = at(retry), at(created), at(updated)
+	s.RetryAfter, s.CreatedAt, s.UpdatedAt, s.FirstAttemptAt = at(retry), at(created), at(updated), at(first)
 	return s, notFound(err)
 }
 
-func (q querier) submission(ctx context.Context, id string) (domain.Submission, error) {
-	s, err := scanSubmission(q.row(ctx, `SELECT id, mailbox_id, draft_id, sender_identity_id, connection_id, submitted_kind, submitted_id, submitted_issuer,
-		approved_kind, approved_id, approved_issuer, snapshot_hash, state, failure_reason, retry_after, delivery_id, revision, created_at, updated_at FROM submissions WHERE id = ?`, id).Scan)
-	if err != nil {
-		return s, err
+func (q querier) submissions(ctx context.Context, where string, args ...any) ([]domain.Submission, error) {
+	out, err := all(ctx, q, scanSubmission, `SELECT id, mailbox_id, draft_id, sender_identity_id, connection_id, submitted_kind, submitted_id, submitted_issuer,
+		approved_kind, approved_id, approved_issuer, snapshot_hash, state, failure_reason, retry_after, delivery_id, revision, created_at, updated_at, first_attempt_at, provider_message_id FROM submissions `+where, args...)
+	for i := range out {
+		if err == nil {
+			out[i].Recipients, err = all(ctx, q, func(scan scan) (r domain.Recipient, err error) {
+				var updated int64
+				err = scan(&r.Address, &r.Header, &r.State, &r.FailureReason, &updated)
+				r.UpdatedAt = at(updated)
+				return r, err
+			}, `SELECT address, header_kind, state, failure_reason, updated_at FROM submission_recipients WHERE submission_id = ? ORDER BY position`, out[i].ID)
+		}
 	}
-	s.Recipients, err = all(ctx, q, func(scan scan) (r domain.Recipient, err error) {
-		var updated int64
-		err = scan(&r.Address, &r.Header, &r.State, &r.FailureReason, &updated)
-		r.UpdatedAt = at(updated)
-		return r, err
-	}, `SELECT address, header_kind, state, failure_reason, updated_at FROM submission_recipients WHERE submission_id = ? ORDER BY position`, id)
-	return s, err
+	return out, err
 }
 
-// over reports whether n more would pass a cap.
-func over(used int64, n int, limit *int64) bool { return limit != nil && used+int64(n) > *limit }
+func (q querier) oneSubmission(ctx context.Context, where string, args ...any) (domain.Submission, error) {
+	found, err := q.submissions(ctx, where+` ORDER BY id LIMIT 1`, args...)
+	if err == nil && len(found) == 0 {
+		err = domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Submission{}, err
+	}
+	return found[0], nil
+}
+
+func (q querier) submission(ctx context.Context, id string) (domain.Submission, error) {
+	return q.oneSubmission(ctx, `WHERE id = ?`, id)
+}
+
+// Submissions implements domain.SubmissionStore.
+func (s *Store) Submissions(ctx context.Context, mailboxID string, state domain.SubmissionState, p domain.Page) ([]domain.Submission, error) {
+	where, args := `WHERE mailbox_id = ?`, []any{mailboxID}
+	if state != "" {
+		where, args = where+` AND state = ?`, append(args, state)
+	}
+	if p.After != "" {
+		where, args = where+` AND id < ?`, append(args, p.After)
+	}
+	return s.reader().submissions(ctx, where+` ORDER BY id DESC LIMIT ?`, append(args, p.Limit)...)
+}
+
+// SubmissionOf implements domain.SubmissionStore.
+func (s *Store) SubmissionOf(ctx context.Context, connectionID, providerMessageID string) (domain.Submission, error) {
+	if providerMessageID == "" {
+		return domain.Submission{}, domain.ErrNotFound
+	}
+	return s.reader().oneSubmission(ctx, `WHERE connection_id = ? AND provider_message_id = ?`, connectionID, providerMessageID)
+}
+
+// submitState reads what a draft is checked against, for connectionID or, when
+// that is "", the connection that the sender's domain uses.
+func (q querier) submitState(ctx context.Context, d domain.Draft, connectionID string, t time.Time) (st domain.SubmitState, err error) {
+	st.Draft = d
+	if st.Mailbox, err = q.mailbox(ctx, d.MailboxID); err != nil {
+		return st, err
+	}
+	// A sender or connection that is gone stays empty, which nothing can use.
+	if st.Sender, err = q.sender(ctx, d.SenderIdentityID); errors.Is(err, domain.ErrNotFound) {
+		return st, nil
+	} else if err != nil {
+		return st, err
+	}
+	in, err := q.domain(ctx, st.Sender.DomainID)
+	if err != nil {
+		return st, err
+	}
+	if in.Outbound.ConnectionID == "" || connectionID != "" && in.Outbound.ConnectionID != connectionID {
+		return st, nil
+	}
+	if st.Connection, err = q.connection(ctx, in.Outbound.ConnectionID); err != nil {
+		return st, err
+	}
+	if st.MailboxUsage, err = q.usage(ctx, mailboxOwner+d.MailboxID, t); err != nil {
+		return st, err
+	}
+	if st.ConnectionUsage, err = q.usage(ctx, connectionOwner+st.Connection.ID, t); err != nil {
+		return st, err
+	}
+	for _, r := range d.Recipients() {
+		n, err := q.count(ctx, `SELECT 1 FROM suppressions WHERE address = ? AND (expires_at = 0 OR expires_at > ?)`, r.Address, ms(t))
+		if err != nil {
+			return st, err
+		}
+		if n > 0 {
+			st.Suppressed = append(st.Suppressed, r.Address)
+		}
+	}
+	return st, nil
+}
 
 // Submit implements domain.SubmissionStore.
-func (s *Store) Submit(ctx context.Context, in domain.Submit, t time.Time) (out domain.Submission, err error) {
-	if err := domain.CheckIdempotencyKey(in.IdempotencyKey); err != nil {
+func (s *Store) Submit(ctx context.Context, r domain.SubmitRequest, t time.Time, next func(domain.SubmitState) (domain.Submission, error)) (out domain.Submission, err error) {
+	if err := domain.CheckIdempotencyKey(r.IdempotencyKey); err != nil {
 		return out, err
 	}
-	sub := in.Submission
 	err = s.tx(ctx, func(q querier) error {
 		// The key belongs to the caller and the draft.
-		by := sub.SubmittedBy
-		scope := scopeOf("submit", string(by.Kind), by.Issuer, by.ID, sub.DraftID)
-		recorded, repeat, err := q.recorded(ctx, domain.IdempotencyRecord{Scope: scope, Key: in.IdempotencyKey, RequestHash: in.RequestHash})
+		record := domain.IdempotencyRecord{Scope: scopeOf("submit", string(r.By.Kind), r.By.Issuer, r.By.ID, r.DraftID), Key: r.IdempotencyKey, RequestHash: r.RequestHash}
+		recorded, repeat, err := q.recorded(ctx, record)
 		if err != nil {
 			return err
 		}
@@ -416,33 +612,23 @@ func (s *Store) Submit(ctx context.Context, in domain.Submit, t time.Time) (out 
 			out, err = q.submission(ctx, recorded.ResultID)
 			return err
 		}
-		d, err := inMailbox(q.draft(ctx, sub.DraftID))(sub.MailboxID)
+		d, err := inMailbox(q.draft(ctx, r.DraftID))(r.MailboxID)
 		if err != nil {
 			return err
 		}
-		if d.Status == domain.DraftSubmitted {
-			return domain.ErrStateConflict
+		state, err := q.submitState(ctx, d, "", t)
+		if err != nil {
+			return err
 		}
-		if err := domain.CheckRevision(in.ExpectedRevision, d.Revision); err != nil {
+		sub, err := next(state)
+		if err != nil {
 			return err
 		}
 		n := len(sub.Recipients)
-		if n == 0 {
-			return domain.Invalid("to", "the draft has no recipients")
-		}
-		mailbox, err := q.usage(ctx, mailboxOwner+sub.MailboxID, t)
-		if err != nil {
-			return err
-		}
-		connection, err := q.usage(ctx, connectionOwner+sub.ConnectionID, t)
-		if err != nil {
-			return err
-		}
-		if over(mailbox.Hour, n, in.Limits.HourlyCap) || over(mailbox.Day, n, in.Limits.DailyCap) ||
-			over(connection.Day, n, in.DailyCap) || over(connection.Month, n, in.MonthlyCap) {
-			return domain.ErrQuotaExhausted
-		}
 		if err := errors.Join(q.reserve(ctx, mailboxOwner+sub.MailboxID, n, t), q.reserve(ctx, connectionOwner+sub.ConnectionID, n, t)); err != nil {
+			return err
+		}
+		if err := q.exec(ctx, `UPDATE drafts SET frozen_address = ?, frozen_name = ?, frozen_reply_to = ? WHERE id = ?`, d.From.Address, d.From.DisplayName, d.SenderReplyTo, d.ID); err != nil {
 			return err
 		}
 		d.Status = domain.DraftSubmitted
@@ -450,7 +636,7 @@ func (s *Store) Submit(ctx context.Context, in domain.Submit, t time.Time) (out 
 		if err := q.writeDraft(ctx, d); err != nil {
 			return err
 		}
-		id := newID("sub")
+		id, by := newID("sub"), sub.SubmittedBy
 		var approved domain.Actor
 		if sub.ApprovedBy != nil {
 			approved = *sub.ApprovedBy
@@ -470,7 +656,8 @@ func (s *Store) Submit(ctx context.Context, in domain.Submit, t time.Time) (out 
 		if err := q.exec(ctx, `INSERT INTO outbox (submission_id, attempts, not_before, leased_until) VALUES (?, 0, ?, 0)`, id, ms(t)); err != nil {
 			return err
 		}
-		if err := q.record(ctx, domain.IdempotencyRecord{Scope: scope, Key: in.IdempotencyKey, RequestHash: in.RequestHash, ResultID: id}); err != nil {
+		record.ResultID = id
+		if err := q.record(ctx, record); err != nil {
 			return err
 		}
 		if err := q.event(ctx, sub.MailboxID, domain.EventSubmissionCreated, id, 1); err != nil {
@@ -480,6 +667,57 @@ func (s *Store) Submit(ctx context.Context, in domain.Submit, t time.Time) (out 
 		return err
 	})
 	return out, err
+}
+
+// Dispatch implements domain.SubmissionStore.
+func (s *Store) Dispatch(ctx context.Context, id string, t time.Time) (out domain.DispatchState, err error) {
+	q := s.reader()
+	sub, err := q.submission(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	d, err := q.draft(ctx, sub.DraftID)
+	if err != nil {
+		return out, err
+	}
+	if out.SubmitState, err = q.submitState(ctx, d, sub.ConnectionID, t); err != nil {
+		return out, err
+	}
+	out.Submission = sub
+	if d.InReplyTo != "" {
+		err = q.row(ctx, `SELECT d.thread_key, c.message_id FROM deliveries d JOIN message_contents c ON c.id = d.content_id WHERE d.id = ? AND d.mailbox_id = ?`,
+			d.InReplyTo, d.MailboxID).Scan(&out.ThreadKey, &out.InReplyTo)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+	}
+	return out, err
+}
+
+// AcceptSubmission implements domain.SubmissionStore.
+func (s *Store) AcceptSubmission(ctx context.Context, id string, c domain.MessageContent, to domain.Delivery, next func(domain.Submission) (domain.Submission, error)) (out domain.Submission, err error) {
+	err = s.tx(ctx, func(q querier) error {
+		if err := q.execOne(ctx, `DELETE FROM outbox WHERE submission_id = ?`, id); err != nil {
+			return err // another worker was faster
+		}
+		copies, err := q.deliver(ctx, c, []domain.Delivery{to})
+		if err != nil {
+			return err
+		}
+		out, err = q.updateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
+			s.DeliveryID = copies[0].ID
+			return next(s)
+		})
+		return err
+	})
+	return out, err
+}
+
+// ThrottleConnection implements domain.SubmissionStore.
+func (s *Store) ThrottleConnection(ctx context.Context, id string, until time.Time) error {
+	return s.tx(ctx, func(q querier) error {
+		return q.exec(ctx, `UPDATE provider_connections SET throttled_until = ? WHERE id = ? AND throttled_until < ?`, ms(until), id, ms(until))
+	})
 }
 
 // scopeOf joins parts so that no two lists of parts give the same scope.
@@ -503,36 +741,46 @@ func (s *Store) Submission(ctx context.Context, mailboxID, id string) (domain.Su
 // UpdateSubmission implements domain.SubmissionStore. Recipients can't be added.
 func (s *Store) UpdateSubmission(ctx context.Context, id string, next func(domain.Submission) (domain.Submission, error)) (out domain.Submission, err error) {
 	err = s.tx(ctx, func(q querier) error {
-		before, err := q.submission(ctx, id)
-		if err != nil {
-			return err
-		}
-		shown := before
-		shown.Recipients = slices.Clone(before.Recipients)
-		if out, err = next(shown); err != nil || out.Revision == before.Revision {
-			return err
-		}
-		out.UpdatedAt = now()
-		if err := q.exec(ctx, `UPDATE submissions SET state = ?, failure_reason = ?, retry_after = ?, delivery_id = ?, revision = ?, updated_at = ? WHERE id = ?`,
-			out.State, out.FailureReason, ms(out.RetryAfter), out.DeliveryID, out.Revision, ms(out.UpdatedAt), id); err != nil {
-			return err
-		}
-		for _, r := range out.Recipients {
-			if slices.Contains(before.Recipients, r) {
-				continue
-			}
-			if err := q.execOne(ctx, `UPDATE submission_recipients SET state = ?, failure_reason = ?, updated_at = ? WHERE submission_id = ? AND address = ?`,
-				r.State, r.FailureReason, ms(r.UpdatedAt), id, r.Address); err != nil {
-				return err
-			}
-		}
-		return q.event(ctx, out.MailboxID, domain.EventSubmissionUpdated, id, out.Revision)
+		out, err = q.updateSubmission(ctx, id, next)
+		return err
 	})
 	return out, err
 }
 
+func (q querier) updateSubmission(ctx context.Context, id string, next func(domain.Submission) (domain.Submission, error)) (domain.Submission, error) {
+	before, err := q.submission(ctx, id)
+	if err != nil {
+		return before, err
+	}
+	shown := before
+	shown.Recipients = slices.Clone(before.Recipients)
+	out, err := next(shown)
+	if err != nil || out.Revision == before.Revision {
+		return out, err
+	}
+	out.UpdatedAt = now()
+	if err := q.exec(ctx, `UPDATE submissions SET state = ?, failure_reason = ?, retry_after = ?, delivery_id = ?, revision = ?, updated_at = ?, first_attempt_at = ?, provider_message_id = ? WHERE id = ?`,
+		out.State, out.FailureReason, ms(out.RetryAfter), out.DeliveryID, out.Revision, ms(out.UpdatedAt), ms(out.FirstAttemptAt), out.ProviderMessageID, id); err != nil {
+		return out, err
+	}
+	for _, r := range out.Recipients {
+		if slices.Contains(before.Recipients, r) {
+			continue
+		}
+		if err := q.execOne(ctx, `UPDATE submission_recipients SET state = ?, failure_reason = ?, updated_at = ? WHERE submission_id = ? AND address = ?`,
+			r.State, r.FailureReason, ms(r.UpdatedAt), id, r.Address); err != nil {
+			return out, err
+		}
+	}
+	return out, q.event(ctx, out.MailboxID, domain.EventSubmissionUpdated, id, out.Revision)
+}
+
 // ClaimOutbox implements domain.SubmissionStore.
 func (s *Store) ClaimOutbox(ctx context.Context, t, until time.Time, limit int) (out []domain.OutboxEntry, err error) {
+	// Most of the time there is nothing, and then nobody has to wait for a lock.
+	if n, err := s.reader().count(ctx, `SELECT 1 FROM outbox WHERE not_before <= ? AND leased_until <= ?`, ms(t), ms(t)); err != nil || n == 0 {
+		return nil, err
+	}
 	err = s.tx(ctx, func(q querier) error {
 		out, err = all(ctx, q, func(scan scan) (e domain.OutboxEntry, err error) {
 			var notBefore int64
@@ -568,11 +816,11 @@ func (s *Store) FinishOutbox(ctx context.Context, id string) error {
 
 // ---- Quarantine, events, idempotency and policy
 
-const quarantineQuery = `SELECT id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision FROM quarantine `
+const quarantineQuery = `SELECT id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes FROM quarantine `
 
 func scanQuarantined(scan scan) (i domain.QuarantinedItem, err error) {
 	var received, expires int64
-	err = scan(&i.ID, &i.ConnectionID, &i.Reason, &i.ObjectKey, &received, &i.SizeBytes, &i.ClaimedRecipients, &expires, &i.Revision)
+	err = scan(&i.ID, &i.ConnectionID, &i.Reason, &i.ObjectKey, &received, &i.SizeBytes, &i.ClaimedRecipients, &expires, &i.Revision, &i.StoredBytes)
 	i.ReceivedAt, i.RetentionExpiresAt = at(received), at(expires)
 	return i, notFound(err)
 }
@@ -581,8 +829,11 @@ func scanQuarantined(scan scan) (i domain.QuarantinedItem, err error) {
 func (s *Store) Quarantine(ctx context.Context, i domain.QuarantinedItem) (out domain.QuarantinedItem, err error) {
 	id := newID("qua")
 	err = s.tx(ctx, func(q querier) error {
-		if err := q.exec(ctx, `INSERT INTO quarantine (id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-			id, i.ConnectionID, i.Reason, i.ObjectKey, ms(i.ReceivedAt), i.SizeBytes, i.ClaimedRecipients, ms(i.RetentionExpiresAt)); err != nil {
+		if err := q.exec(ctx, `INSERT INTO quarantine (id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+			id, i.ConnectionID, i.Reason, i.ObjectKey, ms(i.ReceivedAt), i.SizeBytes, i.ClaimedRecipients, ms(i.RetentionExpiresAt), i.StoredBytes); err != nil {
+			return err
+		}
+		if err := q.exec(ctx, `DELETE FROM garbage WHERE object_key = ?`, i.ObjectKey); err != nil {
 			return err
 		}
 		out, err = scanQuarantined(q.row(ctx, quarantineQuery+`WHERE id = ?`, id).Scan)
@@ -603,26 +854,95 @@ func (s *Store) QuarantinedItems(ctx context.Context, p domain.Page) ([]domain.Q
 
 // DeleteQuarantined implements domain.QuarantineStore.
 func (s *Store) DeleteQuarantined(ctx context.Context, id string, expected int64) error {
+	return s.tx(ctx, func(q querier) error { return q.unquarantine(ctx, id, expected) })
+}
+
+func (q querier) unquarantine(ctx context.Context, id string, expected int64) error {
+	i, err := scanQuarantined(q.row(ctx, quarantineQuery+`WHERE id = ?`, id).Scan)
+	if err != nil {
+		return err
+	}
+	if err := domain.CheckRevision(expected, i.Revision); err != nil {
+		return err
+	}
+	if err := q.discard(ctx, i.ObjectKey, "", i.StoredBytes); err != nil {
+		return err
+	}
+	return q.execOne(ctx, `DELETE FROM quarantine WHERE id = ?`, id)
+}
+
+// ReleaseQuarantined implements domain.QuarantineStore.
+func (s *Store) ReleaseQuarantined(ctx context.Context, id string, expected int64, c domain.MessageContent, to domain.Delivery, r domain.IdempotencyRecord) error {
 	return s.tx(ctx, func(q querier) error {
-		i, err := scanQuarantined(q.row(ctx, quarantineQuery+`WHERE id = ?`, id).Scan)
-		if err != nil {
+		if _, repeat, err := q.recorded(ctx, r); err != nil || repeat {
 			return err
 		}
-		if err := domain.CheckRevision(expected, i.Revision); err != nil {
+		if err := q.unquarantine(ctx, id, expected); err != nil {
 			return err
 		}
-		return q.execOne(ctx, `DELETE FROM quarantine WHERE id = ?`, id)
+		if _, err := q.deliver(ctx, c, []domain.Delivery{to}); err != nil {
+			return err
+		}
+		return q.record(ctx, r)
 	})
+}
+
+// DomainNamed implements domain.RouteStore.
+func (s *Store) DomainNamed(ctx context.Context, name string) (domain.MailDomain, error) {
+	q, id := s.reader(), ""
+	if err := q.row(ctx, `SELECT id FROM domains WHERE name = ?`, name).Scan(&id); err != nil {
+		return domain.MailDomain{}, notFound(err)
+	}
+	return q.domain(ctx, id)
+}
+
+// MailboxWithAddress implements domain.RouteStore.
+func (s *Store) MailboxWithAddress(ctx context.Context, address string) (domain.Mailbox, error) {
+	q, id := s.reader(), ""
+	if err := q.row(ctx, `SELECT mailbox_id FROM mailbox_addresses WHERE address = ?`, address).Scan(&id); err != nil {
+		return domain.Mailbox{}, notFound(err)
+	}
+	return q.mailbox(ctx, id)
+}
+
+func (q querier) eventFloor(ctx context.Context, mailboxID string) (floor int64, err error) {
+	err = q.row(ctx, `SELECT COALESCE(MAX(sequence), 0) FROM event_floors WHERE mailbox_id = ?`, mailboxID).Scan(&floor)
+	return floor, err
 }
 
 // Events implements domain.EventStore.
 func (s *Store) Events(ctx context.Context, mailboxID string, after int64, limit int) ([]domain.Event, error) {
-	return all(ctx, s.reader(), func(scan scan) (e domain.Event, err error) {
+	q := s.reader()
+	out, err := all(ctx, q, func(scan scan) (e domain.Event, err error) {
 		var occurred int64
 		err = scan(&e.Sequence, &e.MailboxID, &e.Kind, &e.ResourceID, &e.Revision, &occurred)
 		e.OccurredAt = at(occurred)
 		return e, err
 	}, `SELECT sequence, mailbox_id, kind, resource_id, revision, occurred_at FROM events WHERE mailbox_id = ? AND sequence > ? ORDER BY sequence LIMIT ?`, mailboxID, after, limit)
+	if err != nil || after == 0 {
+		return out, err
+	}
+	// Read after the events, so that one that was removed meanwhile is noticed.
+	floor, err := q.eventFloor(ctx, mailboxID)
+	if err == nil && after < floor {
+		return nil, domain.ErrCursorExpired
+	}
+	return out, err
+}
+
+// LastEvent implements domain.EventStore.
+func (s *Store) LastEvent(ctx context.Context, mailboxID string) (last int64, err error) {
+	q := s.reader()
+	if err := q.row(ctx, `SELECT COALESCE(MAX(sequence), 0) FROM events WHERE mailbox_id = ?`, mailboxID).Scan(&last); err != nil {
+		return 0, err
+	}
+	floor, err := q.eventFloor(ctx, mailboxID)
+	return max(last, floor), err
+}
+
+// Recorded implements domain.IdempotencyStore.
+func (s *Store) Recorded(ctx context.Context, r domain.IdempotencyRecord) (domain.IdempotencyRecord, bool, error) {
+	return s.reader().recorded(ctx, r)
 }
 
 func (q querier) recorded(ctx context.Context, r domain.IdempotencyRecord) (domain.IdempotencyRecord, bool, error) {

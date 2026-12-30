@@ -3,11 +3,16 @@
 package app
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/Work-Fort/Uplink/internal/domain"
@@ -46,6 +51,41 @@ type Pager struct {
 
 // NewPager returns a Pager with a secret key.
 func NewPager(key []byte, now func() time.Time) *Pager { return &Pager{key, now} }
+
+// cipher is of the event cursors of one mailbox.
+func (p *Pager) cipher(mailboxID string) cipher.Block {
+	c, err := aes.NewCipher(p.mac(binding{"events", mailboxID}, nil))
+	if err != nil {
+		panic(err) // the key always has 32 bytes
+	}
+	return c
+}
+
+// cursor names an event by its sequence. It is always the same for one event, is
+// good for its mailbox only, and doesn't show how many events others have. It is
+// one block of the sequence and as many zeros, which no other mailbox decrypts.
+func (p *Pager) cursor(mailboxID string, sequence int64) string {
+	block := make([]byte, aes.BlockSize)
+	binary.BigEndian.PutUint64(block, uint64(sequence)) //nolint:gosec // never negative
+	p.cipher(mailboxID).Encrypt(block, block)
+	return "evt_" + base64.RawURLEncoding.EncodeToString(block)
+}
+
+func (p *Pager) openCursor(mailboxID, cursor string) (int64, error) {
+	block, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(cursor, "evt_"))
+	if err == nil && len(block) == aes.BlockSize {
+		p.cipher(mailboxID).Decrypt(block, block)
+		if sequence := binary.BigEndian.Uint64(block); sequence <= math.MaxInt64 && binary.BigEndian.Uint64(block[8:]) == 0 {
+			return int64(sequence), nil //nolint:gosec // was checked
+		}
+	}
+	return 0, domain.Invalid("after_cursor", "it isn't one of this mailbox")
+}
+
+// thread names a conversation in one mailbox, by what its first message claims.
+func (p *Pager) thread(mailboxID, claimed string) string {
+	return "thr_" + hex.EncodeToString(p.mac(binding{"thread", mailboxID, claimed}, nil)[:16])
+}
 
 // binding is what a token is for: the caller, the route and every parameter.
 type binding []string

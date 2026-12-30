@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package domain
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	maxDraftAddresses = 1000
+	maxSubject        = 900 // a header line has at most 998
+)
+
+// DraftContent is what the writer of a draft gives.
+type DraftContent struct {
+	SenderIdentityID string
+	ReplyTo          []EmailAddress
+	To               []EmailAddress
+	Cc               []EmailAddress
+	Bcc              []EmailAddress
+	Subject          string
+	BodyText         string
+	InReplyTo        string
+}
+
+// Validate checks and normalizes it. A draft may still lack recipients.
+func (c *DraftContent) Validate() error {
+	if c.SenderIdentityID == "" {
+		return Invalid("sender_identity_id", "it is required")
+	}
+	total := 0
+	for _, l := range []struct {
+		field string
+		list  *[]EmailAddress
+	}{{"reply_to", &c.ReplyTo}, {"to", &c.To}, {"cc", &c.Cc}, {"bcc", &c.Bcc}} {
+		if total += len(*l.list); total > maxDraftAddresses {
+			return Invalid(l.field, "the draft has more than %d addresses", maxDraftAddresses)
+		}
+		out := make([]EmailAddress, 0, len(*l.list))
+		for _, a := range *l.list {
+			address, _, err := NormalizeAddress(l.field, a.Address)
+			if err != nil {
+				return err
+			}
+			if err := checkText(l.field, a.DisplayName); err != nil {
+				return err
+			}
+			out = append(out, EmailAddress{address, a.DisplayName})
+		}
+		if *l.list = out; len(out) == 0 {
+			*l.list = nil
+		}
+	}
+	if len(c.Subject) > maxSubject {
+		return Invalid("subject", "it is longer than %d bytes", maxSubject)
+	}
+	if hasControl(c.Subject) {
+		return Invalid("subject", "it has control characters")
+	}
+	if !utf8.ValidString(c.BodyText) || strings.ContainsRune(c.BodyText, 0) {
+		return Invalid("body_text", "it isn't plain text")
+	}
+	return nil
+}
+
+func (d Draft) content() DraftContent {
+	return DraftContent{d.SenderIdentityID, d.ReplyTo, d.To, d.Cc, d.Bcc, d.Subject, d.BodyText, d.InReplyTo}
+}
+
+func (c DraftContent) equal(o DraftContent) bool {
+	return c.SenderIdentityID == o.SenderIdentityID && c.Subject == o.Subject && c.BodyText == o.BodyText && c.InReplyTo == o.InReplyTo &&
+		slices.Equal(c.ReplyTo, o.ReplyTo) && slices.Equal(c.To, o.To) && slices.Equal(c.Cc, o.Cc) && slices.Equal(c.Bcc, o.Bcc)
+}
+
+// With returns the draft with a valid content, unchanged otherwise.
+func (d Draft) With(c DraftContent) Draft {
+	d.SenderIdentityID, d.ReplyTo, d.To, d.Cc, d.Bcc = c.SenderIdentityID, c.ReplyTo, c.To, c.Cc, c.Bcc
+	d.Subject, d.BodyText, d.InReplyTo = c.Subject, c.BodyText, c.InReplyTo
+	return d
+}
+
+// Rewritten replaces the content. A change ends the review.
+func (d Draft) Rewritten(expected int64, c DraftContent) (Draft, error) {
+	if err := CheckRevision(expected, d.Revision); err != nil {
+		return d, err
+	}
+	if d.content().equal(c) {
+		return d, nil
+	}
+	return d.With(c).edited(), nil
+}
+
+func (d Draft) edited() Draft {
+	d.Status = DraftEditing
+	d.Revision++
+	return d
+}
+
+// Without removes an attachment.
+func (d Draft) Without(expected int64, attachmentID string) (Draft, error) {
+	file, err := d.File(attachmentID)
+	if err != nil {
+		return d, err
+	}
+	if err := CheckRevision(expected, d.Revision); err != nil {
+		return d, err
+	}
+	d.Attachments = slices.DeleteFunc(slices.Clone(d.Attachments), func(a Attachment) bool { return a.ID == file.ID })
+	return d.edited(), nil
+}
+
+// File returns a finalized attachment.
+func (d Draft) File(id string) (Attachment, error) { return fileOf(d.Attachments, id) }
+
+// File returns an attachment that is still there.
+func (d Delivery) File(id string) (Attachment, error) { return fileOf(d.Attachments, id) }
+
+func fileOf(files []Attachment, id string) (Attachment, error) {
+	for _, a := range files {
+		if a.ID == id && !a.Removed {
+			return a, nil
+		}
+	}
+	return Attachment{}, ErrNotFound
+}
+
+// CheckSnapshot compares what the caller has seen with the draft as it is.
+func (d Draft) CheckSnapshot(revision int64, hash string) error {
+	if err := CheckRevision(revision, d.Revision); err != nil {
+		return err
+	}
+	if hash == "" {
+		return Invalid("expected_snapshot_hash", "it is required")
+	}
+	if hash != d.SnapshotHash() {
+		return ErrSnapshotConflict
+	}
+	return nil
+}
+
+// InReview returns the draft waiting for its review.
+func (d Draft) InReview(revision int64, hash string) (Draft, error) {
+	if err := d.CheckSnapshot(revision, hash); err != nil {
+		return d, err
+	}
+	if d.Status != DraftEditing {
+		return d, fmt.Errorf("%w: the draft is in review already", ErrStateConflict)
+	}
+	d.Status = DraftPendingReview
+	d.Revision++
+	return d, nil
+}
+
+// ResolvedReplyTo is Reply-To as it is sent.
+func (d Draft) ResolvedReplyTo() []EmailAddress {
+	if len(d.ReplyTo) == 0 && d.SenderReplyTo != "" {
+		return []EmailAddress{{Address: d.SenderReplyTo}}
+	}
+	return d.ReplyTo
+}
+
+// SnapshotHash covers everything that is approved and sent. The same content has
+// the same hash.
+func (d Draft) SnapshotHash() string {
+	type file struct{ Name, Type, SHA256, Key, Version string }
+	files := []file{}
+	for _, a := range d.Attachments {
+		files = append(files, file{a.Filename, a.MediaType, a.SHA256, a.ObjectKey, a.ObjectVersion})
+	}
+	list := func(l []EmailAddress) []EmailAddress { return append([]EmailAddress{}, l...) }
+	raw, err := json.Marshal([]any{"uplink draft 1", d.From, list(d.ResolvedReplyTo()), list(d.To), list(d.Cc), list(d.Bcc), d.Subject, d.BodyText, d.InReplyTo, files})
+	if err != nil {
+		panic(err) // only plain values get here
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// Recipients are To, Cc and Bcc, each address once and where it is first.
+func (d Draft) Recipients() (out []Recipient) {
+	seen := map[string]bool{}
+	for _, l := range []struct {
+		kind HeaderKind
+		list []EmailAddress
+	}{{HeaderTo, d.To}, {HeaderCc, d.Cc}, {HeaderBcc, d.Bcc}} {
+		for _, a := range l.list {
+			if !seen[a.Address] {
+				seen[a.Address] = true
+				out = append(out, Recipient{Address: a.Address, Header: l.kind, State: RecipientQueued})
+			}
+		}
+	}
+	return out
+}
+
+// NeedsApproval: only a draft that a user created goes without.
+func (d Draft) NeedsApproval() bool { return d.Author.Kind != KindUser }
+
+// MayChange says whether a caller with these rights to the mailbox may change
+// the draft. An agent changes only its own.
+func (d Draft) MayChange(by Caller, r Rights) error {
+	switch {
+	case !r.SeeDraft:
+		return ErrNotFound
+	case !r.Draft, by.Kind != KindUser && (by.Kind != KindAgent || d.Author.Kind != KindAgent || d.Author.ID != by.ID):
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
+// MaySubmit says whether a caller with these rights to the mailbox may send the
+// draft.
+func (d Draft) MaySubmit(by Caller, r Rights) error {
+	switch {
+	case !r.SeeDraft:
+		return ErrNotFound
+	case by.Kind != KindUser, !r.Send, d.NeedsApproval() && !r.Approve:
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
+// Allows says whether the limits let a message go to these recipients.
+func (l OutboundLimits) Allows(rs []Recipient) error {
+	if l.MaxPerMessage != nil && len(rs) > int(*l.MaxPerMessage) {
+		return fmt.Errorf("%w: the mailbox may not send to that many recipients at once", ErrStateConflict)
+	}
+	if len(l.AllowedRecipients)+len(l.AllowedDomains) == 0 {
+		return nil
+	}
+	for _, r := range rs {
+		_, domain, _ := strings.Cut(r.Address, "@")
+		if !slices.Contains(l.AllowedRecipients, r.Address) && !slices.Contains(l.AllowedDomains, domain) {
+			return fmt.Errorf("%w: the mailbox may not send to one of the recipients", ErrStateConflict)
+		}
+	}
+	return nil
+}
+
+// SubmitRequest says who sends which draft. The key belongs to both of them.
+type SubmitRequest struct {
+	MailboxID      string
+	DraftID        string
+	By             Actor
+	IdempotencyKey string
+	// RequestHash says whether a repeat is of the same request.
+	RequestHash string
+}
+
+// SubmitState is what a submission is checked against, read in the transaction
+// that queues it.
+type SubmitState struct {
+	Draft           Draft
+	Mailbox         Mailbox
+	Sender          SenderIdentity
+	Connection      ProviderConnection // the one that the sender's domain sends through
+	MailboxUsage    Usage
+	ConnectionUsage Usage
+	Suppressed      []string // of the recipients
+}
+
+func over(used, n int64, limit *int64) bool { return limit != nil && used+n > *limit }
+
+// Submission checks everything after the caller's rights, in the order of the
+// contract, and returns what to queue.
+func (s SubmitState) Submission(by Actor, revision int64, hash string) (Submission, error) {
+	d, no := s.Draft, func(why string) (Submission, error) {
+		return Submission{}, fmt.Errorf("%w: %s", ErrStateConflict, why)
+	}
+	if d.Status == DraftSubmitted {
+		return no("the draft was submitted already")
+	}
+	if err := d.CheckSnapshot(revision, hash); err != nil {
+		return Submission{}, err
+	}
+	if d.NeedsApproval() && d.Status != DraftPendingReview {
+		return no("the draft needs a review first")
+	}
+	if !s.Sender.Verified || !s.Sender.Enabled || !s.Connection.Enabled {
+		return no("the sender can't be used now")
+	}
+	rs := d.Recipients()
+	if len(rs) == 0 {
+		return no("the draft has no recipients")
+	}
+	if err := s.Mailbox.Limits.Allows(rs); err != nil {
+		return Submission{}, err
+	}
+	if len(s.Suppressed) == len(rs) {
+		return no("every recipient is suppressed")
+	}
+	n, l := int64(len(rs)), s.Mailbox.Limits
+	if over(s.MailboxUsage.Hour, n, l.HourlyCap) || over(s.MailboxUsage.Day, n, l.DailyCap) ||
+		over(s.ConnectionUsage.Day, n, s.Connection.DailyCap) || over(s.ConnectionUsage.Month, n, s.Connection.MonthlyCap) {
+		return Submission{}, ErrQuotaExhausted
+	}
+	out := Submission{MailboxID: d.MailboxID, DraftID: d.ID, SenderIdentityID: d.SenderIdentityID, ConnectionID: s.Connection.ID,
+		SubmittedBy: by, SnapshotHash: hash, Recipients: rs, State: SubmissionQueued}
+	if d.NeedsApproval() {
+		out.ApprovedBy = &by
+	}
+	return out, nil
+}
+
+// DispatchState is a submission with what it is checked against again before the
+// provider is called. The draft is as it was submitted.
+type DispatchState struct {
+	Submission Submission
+	SubmitState
+	// InReplyTo is the Message-ID of the message that the draft answers.
+	InReplyTo string
+	ThreadKey string
+}
+
+// Failure says why the submission can't be sent any more, or "".
+func (s DispatchState) Failure() FailureReason {
+	l, m, c := s.Mailbox.Limits, s.MailboxUsage, s.ConnectionUsage
+	switch {
+	case !s.Sender.Verified, !s.Sender.Enabled, !s.Connection.Enabled, s.Connection.ID != s.Submission.ConnectionID, s.Sender.MailboxID != s.Submission.MailboxID:
+		return FailureSender
+	case l.Allows(s.Submission.Recipients) != nil:
+		return FailureRevoked
+	// The usage has these recipients already.
+	case over(m.Hour, 0, l.HourlyCap), over(m.Day, 0, l.DailyCap), over(c.Day, 0, s.Connection.DailyCap), over(c.Month, 0, s.Connection.MonthlyCap):
+		return FailureQuota
+	}
+	return ""
+}
+
+// Suppress marks the recipients that are suppressed now, and returns the others.
+func (s *Submission) Suppress(suppressed []string, now time.Time) (send []Recipient) {
+	s.Recipients = slices.Clone(s.Recipients)
+	for i := range s.Recipients {
+		r := &s.Recipients[i]
+		if r.State != RecipientQueued {
+			continue
+		}
+		if slices.Contains(suppressed, r.Address) {
+			r.State, r.FailureReason, r.UpdatedAt = RecipientSuppressed, FailureSuppressed, now
+			continue
+		}
+		send = append(send, *r)
+	}
+	return send
+}
+
+// Fail ends the submission for every recipient that is still waiting.
+func (s *Submission) Fail(why FailureReason, now time.Time) {
+	s.Recipients = slices.Clone(s.Recipients)
+	for i := range s.Recipients {
+		if r := &s.Recipients[i]; r.State == RecipientQueued {
+			r.State, r.FailureReason, r.UpdatedAt = RecipientFailed, why, now
+		}
+	}
+	s.FailureReason, s.RetryAfter, s.FirstAttemptAt = why, time.Time{}, time.Time{}
+	if s.State = StateOf(s.Recipients); why == FailureRevoked {
+		s.State = SubmissionRevoked
+	}
+	s.Revision++
+}
+
+// Accept records the provider's answer for every recipient that was waiting.
+func (s *Submission) Accept(r SubmitResult, now time.Time) {
+	s.Recipients = slices.Clone(s.Recipients)
+	for i := range s.Recipients {
+		to := &s.Recipients[i]
+		if to.State != RecipientQueued {
+			continue
+		}
+		to.State, to.UpdatedAt = RecipientAccepted, now
+		if news, ok := r.Recipients[to.Address]; ok && news != RecipientQueued {
+			to.State = news
+		}
+		if to.State == RecipientFailed {
+			to.FailureReason = FailureRejected
+		}
+	}
+	s.State, s.FailureReason, s.RetryAfter, s.FirstAttemptAt = StateOf(s.Recipients), "", time.Time{}, time.Time{}
+	s.ProviderMessageID = r.ProviderMessageID
+	s.Revision++
+}
+
+// Observe applies news about the recipients that it names, and only those.
+func (s *Submission) Observe(e DeliveryEvent, now time.Time) {
+	changed := false
+	s.Recipients = slices.Clone(s.Recipients)
+	for i := range s.Recipients {
+		r := &s.Recipients[i]
+		if !slices.ContainsFunc(e.Recipients, func(a string) bool { return strings.EqualFold(a, r.Address) }) {
+			continue
+		}
+		if next := r.State.After(e.State); next != r.State {
+			r.State, r.UpdatedAt, changed = next, now, true
+		}
+	}
+	if changed {
+		s.State = StateOf(s.Recipients)
+		s.Revision++
+	}
+}

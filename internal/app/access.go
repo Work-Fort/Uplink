@@ -58,6 +58,16 @@ func (a *Authorizer) Access(ctx context.Context) (domain.Access, domain.PolicyRe
 	return domain.Access{Policy: a.parsed, Directory: a.now()}, current, nil
 }
 
+// Rights returns what the caller may do in the mailbox now. stale means that a
+// right may be missing only because Hive's directory isn't fresh.
+func (a *Authorizer) Rights(ctx context.Context, by domain.Caller, m *domain.Mailbox) (r domain.Rights, stale bool, err error) {
+	access, _, err := a.Access(ctx)
+	if err != nil {
+		return r, false, err
+	}
+	return access.Rights(by, m), a.directory != nil && !access.Directory.TeamsFresh(), nil
+}
+
 // need fails with ErrPermissionDenied unless the caller has an unscoped permission.
 func (a *Authorizer) need(ctx context.Context, by domain.Caller, permission string) (domain.Access, error) {
 	access, _, err := a.Access(ctx)

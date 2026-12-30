@@ -2,7 +2,10 @@
 
 package domain
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // EmailAddress is an address with the name that its owner gave.
 type EmailAddress struct {
@@ -13,18 +16,20 @@ type EmailAddress struct {
 // MessageContent is a message. It is stored once, and nothing changes it. Whoever
 // makes one cleans its texts: they are UTF-8 without NUL.
 type MessageContent struct {
-	ID        string
-	From      EmailAddress
-	ReplyTo   []EmailAddress
-	To        []EmailAddress
-	Cc        []EmailAddress
-	Subject   string
-	BodyText  string
-	Blocks    []byte // the formatted body, encoded by its writer; nil without one
-	HasHTML   bool
-	SPF       string
-	DKIM      string
-	DMARC     string
+	ID       string
+	From     EmailAddress
+	ReplyTo  []EmailAddress
+	To       []EmailAddress
+	Cc       []EmailAddress
+	Subject  string
+	BodyText string
+	Blocks   []byte // the formatted body, encoded by its writer; nil without one
+	HasHTML  bool
+	SPF      string
+	DKIM     string
+	DMARC    string
+	// MessageID is the Message-ID header, for replies. It is never shown.
+	MessageID string
 	SentAt    time.Time // the Date header, or when the provider accepted it
 	CreatedAt time.Time
 	// Attachments are the files, whose IDs are of each delivery.
@@ -77,6 +82,82 @@ type Delivery struct {
 	Attachments  []Attachment
 }
 
+// DeliverySummary is a delivery in a list, without its files and texts.
+type DeliverySummary struct {
+	Delivery
+	From            EmailAddress
+	To              []EmailAddress
+	Subject         string
+	SentAt          time.Time
+	AttachmentCount int
+}
+
+// DeliveryFilter picks deliveries of one mailbox.
+type DeliveryFilter struct {
+	MailboxID string
+	Folder    Folder // "": all but TRASH
+	Label     string
+	Unread    bool
+	// Words are in lower case. Each must be in a field that the mailbox can see.
+	Words []string
+}
+
+// DeliveryPatch changes what is not nil.
+type DeliveryPatch struct {
+	ExpectedRevision int64
+	Read             *bool
+	Starred          *bool
+	Folder           *Folder
+	AddLabels        []string
+	RemoveLabels     []string
+}
+
+const maxLabels = 100
+
+// CheckLabel checks one label.
+func CheckLabel(field, label string) error { return checkName(field, label) }
+
+// Patched returns the delivery after p. The message itself never changes.
+func (d Delivery) Patched(p DeliveryPatch) (Delivery, error) {
+	if err := CheckRevision(p.ExpectedRevision, d.Revision); err != nil {
+		return d, err
+	}
+	next := d
+	set(&next.Read, p.Read)
+	set(&next.Starred, p.Starred)
+	if p.Folder != nil {
+		if *p.Folder == FolderSent && d.Direction != Outbound || *p.Folder == FolderInbox && d.Direction != Inbound {
+			return d, Invalid("folder", "a message in this direction can't be there")
+		}
+		next.Folder = *p.Folder
+	}
+	next.Labels = slices.Clone(d.Labels)
+	for _, l := range p.AddLabels {
+		if err := CheckLabel("add_labels", l); err != nil {
+			return d, err
+		}
+		if slices.Contains(p.RemoveLabels, l) {
+			return d, Invalid("add_labels", "a label is in both lists")
+		}
+		if !slices.Contains(next.Labels, l) {
+			next.Labels = append(next.Labels, l)
+		}
+	}
+	for _, l := range p.RemoveLabels {
+		if err := CheckLabel("remove_labels", l); err != nil {
+			return d, err
+		}
+		next.Labels = slices.DeleteFunc(next.Labels, func(has string) bool { return has == l })
+	}
+	if len(next.Labels) > maxLabels {
+		return d, Invalid("add_labels", "a delivery can't have more than %d labels", maxLabels)
+	}
+	if next.Read != d.Read || next.Starred != d.Starred || next.Folder != d.Folder || !slices.Equal(next.Labels, d.Labels) {
+		next.Revision++
+	}
+	return next, nil
+}
+
 // DraftStatus is where a draft is.
 type DraftStatus string
 
@@ -93,18 +174,22 @@ type Draft struct {
 	MailboxID        string
 	Author           Actor
 	SenderIdentityID string
-	ReplyTo          []EmailAddress
-	To               []EmailAddress
-	Cc               []EmailAddress
-	Bcc              []EmailAddress
-	Subject          string
-	BodyText         string
-	InReplyTo        string
-	Attachments      []Attachment
-	Status           DraftStatus
-	Revision         int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// From and SenderReplyTo are of the identity: as it is now, or as it was when
+	// the draft was submitted. The store fills them in.
+	From          EmailAddress
+	SenderReplyTo string
+	ReplyTo       []EmailAddress
+	To            []EmailAddress
+	Cc            []EmailAddress
+	Bcc           []EmailAddress
+	Subject       string
+	BodyText      string
+	InReplyTo     string // a delivery of the mailbox
+	Attachments   []Attachment
+	Status        DraftStatus
+	Revision      int64
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // UploadIntent is a promise of one file for one revision of a draft.
@@ -157,6 +242,20 @@ const (
 	RecipientFailed     RecipientState = "FAILED_PERMANENT"
 )
 
+// FailureReason says why something failed or waits.
+type FailureReason string
+
+// The reasons.
+const (
+	FailureThrottled  FailureReason = "PROVIDER_THROTTLED"
+	FailureQuota      FailureReason = "QUOTA_EXHAUSTED"
+	FailureSuppressed FailureReason = "SUPPRESSED"
+	FailureRevoked    FailureReason = "POLICY_REVOKED"
+	FailureSender     FailureReason = "SENDER_UNVERIFIED"
+	FailureRejected   FailureReason = "PROVIDER_REJECTED"
+	FailureTimedOut   FailureReason = "RECONCILIATION_TIMED_OUT"
+)
+
 // HeaderKind is the header that a recipient is in.
 type HeaderKind string
 
@@ -172,7 +271,7 @@ type Recipient struct {
 	Address       string
 	Header        HeaderKind
 	State         RecipientState
-	FailureReason string
+	FailureReason FailureReason
 	UpdatedAt     time.Time
 }
 
@@ -238,25 +337,16 @@ type Submission struct {
 	SnapshotHash     string
 	Recipients       []Recipient
 	State            SubmissionState
-	FailureReason    string
+	FailureReason    FailureReason
 	RetryAfter       time.Time
 	DeliveryID       string
-	Revision         int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-}
-
-// Submit is all that the store needs to queue a draft in one transaction.
-type Submit struct {
-	Submission       Submission
-	ExpectedRevision int64 // of the draft
-	IdempotencyKey   string
-	// RequestHash says whether a repeat is of the same request.
-	RequestHash string
-	// The caps, checked in the same transaction that reserves the recipients.
-	Limits     OutboundLimits
-	DailyCap   *int64 // of the connection
-	MonthlyCap *int64
+	// FirstAttemptAt is when the provider was first asked to take it, while its
+	// answer isn't known. Zero before that.
+	FirstAttemptAt    time.Time
+	ProviderMessageID string // stays inside Uplink
+	Revision          int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // CheckIdempotencyKey checks a key of a request.
@@ -296,6 +386,7 @@ type QuarantinedItem struct {
 	ObjectKey          string
 	ReceivedAt         time.Time
 	SizeBytes          int64
+	StoredBytes        int64 // of the object
 	ClaimedRecipients  int32
 	RetentionExpiresAt time.Time
 	Revision           int64
