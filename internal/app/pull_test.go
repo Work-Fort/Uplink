@@ -33,6 +33,7 @@ func (c *changing) set(protocol string, port int) {
 // own is a Fort with a mail server of its own.
 type own struct {
 	*fort
+	net      *mailservertest.Net
 	imap     *mailservertest.IMAP
 	pop      *mailservertest.POP3
 	smtp     *mailservertest.SMTP
@@ -45,7 +46,7 @@ func eachOwn(t *testing.T, test func(f *own)) {
 	t.Helper()
 	each(t, func(f *fort) {
 		n, implicit := mailservertest.New(f.T), mailservertest.Options{Implicit: true}
-		o := &own{fort: f, secret: &changing{}, imap: n.IMAP("993", &mailservertest.IMAP{Options: implicit}), pop: n.POP3("995", &mailservertest.POP3{Options: implicit}),
+		o := &own{fort: f, net: n, secret: &changing{}, imap: n.IMAP("993", &mailservertest.IMAP{Options: implicit}), pop: n.POP3("995", &mailservertest.POP3{Options: implicit}),
 			smtp: n.SMTP("465", &mailservertest.SMTP{Options: implicit, Replies: map[string]string{}})}
 		o.secret.set("imap", 993)
 		o.adapters = domain.ProviderRegistry{domain.AdapterIMAPSMTP: imapsmtp.New(imapsmtp.Config{Lookup: n.Lookup, Dial: n.Dial, Roots: n.Roots})}

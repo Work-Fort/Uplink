@@ -82,6 +82,11 @@ type Delivery struct {
 	Attachments  []Attachment
 	// Source is where inbound mail came from. Only the store sees it.
 	Source InboundSource
+	// Provenance is why inbound mail is in this mailbox: ENVELOPE_VERIFIED,
+	// INBOX_IMPORT, or "" when that isn't known. Outbound mail has none.
+	Provenance RecipientProvenance
+	// Import is there with INBOX_IMPORT, and only then. Lists leave it out.
+	Import *ImportProvenance
 }
 
 // InboundSource names a message at a provider, or nothing.

@@ -28,9 +28,15 @@ const (
 	maxBatches = 100
 )
 
+// PullerStore is what the Puller needs to know and to keep.
+type PullerStore interface {
+	domain.PullStore
+	domain.InboxImportStore
+}
+
 // Puller fetches mail from accounts that don't announce it.
 type Puller struct {
-	store    domain.PullStore
+	store    PullerStore
 	adapters domain.ProviderRegistry
 	secrets  domain.SecretResolver
 	in       *Inbound
@@ -39,7 +45,7 @@ type Puller struct {
 }
 
 // NewPuller returns a Puller.
-func NewPuller(store domain.PullStore, adapters domain.ProviderRegistry, secrets domain.SecretResolver, in *Inbound, now func() time.Time) *Puller {
+func NewPuller(store PullerStore, adapters domain.ProviderRegistry, secrets domain.SecretResolver, in *Inbound, now func() time.Time) *Puller {
 	return &Puller{store, adapters, secrets, in, now, make(chan struct{}, 1)}
 }
 
@@ -135,6 +141,9 @@ func (p *Puller) pull(ctx context.Context, l domain.PullLease) (more bool, err e
 	if !ok {
 		return false, domain.ErrUnsupported
 	}
+	if l.Import != nil {
+		return p.importInbox(ctx, l)
+	}
 	secret, err := p.secrets.Resolve(ctx, c.CredentialRef)
 	if err != nil {
 		return false, err
@@ -169,4 +178,85 @@ func (p *Puller) pull(ctx context.Context, l domain.PullLease) (more bool, err e
 		return true, nil
 	}
 	return r.More, err
+}
+
+// importInbox reads the next batch of an inbox that a person had imported. That holds
+// for one folder of one account, so what the credential leads to is compared before
+// anything is read, and again before each write; the store checks the rest in the
+// transaction of the write.
+func (p *Puller) importInbox(ctx context.Context, l domain.PullLease) (more bool, err error) {
+	reader, secret, holds, err := p.importHolds(ctx, l)
+	if err != nil || !holds {
+		return !holds, err
+	}
+	limited, cancel := context.WithTimeout(ctx, pullTimeout)
+	defer cancel()
+	b := l.Import
+	var before string
+	var known bool
+	r, err := reader.Pull(limited, domain.Account{ConnectionID: l.Connection.ID, Credential: secret}, func(s domain.PullScope) (string, bool, error) {
+		if !b.Source.Reads(s) {
+			return "", false, errors.New("the adapter read another inbox")
+		}
+		var err error
+		if before, known, err = p.store.Checkpoint(limited, l, s); err != nil || known || b.Mode != domain.ImportIncludeExisting {
+			return before, known, err
+		}
+		// Old mail comes in only at the start of the import, and not when the server
+		// numbers its messages anew.
+		started, err := p.store.PullStarted(limited, l)
+		return "", !started, err
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, m := range r.Mail {
+		if _, _, holds, err := p.importHolds(ctx, l); err != nil || !holds {
+			return !holds, err
+		}
+		if err := p.in.Import(ctx, p.store, l, m); err != nil {
+			return again(err)
+		}
+	}
+	if known && r.Checkpoint == before {
+		return r.More, nil
+	}
+	if _, _, holds, err := p.importHolds(ctx, l); err != nil || !holds {
+		return !holds, err
+	}
+	if err := p.store.SaveCheckpoint(ctx, l, r.Scope, r.Checkpoint); err != nil {
+		return again(err)
+	}
+	return r.More, nil
+}
+
+// again: when something else has changed the import or the connection, what they are
+// now is looked at at once.
+func again(err error) (more bool, _ error) {
+	if errors.Is(err, domain.ErrStateConflict) {
+		return true, nil
+	}
+	return false, err
+}
+
+// importHolds ends the import when the connection leads to another inbox now, or its
+// mailbox is gone.
+func (p *Puller) importHolds(ctx context.Context, l domain.PullLease) (r domain.InboxReader, secret domain.Secret, holds bool, err error) {
+	r, secret, source, err := inboxOf(ctx, p.adapters, p.secrets, l.Connection)
+	if err != nil {
+		return r, secret, true, err // it can't be read, and may be again
+	}
+	var why domain.ImportEnd
+	if !source.Same(l.Import.Source) {
+		why = domain.ImportAccountChanged
+	} else if _, err := p.in.stores.Mailboxes.Mailbox(ctx, l.Import.MailboxID); errors.Is(err, domain.ErrNotFound) {
+		why = domain.ImportMailboxDeleted
+	} else if err != nil {
+		return r, secret, true, err
+	}
+	if why == "" {
+		return r, secret, true, nil
+	}
+	slog.Warn("the import of an inbox ended; it needs a new consent", "connection_id", l.Connection.ID, "binding_id", l.Import.ID, "reason", string(why))
+	return r, secret, false, p.store.EndInboxImport(ctx, *l.Import, why)
 }

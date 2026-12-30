@@ -112,12 +112,18 @@ func (q querier) deliver(ctx context.Context, c domain.MessageContent, to []doma
 			d.ThreadKey = newID("thr")
 		}
 		d.Attachments = nil
+		var from domain.ImportProvenance
+		if d.Import != nil {
+			from = *d.Import
+		}
 		for _, file := range c.Attachments {
 			d.Attachments = append(d.Attachments, domain.Attachment{ID: newID("att"), StoredObject: file})
 		}
-		if err := q.exec(ctx, `INSERT INTO deliveries (id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision, search_text)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.MailboxID, d.ContentID, d.ThreadKey, d.Direction, d.Folder, d.Read, d.Starred, toJSON(d.Labels),
-			toJSON(d.Bcc), d.SubmissionID, ms(d.ReceivedAt), d.Revision, searchable(append(addressTexts(d.Bcc), d.Labels...)...)); err != nil {
+		if err := q.exec(ctx, `INSERT INTO deliveries (id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision, search_text,
+			inbound_provenance, import_binding_id, import_connection_id, import_protocol, import_account_label, import_folder)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.MailboxID, d.ContentID, d.ThreadKey, d.Direction, d.Folder, d.Read, d.Starred, toJSON(d.Labels),
+			toJSON(d.Bcc), d.SubmissionID, ms(d.ReceivedAt), d.Revision, searchable(append(addressTexts(d.Bcc), d.Labels...)...),
+			d.Provenance, from.BindingID, from.ConnectionID, from.Protocol, from.AccountLabel, from.Folder); err != nil {
 			return nil, err
 		}
 		if err := q.addAttachments(ctx, d.ID, 0, d.Attachments); err != nil {
@@ -159,7 +165,7 @@ func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domai
 	return all(ctx, s.reader(), func(scan scan) (d domain.DeliverySummary, err error) {
 		var labels, from, to string
 		var received, sent int64
-		if err := scan(&d.ID, &d.MailboxID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &labels, &received, &d.Revision, &from, &to, &d.Subject, &sent, &d.AttachmentCount); err != nil {
+		if err := scan(&d.ID, &d.MailboxID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &labels, &received, &d.Revision, &from, &to, &d.Subject, &sent, &d.Provenance, &d.AttachmentCount); err != nil {
 			return d, err
 		}
 		d.ReceivedAt, d.SentAt = at(received), at(sent)
@@ -172,19 +178,24 @@ func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domai
 			d.From = sender[0]
 		}
 		return d, err
-	}, `SELECT d.id, d.mailbox_id, d.thread_key, d.direction, d.folder, d.is_read, d.is_starred, d.labels, d.received_at, d.revision, c.from_address, c.to_addresses, c.subject, c.sent_at,
+	}, `SELECT d.id, d.mailbox_id, d.thread_key, d.direction, d.folder, d.is_read, d.is_starred, d.labels, d.received_at, d.revision, c.from_address, c.to_addresses, c.subject, c.sent_at, d.inbound_provenance,
 		(SELECT COUNT(*) FROM attachments a WHERE a.owner_id = d.id) FROM deliveries d JOIN message_contents c ON c.id = d.content_id WHERE `+where+` ORDER BY d.id DESC LIMIT ?`, append(args, p.Limit)...)
 }
 
 func (q querier) delivery(ctx context.Context, mailboxID, id string) (d domain.Delivery, err error) {
 	var labels, bcc string
 	var received int64
-	if err := q.row(ctx, `SELECT id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision
-		FROM deliveries WHERE id = ? AND mailbox_id = ?`, id, mailboxID).Scan(&d.ID, &d.MailboxID, &d.ContentID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred,
-		&labels, &bcc, &d.SubmissionID, &received, &d.Revision); err != nil {
+	var from domain.ImportProvenance
+	if err := q.row(ctx, `SELECT id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision,
+		inbound_provenance, import_binding_id, import_connection_id, import_protocol, import_account_label, import_folder FROM deliveries WHERE id = ? AND mailbox_id = ?`, id, mailboxID).Scan(&d.ID, &d.MailboxID, &d.ContentID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred,
+		&labels, &bcc, &d.SubmissionID, &received, &d.Revision,
+		&d.Provenance, &from.BindingID, &from.ConnectionID, &from.Protocol, &from.AccountLabel, &from.Folder); err != nil {
 		return d, notFound(err)
 	}
 	d.ReceivedAt = at(received)
+	if d.Provenance == domain.InboxImported {
+		d.Import = &from
+	}
 	if d.Labels, err = fromJSON[string](labels); err != nil {
 		return d, err
 	}
@@ -912,23 +923,27 @@ func scanQuarantined(scan scan) (i domain.QuarantinedItem, err error) {
 
 // Quarantine implements domain.QuarantineStore.
 func (s *Store) Quarantine(ctx context.Context, i domain.QuarantinedItem) (out domain.QuarantinedItem, err error) {
-	id := newID("qua")
 	err = s.tx(ctx, func(q querier) error {
-		repeat, err := q.receipt(ctx, domain.InboundSource{ConnectionID: i.ConnectionID, MessageID: i.ProviderMessageID}, "quarantine "+string(i.Reason))
-		if err != nil || repeat {
-			return err
-		}
-		if err := q.exec(ctx, `INSERT INTO quarantine (id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-			id, i.ConnectionID, i.Reason, i.ObjectKey, ms(i.ReceivedAt), i.SizeBytes, i.ClaimedRecipients, ms(i.RetentionExpiresAt), i.StoredBytes); err != nil {
-			return err
-		}
-		if err := q.exec(ctx, `DELETE FROM garbage WHERE object_key = ?`, i.ObjectKey); err != nil {
-			return err
-		}
-		out, err = scanQuarantined(q.row(ctx, quarantineQuery+`WHERE id = ?`, id).Scan)
+		out, err = q.quarantine(ctx, i)
 		return err
 	})
 	return out, err
+}
+
+func (q querier) quarantine(ctx context.Context, i domain.QuarantinedItem) (out domain.QuarantinedItem, err error) {
+	id := newID("qua")
+	repeat, err := q.receipt(ctx, domain.InboundSource{ConnectionID: i.ConnectionID, MessageID: i.ProviderMessageID}, "quarantine "+string(i.Reason))
+	if err != nil || repeat {
+		return out, err
+	}
+	if err := q.exec(ctx, `INSERT INTO quarantine (id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		id, i.ConnectionID, i.Reason, i.ObjectKey, ms(i.ReceivedAt), i.SizeBytes, i.ClaimedRecipients, ms(i.RetentionExpiresAt), i.StoredBytes); err != nil {
+		return out, err
+	}
+	if err := q.exec(ctx, `DELETE FROM garbage WHERE object_key = ?`, i.ObjectKey); err != nil {
+		return out, err
+	}
+	return scanQuarantined(q.row(ctx, quarantineQuery+`WHERE id = ?`, id).Scan)
 }
 
 // QuarantinedItem implements domain.QuarantineStore.

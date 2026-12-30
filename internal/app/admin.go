@@ -23,6 +23,7 @@ type AdminStores struct {
 	Suppressions domain.SuppressionStore
 	Mailboxes    domain.MailboxStore
 	Quotas       domain.QuotaStore
+	Imports      domain.InboxImportStore
 }
 
 // Admin configures connections, domains, senders, suppressions and mailboxes.
@@ -112,7 +113,26 @@ func (a *Admin) UpdateConnection(ctx context.Context, by domain.Caller, id strin
 			return before, err
 		}
 	}
-	return a.stores.Providers.UpdateConnection(ctx, id, func(c domain.ProviderConnection) (domain.ProviderConnection, error) { return c.Patched(p) })
+	c, err := a.stores.Providers.UpdateConnection(ctx, id, func(c domain.ProviderConnection) (domain.ProviderConnection, error) { return c.Patched(p) })
+	if err == nil && c.CredentialRef != before.CredentialRef {
+		a.endForeignImport(ctx, c)
+	}
+	return c, err
+}
+
+// endForeignImport ends the import of an inbox that the connection doesn't lead to any
+// more. The Puller does that too, before it reads, so a failure here changes nothing.
+func (a *Admin) endForeignImport(ctx context.Context, c domain.ProviderConnection) {
+	b, err := a.stores.Imports.LastInboxImport(ctx, c.ID)
+	if err == nil && b.State == domain.ImportActive {
+		var source domain.InboxSource
+		if _, _, source, err = inboxOf(ctx, a.adapters, a.secrets, c); err == nil && !source.Same(b.Source) {
+			err = a.stores.Imports.EndInboxImport(ctx, b, domain.ImportAccountChanged)
+		}
+	}
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		slog.Warn("whether the import of an inbox still holds is checked again later", "connection_id", c.ID, "err", err)
+	}
 }
 
 // DeleteConnection removes a connection that no domain uses.
@@ -120,7 +140,7 @@ func (a *Admin) DeleteConnection(ctx context.Context, by domain.Caller, id strin
 	if err := a.manageProviders(ctx, by); err != nil {
 		return err
 	}
-	return a.stores.Providers.DeleteConnection(ctx, id, expected)
+	return a.stores.Providers.DeleteConnection(ctx, by.Actor(), id, expected)
 }
 
 // Quota is what was sent, and whether sending works.

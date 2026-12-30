@@ -196,7 +196,7 @@ This is for a mail server of your own, or an account at any other. The
 Signing in proves neither that mail for a domain comes to the account nor that the
 account may send for it. So domains with such a connection are `UNSUPPORTED` and not
 verified: **Uplink doesn't send through it yet, and all mail from it goes to
-quarantine.**
+quarantine, unless a person has the whole inbox imported.**
 
 Uplink reads an account about once a minute, while a domain receives through its
 connection. It starts with the mail that arrives after that, and never brings in older
@@ -206,6 +206,30 @@ deleted, nor marked as read. A POP3 server must have `UIDL`.
 
 SMTP has no idempotency keys, so Uplink never repeats a message that the server may
 have taken.
+
+#### Importing a whole inbox
+
+A person can decide that everything in the inbox of a connection goes to one mailbox,
+at `/v1/providers/{connection_id}/inbox-import`. That includes forwards, aliases and Bcc
+mail: no header chooses another mailbox. It needs `uplink:provider:manage`, and
+`uplink:mailbox:manage` for the mailbox. Agents can't do it.
+
+1. `POST .../preview` shows the account, everybody who can read the mailbox now, and a
+   `consent_digest`. It needs a complete and fresh directory from Hive, if one is set.
+2. `PUT` sends that back, confirmed. It is refused when anything that the preview showed
+   has changed, and works once.
+3. `POST .../revoke` ends the import. What was imported stays in the mailbox.
+
+- `NEW_ONLY` takes the mail that arrives after the `PUT`. Uplink reads where the inbox
+  ends during the call, so the server must answer then. `INCLUDE_EXISTING` also takes
+  all that is there.
+- The import is for one folder of one account. When the secret leads to another one, the
+  import ends, and needs a new consent. A new password changes nothing.
+- When the UIDVALIDITY of the folder changes, it goes on with the mail that arrives
+  after that.
+- It proves nothing about a domain, lets nobody send, and releases nothing from
+  quarantine. Messages over a limit still go there.
+- Whoever gets the right to read the mailbox later can read what was imported.
 
 ## API
 

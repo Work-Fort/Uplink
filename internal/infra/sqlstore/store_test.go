@@ -154,11 +154,11 @@ func TestConnections(t *testing.T) {
 		})
 		f.fails(err, domain.ErrRevisionConflict)
 
-		f.fails(f.DeleteConnection(ctx, a.ID, 1), domain.ErrRevisionConflict)
-		f.fails(f.DeleteConnection(ctx, a.ID, 3), domain.ErrStateConflict)
+		f.fails(f.DeleteConnection(ctx, domain.Actor{Kind: domain.KindUser, ID: "ann"}, a.ID, 1), domain.ErrRevisionConflict)
+		f.fails(f.DeleteConnection(ctx, domain.Actor{Kind: domain.KindUser, ID: "ann"}, a.ID, 3), domain.ErrStateConflict)
 		f.fails(f.DeleteDomain(ctx, d.ID, after.Revision), nil)
-		f.fails(f.DeleteConnection(ctx, a.ID, 3), nil)
-		f.fails(f.DeleteConnection(ctx, a.ID, 3), domain.ErrNotFound)
+		f.fails(f.DeleteConnection(ctx, domain.Actor{Kind: domain.KindUser, ID: "ann"}, a.ID, 3), nil)
+		f.fails(f.DeleteConnection(ctx, domain.Actor{Kind: domain.KindUser, ID: "ann"}, a.ID, 3), domain.ErrNotFound)
 	})
 }
 
@@ -788,6 +788,6 @@ func TestPullLeases(t *testing.T) {
 		d = must(f.Domain(ctx, d.ID))(f)
 		f.fails(f.DeleteDomain(ctx, d.ID, d.Revision), nil)
 		c = must(f.Connection(ctx, c.ID))(f)
-		f.fails(f.DeleteConnection(ctx, c.ID, c.Revision), nil)
+		f.fails(f.DeleteConnection(ctx, domain.Actor{Kind: domain.KindUser, ID: "ann"}, c.ID, c.Revision), nil)
 	})
 }

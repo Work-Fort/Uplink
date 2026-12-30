@@ -121,12 +121,13 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	background.Go(func() { puller.Run(ctx) })
 	background.Go(func() { webhooks.Run(ctx) })
 	background.Go(func() { sweeper.Run(ctx) })
-	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store},
+	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store, Imports: store},
 		auth, adapters, secrets, pages, time.Now)
 	api := &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy, Stopping: ctx.Done(),
 		Mail: app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store},
 			auth, objects, adapters, pages, time.Now, dispatcher.Wake),
 		Sending: app.NewSendAuthorizations(app.SendAuthorizationStores{Mailboxes: store, Authorizations: store}, auth, pages, time.Now),
+		Imports: app.NewInboxImports(app.InboxImportStores{Providers: store, Mailboxes: store, Imports: store}, auth, adapters, secrets, pages),
 		Inbound: inbound, Webhooks: webhooks,
 		Events:  app.NewEvents(store, store, auth, pages),
 		Storage: app.NewStorage(store, store, auth, pages, time.Now),

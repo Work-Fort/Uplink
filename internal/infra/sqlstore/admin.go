@@ -112,7 +112,7 @@ func (s *Store) UpdateConnection(ctx context.Context, id string, next func(domai
 }
 
 // DeleteConnection implements domain.ProviderStore.
-func (s *Store) DeleteConnection(ctx context.Context, id string, expected int64) error {
+func (s *Store) DeleteConnection(ctx context.Context, by domain.Actor, id string, expected int64) error {
 	return s.tx(ctx, func(q querier) error {
 		c, err := q.connection(ctx, id)
 		if err != nil {
@@ -123,6 +123,13 @@ func (s *Store) DeleteConnection(ctx context.Context, id string, expected int64)
 		}
 		if err := q.unused(ctx, "a domain uses the connection", `SELECT 1 FROM domains WHERE out_connection_id = ? OR in_connection_id = ?`, id, id); err != nil {
 			return err
+		}
+		if last, err := q.lastImport(ctx, id); err != nil {
+			return err
+		} else if last != nil && last.State == domain.ImportActive {
+			if err := q.endImport(ctx, last, domain.ImportConnectionDeleted, by); err != nil {
+				return err
+			}
 		}
 		for _, table := range []string{"pull_checkpoints", "pull_leases"} {
 			if err := q.exec(ctx, `DELETE FROM `+table+` WHERE connection_id = ?`, id); err != nil {

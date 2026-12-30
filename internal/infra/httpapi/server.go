@@ -43,6 +43,8 @@ type API struct {
 	// Sending is what agents may send without a review.
 	Sending *app.SendAuthorizations
 	Inbound *app.Inbound
+	// Imports has people import whole inboxes.
+	Imports *app.InboxImports
 	Events  *app.Events
 	Storage *app.Storage
 	// Webhooks takes the events of providers.
@@ -88,6 +90,7 @@ func (a *API) Server(addr string, cert func(*http.Request) (domain.Caller, error
 	s.mux.HandleFunc("GET /v1/health", s.health)
 	s.uiRoutes()
 	s.adminRoutes()
+	s.inboxImportRoutes()
 	s.policyRoutes()
 	s.mailRoutes()
 	s.authorizationRoutes()
@@ -230,12 +233,15 @@ var refusals = []struct {
 	{domain.ErrNotFound, http.StatusNotFound, "not_found"},
 	{domain.ErrRevisionConflict, http.StatusConflict, "revision_conflict"},
 	{domain.ErrSnapshotConflict, http.StatusConflict, "snapshot_conflict"},
+	{domain.ErrConsentConflict, http.StatusConflict, "consent_conflict"},
 	{domain.ErrAuthorizationConflict, http.StatusConflict, "authorization_conflict"},
 	{domain.ErrStateConflict, http.StatusConflict, "state_conflict"},
 	{domain.ErrIdempotencyConflict, http.StatusConflict, "idempotency_conflict"},
 	{domain.ErrAddressInUse, http.StatusConflict, "address_in_use"},
 	{domain.ErrCursorExpired, http.StatusGone, "cursor_expired"},
 	{domain.ErrQuotaExhausted, http.StatusTooManyRequests, "quota_exhausted"},
+	{domain.ErrDirectoryUnavailable, http.StatusServiceUnavailable, "directory_unavailable"},
+	{domain.ErrProviderUnavailable, http.StatusServiceUnavailable, "provider_unavailable"},
 	{domain.ErrUnavailable, http.StatusServiceUnavailable, "unavailable"},
 }
 

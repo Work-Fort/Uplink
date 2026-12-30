@@ -369,6 +369,9 @@ func (a *Adapter) pullIMAP(ctx context.Context, s imapServer, saved func(domain.
 		c.end("u0 LOGOUT")
 		return r, nil
 	}
+	if before == "" {
+		before = "0" // below every UID
+	}
 	read, err := strconv.ParseUint(before, 10, 32)
 	if err != nil {
 		return r, errors.New("a stored position can't be read")

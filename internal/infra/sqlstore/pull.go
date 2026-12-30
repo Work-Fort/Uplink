@@ -16,9 +16,14 @@ import (
 	"github.com/Work-Fort/Uplink/internal/domain"
 )
 
-// bindings hashes which domains receive through a connection, and at which
-// revision of their binding.
+// bindings names the import of the connection, or hashes which domains receive through
+// it, and at which revision of their binding. Positions of one say nothing in another.
 func (q querier) bindings(ctx context.Context, connectionID string) (string, error) {
+	if last, err := q.lastImport(ctx, connectionID); err != nil {
+		return "", err
+	} else if last != nil && last.State == domain.ImportActive {
+		return importKey(last), nil
+	}
 	bound, err := all(ctx, q, func(scan scan) (string, error) {
 		var id string
 		var revision int64
@@ -36,7 +41,8 @@ func (s *Store) ClaimPull(ctx context.Context, kinds []domain.AdapterKind, t, un
 	}
 	due := `FROM provider_connections c LEFT JOIN pull_leases p ON p.connection_id = c.id
 		WHERE c.enabled AND c.adapter IN (?` + strings.Repeat(", ?", len(kinds)-1) + `) AND COALESCE(p.not_before, 0) <= ? AND COALESCE(p.leased_until, 0) <= ?
-		AND EXISTS (SELECT 1 FROM domains d WHERE d.in_connection_id = c.id)`
+		AND (EXISTS (SELECT 1 FROM domains d WHERE d.in_connection_id = c.id)
+			OR EXISTS (SELECT 1 FROM inbox_import_bindings i WHERE i.connection_id = c.id AND i.state = 'ACTIVE'))`
 	var args []any
 	for _, k := range kinds {
 		args = append(args, k)
@@ -53,6 +59,11 @@ func (s *Store) ClaimPull(ctx context.Context, kinds []domain.AdapterKind, t, un
 		}
 		if l.Bindings, err = q.bindings(ctx, l.Connection.ID); err != nil {
 			return err
+		}
+		if last, err := q.lastImport(ctx, l.Connection.ID); err != nil {
+			return err
+		} else if last != nil && last.State == domain.ImportActive {
+			l.Import = last
 		}
 		l.Token = rand.Text()
 		return q.row(ctx, `INSERT INTO pull_leases (connection_id, token, attempts, not_before, leased_until) VALUES (?, ?, 1, 0, ?)
@@ -85,12 +96,31 @@ func (s *Store) SaveCheckpoint(ctx context.Context, l domain.PullLease, p domain
 		if held == 0 || bindings != l.Bindings {
 			return domain.ErrStateConflict
 		}
-		if err := q.exec(ctx, `DELETE FROM pull_checkpoints WHERE connection_id = ?`, l.Connection.ID); err != nil {
-			return err
+		if l.Import != nil {
+			if err := q.importHeld(ctx, l); err != nil {
+				return err
+			}
+			if !l.Import.Source.Reads(p) {
+				return domain.ErrStateConflict
+			}
 		}
-		return q.exec(ctx, `INSERT INTO pull_checkpoints (connection_id, account_fingerprint, binding_revision, protocol, folder, uidvalidity_epoch, checkpoint, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			l.Connection.ID, p.AccountFingerprint, l.Bindings, p.Protocol, p.Folder, p.Epoch, checkpoint, ms(now()))
+		return q.savePosition(ctx, l.Connection.ID, l.Bindings, domain.InboxPosition{Scope: p, Checkpoint: checkpoint})
 	})
+}
+
+// savePosition stores the only position that a connection has.
+func (q querier) savePosition(ctx context.Context, connectionID, bindings string, p domain.InboxPosition) error {
+	if err := q.exec(ctx, `DELETE FROM pull_checkpoints WHERE connection_id = ?`, connectionID); err != nil {
+		return err
+	}
+	return q.exec(ctx, `INSERT INTO pull_checkpoints (connection_id, account_fingerprint, binding_revision, protocol, folder, uidvalidity_epoch, checkpoint, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		connectionID, p.Scope.AccountFingerprint, bindings, p.Scope.Protocol, p.Scope.Folder, p.Scope.Epoch, p.Checkpoint, ms(now()))
+}
+
+// PullStarted implements domain.PullStore.
+func (s *Store) PullStarted(ctx context.Context, l domain.PullLease) (bool, error) {
+	n, err := s.reader().count(ctx, `SELECT 1 FROM pull_checkpoints WHERE connection_id = ? AND binding_revision = ?`, l.Connection.ID, l.Bindings)
+	return n > 0, err
 }
 
 // ReleasePull implements domain.PullStore. Without the lease it does nothing.

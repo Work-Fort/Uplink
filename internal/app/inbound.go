@@ -211,8 +211,28 @@ func (i *Inbound) Receive(ctx context.Context, connectionID string, m domain.Inb
 	return err
 }
 
+// Import takes one message of an inbox that a person had imported, for the mailbox of
+// that import alone. Whoever the message names doesn't matter, and it proves nothing.
+// It is safe to call again, and fails with ErrStateConflict when the import doesn't
+// hold any more.
+func (i *Inbound) Import(ctx context.Context, store domain.PullStore, l domain.PullLease, m domain.InboundMessage) error {
+	m.Provenance, m.EnvelopeRecipients = domain.AmbiguousUnproven, nil
+	if m.Unreadable || overLimit(m) {
+		return store.QuarantineImported(ctx, l, i.item(l.Connection.ID, m, domain.QuarantineLimit))
+	}
+	content, err := i.content(ctx, m)
+	if err != nil {
+		return err
+	}
+	b := l.Import
+	d := i.delivery(l.Connection.ID, b.MailboxID, m, i.now())
+	d.Provenance = domain.InboxImported
+	d.Import = &domain.ImportProvenance{BindingID: b.ID, ConnectionID: l.Connection.ID, Protocol: b.Source.Protocol, AccountLabel: l.Connection.Name, Folder: b.Source.Folder}
+	return store.DeliverImported(ctx, l, content, d)
+}
+
 func (i *Inbound) delivery(connectionID, mailboxID string, m domain.InboundMessage, received time.Time) domain.Delivery {
-	d := domain.Delivery{MailboxID: mailboxID, Direction: domain.Inbound, Folder: domain.FolderInbox, ReceivedAt: received,
+	d := domain.Delivery{MailboxID: mailboxID, Direction: domain.Inbound, Folder: domain.FolderInbox, ReceivedAt: received, Provenance: domain.EnvelopeVerified,
 		Source: domain.InboundSource{ConnectionID: connectionID, MessageID: m.ProviderMessageID}}
 	if m.ThreadID != "" {
 		d.ThreadKey = i.pages.thread(mailboxID, m.ThreadID)
@@ -284,12 +304,17 @@ func (i *Inbound) content(ctx context.Context, m domain.InboundMessage) (domain.
 
 // ---- Quarantine
 
+// item is a message in quarantine, without its content.
+func (i *Inbound) item(connectionID string, m domain.InboundMessage, why domain.QuarantineReason) domain.QuarantinedItem {
+	now := i.now()
+	return domain.QuarantinedItem{ConnectionID: connectionID, ProviderMessageID: m.ProviderMessageID, Reason: why, ReceivedAt: now, SizeBytes: m.SizeBytes,
+		ClaimedRecipients: int32(min(len(m.Content.To)+len(m.Content.Cc), 1<<20)), RetentionExpiresAt: now.Add(quarantineLifetime)} //nolint:gosec // was bounded
+}
+
 // quarantine keeps a message, with the part of its envelope that is still open.
 // One over a limit is only counted.
 func (i *Inbound) quarantine(ctx context.Context, connectionID string, m domain.InboundMessage, envelope []string, why domain.QuarantineReason) error {
-	now := i.now()
-	item := domain.QuarantinedItem{ConnectionID: connectionID, ProviderMessageID: m.ProviderMessageID, Reason: why, ReceivedAt: now, SizeBytes: m.SizeBytes,
-		ClaimedRecipients: int32(min(len(m.Content.To)+len(m.Content.Cc), 1<<20)), RetentionExpiresAt: now.Add(quarantineLifetime)} //nolint:gosec // was bounded
+	item := i.item(connectionID, m, why)
 	if why != domain.QuarantineLimit {
 		m.EnvelopeRecipients = envelope
 		data, err := json.Marshal(m)
