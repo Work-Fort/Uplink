@@ -176,7 +176,11 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
           />
         </Show>
         <nav aria-label={COPY.app}>
-          <void-nav-links>
+          <void-nav-links
+            ref={(el: HTMLElement) => {
+              el.style.flexWrap = 'wrap'; // there are too many for a phone
+            }}
+          >
             <For each={views()}>
               {(v) => (
                 <Link to={place(v, { mailbox: fortWide(v) ? '' : mailbox() })} current={view() === v}>

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Check the web UI's types and Void markup, and run its tests"
+#MISE depends=["web:install"]
+set -euo pipefail
+
+cd web
+pnpm typecheck
+pnpm exec voidable check --stats src index.html
+pnpm test

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package web holds the web UI, a module that Scope loads. Until that is built
-// it is a stub, which only gives the service a ui_hash.
+//go:build !ui
+
+// Package web holds the web UI, a module that Scope loads. Without the "ui" tag
+// it is a stub, so that Go alone can build and test the service. Releases have
+// the tag: see `mise run build:release`.
 package web
 
 import (

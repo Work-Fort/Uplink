@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#MISE description="Build the web UI at web/dist, which `-tags ui` embeds"
+#MISE depends=["web:install"]
+set -euo pipefail
+
+cd web
+pnpm build
+test -s dist/remoteEntry.js
+# Scope brings the theme: the bundle has no stylesheet of its own.
+if [ -n "$(find dist -name '*.css')" ]; then
+  echo "web:build: a stylesheet is in the bundle" >&2
+  exit 1
+fi
