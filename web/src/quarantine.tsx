@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mail that couldn't be routed. Only its metadata is known here.
 import { createSignal, Show } from 'solid-js';
-import { QuarantineReasonSchema, ReprocessOutcome, type QuarantinedItem } from '@workfort/proto';
+import { ReprocessOutcome, type QuarantinedItem } from '@workfort/proto';
 import { createKeys } from './client';
-import { COPY, valueWords } from './copy';
+import { COPY, named, QUARANTINED } from './copy';
 import { size, when } from './format';
 import { useDesk } from './nav';
 import { ActionDialog, Button, createAction, createList, Facts, Failure, ListTable } from './ui';
@@ -28,7 +28,7 @@ export function Quarantine() {
     });
     list.reload();
   };
-  const reason = (i: QuarantinedItem) => valueWords(QuarantineReasonSchema, i.reason);
+  const reason = (i: QuarantinedItem) => named(QUARANTINED, i.reason);
   return (
     <void-stack>
       <Failure error={action.error()} />

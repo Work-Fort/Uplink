@@ -5,7 +5,7 @@ import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js';
 import { DraftStatus, MailboxEventKind as Kind, MailDirection, type Delivery, type Draft, type SenderIdentity } from '@workfort/proto';
 import { PlainText } from './body';
 import { APIError, createKeys } from './client';
-import { COPY, NONE, words } from './copy';
+import { COPY, DRAFT, named, NONE } from './copy';
 import { on } from './events';
 import { Files } from './files';
 import { inLine, readAddresses, showAddress, showAddresses, when } from './format';
@@ -34,7 +34,7 @@ export function DraftList(props: { mailbox: string; view: 'drafts' | 'review' })
       list={list}
       label={COPY.nav[props.view]}
       empty={props.view === 'review' ? COPY.emptyReview : COPY.emptyDrafts}
-      columns={[COPY.subject, COPY.from, COPY.to, words('updated_at')]}
+      columns={[COPY.subject, COPY.from, COPY.to, COPY.updated]}
     >
       {(d) => (
         <tr>
@@ -189,11 +189,12 @@ export function Review(props: { mailbox: string; id: string; canDraft: boolean }
       </Show>
       <Show when={draft()}>
         <h2>{inLine(draft()!.subject).trim() || NONE}</h2>
-        <Show when={byAgent(draft()!)}>
-          <div>
+        <void-actions>
+          <Badge>{named(DRAFT, draft()!.status)}</Badge>
+          <Show when={byAgent(draft()!)}>
             <Badge color="info">{COPY.byAgent}</Badge>
-          </div>
-        </Show>
+          </Show>
+        </void-actions>
         <Snapshot draft={draft()!} />
         <Show when={waiting()}>
           <void-actions>

@@ -149,7 +149,7 @@ describe('the module', () => {
     window.history.pushState(null, '', '/forts/home/uplink/quarantine');
     window.dispatchEvent(new PopStateEvent('popstate'));
     await settle();
-    expect(text()).toContain('Envelope unproven');
+    expect(text()).toContain('Unverified routing');
     window.dispatchEvent(new CustomEvent('workfort:deep-link', { detail: { serviceRoute: '/uplink', path: '/uplink/settings?tab=domains' } }));
     await settle();
     expect(text()).toContain('example.com');
@@ -634,7 +634,7 @@ describe('settings', () => {
     expect([...el.querySelectorAll('void-tabs-trigger')].map((t) => t.textContent)).toEqual(['Providers', 'Domains', 'Senders', 'Mailboxes', 'Suppressions']);
     await press('Main');
     expect(el.querySelector('void-field[helper]')!.getAttribute('helper')).toBe('Enter a secret reference name, never a raw key.');
-    await type('Fort daily recipient cap', '');
+    await type('Daily limit', '');
     await submit();
     expect(sent('PATCH', '/providers/con_main')[0]!.body).toEqual({
       expected_revision: '2',
@@ -643,6 +643,33 @@ describe('settings', () => {
       fort_daily_recipient_cap: {},
       fort_monthly_recipient_cap: {},
     });
+  });
+
+  it('delete only after a question, and save nothing then', async () => {
+    answer({ 'DELETE /domains/dom_example': [204, null], 'PATCH /domains/dom_example': fixture('domains').domains[0] });
+    await open('/settings?tab=domains');
+    await press('example.com');
+    await press('Delete');
+    expect(sent('DELETE', /domains/)).toHaveLength(0);
+    const [, question] = el.querySelectorAll('void-dialog');
+    await send(question!.querySelector('form')!, 'submit');
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`)).toEqual(['DELETE /domains/dom_example?expected_revision=2']);
+    expect(el.querySelector('void-dialog')).toBeNull();
+  });
+
+  it('delete a provider from its row, and read the list again', async () => {
+    let gone = false;
+    answer({
+      'DELETE /providers/con_main': () => ((gone = true), [204, null]),
+      'GET /providers': () => (gone ? { connections: [] } : fixture('providers')),
+    });
+    await open('/settings');
+    await press('Delete');
+    expect(gone).toBe(false);
+    await submit();
+    expect(sent('DELETE', /providers/).map((c) => c.path)).toEqual(['/providers/con_main?expected_revision=2']);
+    expect(el.querySelector('void-dialog')).toBeNull();
+    expect(buttons('Main')).toHaveLength(0);
   });
 
   it('verify one direction at a time', async () => {

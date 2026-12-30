@@ -4,7 +4,7 @@ import type { JSX } from '@solidjs/web';
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import type { MailboxEventKind } from '@workfort/proto';
 import { APIError, type Page, type PageRequest } from './client';
-import { COPY, NONE, words } from './copy';
+import { COPY, FIELDS, NONE } from './copy';
 import { on } from './events';
 import { useDesk } from './nav';
 import { createQuery, type Answer } from './query';
@@ -42,6 +42,7 @@ export function Text(props: {
   value: string;
   onInput: (value: string) => void;
   helper?: string;
+  placeholder?: string;
   type?: 'text' | 'number' | 'date';
   required?: boolean;
   disabled?: boolean;
@@ -51,6 +52,7 @@ export function Text(props: {
       <void-input
         type={props.type ?? 'text'}
         autocomplete="off"
+        placeholder={props.placeholder}
         required={props.required}
         prop:disabled={props.disabled ?? false}
         prop:value={props.value}
@@ -119,9 +121,9 @@ export function problem(err: unknown): string {
   if (!(err instanceof APIError) || err.unreachable || err.status === 404) return COPY.unavailable;
   if (err.status === 403) return COPY.denied;
   if (err.status === 429) return COPY.quota;
-  const field = err.field.replace(/^body\./, '');
   if (!err.message) return COPY.unavailable;
-  return field ? `${words(field)}: ${err.message}` : err.message;
+  const field = FIELDS[err.field.replace(/^body\./, '').replace(/[.[].*$/, '')];
+  return field ? `${field}: ${err.message}` : err.message;
 }
 
 export function Notice(props: { color: Color; children: JSX.Element; action?: JSX.Element }) {
@@ -250,6 +252,7 @@ export function ActionDialog(props: {
   const action = createAction();
   const submit = async (e: Event) => {
     e.preventDefault();
+    e.stopPropagation(); // a dialog can be opened from inside the form of another
     if (!props.disabled && (await action.run(props.run))) props.onClose();
   };
   return (

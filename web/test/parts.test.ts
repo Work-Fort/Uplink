@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
-import { QuarantineReason, QuarantineReasonSchema, SubmissionState } from '@workfort/proto';
+import * as proto from '@workfort/proto';
 import { validLink } from '../src/body';
-import { COPY, SUBMISSION, valueWords, words } from '../src/copy';
+import * as copy from '../src/copy';
+import { COPY, named, SUBMISSION } from '../src/copy';
 import { readAddresses, showAddress, showAddresses } from '../src/format';
 import { parsePlace, place, placeHref } from '../src/route';
 
@@ -11,7 +12,9 @@ const sources = import.meta.glob<string>('../src/**/*.{ts,tsx}', { eager: true, 
 describe('the copy', () => {
   it('is word for word what the Lead wrote', () => {
     const all = (o: object): string[] => Object.values(o).flatMap((v) => (typeof v === 'string' ? [v] : all(v)));
-    expect([...new Set([...all(COPY), ...all(SUBMISSION)])].sort()).toEqual(
+    const { COPY: _, SUBMISSION: __, FIELDS: ___, ...rest } = copy;
+    const others = Object.values(rest).filter((v) => typeof v === 'object');
+    expect([...new Set([...all(COPY), ...all(SUBMISSION), ...others.flatMap(all)])].sort()).toEqual(
       [
         ...['Uplink', 'Inbox', 'Sent', 'Drafts', 'Review', 'Archive', 'Trash', 'Quarantine', 'Settings', 'Compose', 'Search this mailbox', 'Mailbox'],
         ...['Sensitive', 'Agent', 'No mailboxes available.', 'No messages here.', 'No matching messages.', 'No drafts yet.'],
@@ -26,16 +29,37 @@ describe('the copy', () => {
         ...['Providers', 'Domains', 'Senders', 'Mailboxes', 'Suppressions', 'Add provider', 'Add domain', 'Verify outbound', 'Verify inbound'],
         ...['Add sender', 'Add mailbox', 'Add suppression', 'Save', 'Delete', 'Enter a secret reference name, never a raw key.'],
         ...['Sending is paused until quota resets.', 'Unable to load right now. Try again.', 'You do not have access to this action.', 'Reconnecting...'],
+        // #uplink#37
+        ...['Name', 'Provider', 'Secret reference', 'Enabled', 'Daily limit', 'Monthly limit', 'Capabilities', 'Domain', 'Sending provider'],
+        ...['Receiving provider', 'Sending status', 'Receiving status', 'Envelope check', 'DNS records', 'Type', 'Host', 'Value', 'Priority', 'Status'],
+        ...['Last checked', 'Address', 'Display name', 'Verified', 'Addresses', 'Assigned agent', 'Hourly limit', 'Max recipients', 'Allowed recipients'],
+        ...['Allowed domains', 'Added', 'Date', 'Recipients', 'Updated', 'Yes', 'No', 'Unlimited', 'None', 'Resend', 'Amazon SES'],
+        ...['Cloudflare Email Worker', 'IMAP / SMTP', 'Mailgun', 'Send', 'Receive', 'Delivery updates', 'Domain checks', 'Mail sync', 'Not verified'],
+        ...['Pending', 'Not supported', 'Unverified routing', 'Unknown address', 'Multiple destinations', 'Message too large', 'Bounced'],
+        ...['Spam complaint', 'Added manually', 'Human', 'Editing', 'Waiting for review', 'Submitted', 'Pass', 'Fail', 'Soft fail', 'Neutral'],
+        ...['Temporary error', 'Permanent error', 'Suppressed', 'Active', 'Provider rate limit', 'Mailbox limit reached', 'Fort limit reached'],
       ].sort(),
     );
   });
 
   it('has a name for every state, and none for one that is new', () => {
-    const states = Object.values(SubmissionState).filter((v): v is SubmissionState => typeof v === 'number' && v !== 0);
-    expect(states.filter((s) => !SUBMISSION[s])).toEqual([]);
-    expect(valueWords(QuarantineReasonSchema, QuarantineReason.ENVELOPE_UNPROVEN)).toBe('Envelope unproven');
-    expect(valueWords(QuarantineReasonSchema, 99)).toBe('—');
-    expect(words('credential_ref')).toBe('Credential ref');
+    for (const [names, of] of [
+      [copy.SUBMISSION, proto.SubmissionState],
+      [copy.RECIPIENT, proto.SubmissionRecipientState],
+      [copy.DRAFT, proto.DraftStatus],
+      [copy.CHECK, proto.MailAuthResult],
+      [copy.QUARANTINED, proto.QuarantineReason],
+      [copy.ADAPTER, proto.ProviderAdapterKind],
+      [copy.CAPABILITY, proto.ProviderCapability],
+      [copy.VERIFICATION, proto.DomainVerificationStatus],
+      [copy.SUPPRESSED, proto.SuppressionReason],
+      [copy.CLASS, proto.MailboxClass],
+      [copy.THROTTLE, proto.ThrottleState],
+    ] as [Record<number, string>, object][]) {
+      const values = Object.values(of).filter((v) => typeof v === 'number' && v !== 0);
+      expect(Object.keys(names).map(Number)).toEqual(values);
+    }
+    expect(named(SUBMISSION, 99 as proto.SubmissionState)).toBe('—');
   });
 
   it('is nowhere else in the source', () => {

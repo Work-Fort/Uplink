@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Connections, domains, senders, mailboxes and suppressions. Fields and values
-// are named after the contract (words, valueWords) until they get copy.
+// Connections, domains, senders, mailboxes and suppressions.
 import type { JSX } from '@solidjs/web';
 import { createSignal, For, Show } from 'solid-js';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import {
   DomainVerificationStatus,
-  DomainVerificationStatusSchema,
   MailboxClass,
-  MailboxClassSchema,
   MailDirection,
   ProviderAdapterKind,
-  ProviderAdapterKindSchema,
-  SuppressionReasonSchema,
   type DnsRecord,
   type Domain,
   type Mailbox,
@@ -22,9 +17,9 @@ import {
   type SuppressionEntry,
 } from '@workfort/proto';
 import type { Page, PageRequest } from './client';
-import { COPY, NONE, valueWords, words } from './copy';
+import { ADAPTER, CAPABILITY, CLASS, COPY, named, NONE, SUPPRESSED, THROTTLE, VERIFICATION } from './copy';
 import { on } from './events';
-import { readList, showAddress, when } from './format';
+import { readList, when } from './format';
 import { MailboxBadges, MailboxPicker } from './mailboxes';
 import { useDesk } from './nav';
 import { createQuery } from './query';
@@ -50,8 +45,8 @@ function createForm<T extends object>(start: T) {
 
 const cap = (text: string): bigint | undefined => (/^\d+$/.test(text.trim()) ? BigInt(text.trim()) : undefined);
 const shown = (n: bigint | number | undefined): string => (n === undefined ? '' : String(n));
-const enumOptions = (of: Parameters<typeof valueWords>[0]): Option[] =>
-  of.values.filter((v) => v.number !== 0).map((v) => ({ value: String(v.number), label: valueWords(of, v.number) }));
+const enumOptions = (names: Partial<Record<number, string>>): Option[] =>
+  Object.entries(names).map(([value, label]) => ({ value, label: label! }));
 
 /** A list with a button that adds to it. Choosing a row opens it. */
 function Section<T extends { id: string }>(props: {
@@ -62,7 +57,7 @@ function Section<T extends { id: string }>(props: {
   of?: string;
   filter?: JSX.Element;
   title: (item: T) => string;
-  cells: (item: T) => readonly JSX.Element[];
+  cells: (item: T, reload: () => void) => readonly JSX.Element[];
   dialog: (item: T | undefined, close: () => void, list: List<T>) => JSX.Element;
 }) {
   const list = createList(
@@ -82,7 +77,7 @@ function Section<T extends { id: string }>(props: {
         </Button>
       </void-actions>
       {props.filter}
-      <ListTable list={list} label={COPY.tabs[props.tab]} empty={NONE} columns={props.columns}>
+      <ListTable list={list} label={COPY.tabs[props.tab]} empty={COPY.none} columns={props.columns}>
         {(item) => (
           <tr>
             <td>
@@ -90,7 +85,7 @@ function Section<T extends { id: string }>(props: {
                 {props.title(item)}
               </Button>
             </td>
-            <For each={props.cells(item)}>{(cell) => <td>{cell}</td>}</For>
+            <For each={props.cells(item, list.reload)}>{(cell) => <td>{cell}</td>}</For>
           </tr>
         )}
       </ListTable>
@@ -102,21 +97,28 @@ function Section<T extends { id: string }>(props: {
 }
 
 /** Asks again before something is deleted. */
-function Deletes(props: { name: string; run: () => Promise<unknown>; onClose: () => void }) {
+function Deletes(props: { name: string; size?: 'sm' | 'md'; run: () => Promise<unknown>; onClose: () => void }) {
   const [asking, setAsking] = createSignal(false, { ownedWrite: true });
+  const run = async () => {
+    await props.run();
+    props.onClose();
+  };
   return (
     <>
-      <Button color="error" onPress={() => setAsking(true)}>
+      <Button color="error" size={props.size} label={`${COPY.delete} ${props.name}`} onPress={() => setAsking(true)}>
         {COPY.delete}
       </Button>
       <Show when={asking()}>
-        <ActionDialog title={COPY.delete} action={COPY.delete} color="error" run={props.run} onClose={() => setAsking(false)}>
+        <ActionDialog title={COPY.delete} action={COPY.delete} color="error" run={run} onClose={() => setAsking(false)}>
           <p>{props.name}</p>
         </ActionDialog>
       </Show>
     </>
   );
 }
+
+/** How much of a limit is used. */
+const used = (n: bigint | undefined, limit: bigint | undefined) => `${n ?? NONE} / ${limit ?? COPY.unlimited}`;
 
 function ProviderDialog(props: { item?: ProviderConnection; close: () => void }) {
   const { client } = useDesk();
@@ -163,30 +165,29 @@ function ProviderDialog(props: { item?: ProviderConnection; close: () => void })
       action={COPY.save}
       run={run}
       onClose={props.close}
-      more={it && <Deletes name={it.name} run={() => client.deleteProvider(it).then(props.close)} onClose={props.close} />}
     >
       <Show when={(quota.answer().data?.throttleState ?? 0) > 1}>
         <Notice color="warning">{COPY.quota}</Notice>
       </Show>
-      <Text label={words('name')} required value={f().name} onInput={form.set('name')} />
+      <Text label={COPY.name} required value={f().name} onInput={form.set('name')} />
       <Choice
-        label={words('adapter_kind')}
+        label={COPY.provider}
         disabled={it !== undefined}
         value={String(f().kind)}
-        options={enumOptions(ProviderAdapterKindSchema)}
+        options={enumOptions(ADAPTER)}
         onChange={(v) => form.set('kind')(Number(v))}
       />
-      <Text label={words('credential_ref')} required helper={COPY.secretHelp} value={f().ref} onInput={form.set('ref')} />
-      <Text label={words('fort_daily_recipient_cap')} type="number" value={f().daily} onInput={form.set('daily')} />
-      <Text label={words('fort_monthly_recipient_cap')} type="number" value={f().monthly} onInput={form.set('monthly')} />
-      <Switch label={words('enabled')} checked={f().enabled} onChange={form.set('enabled')} />
+      <Text label={COPY.secretRef} required helper={COPY.secretHelp} value={f().ref} onInput={form.set('ref')} />
+      <Text label={COPY.dailyLimit} type="number" placeholder={COPY.unlimited} value={f().daily} onInput={form.set('daily')} />
+      <Text label={COPY.monthlyLimit} type="number" placeholder={COPY.unlimited} value={f().monthly} onInput={form.set('monthly')} />
+      <Switch label={COPY.enabled} checked={f().enabled} onChange={form.set('enabled')} />
       <Show when={quota.answer().data}>
         {(q) => (
           <Facts
             of={[
-              [words('fort_daily_used'), shown(q().fortDailyUsed)],
-              [words('fort_monthly_used'), shown(q().fortMonthlyUsed)],
-              [words('retry_after'), when(q().retryAfter)],
+              [COPY.status, named(THROTTLE, q().throttleState)],
+              [COPY.dailyLimit, used(q().fortDailyUsed, q().fortDailyCap)],
+              [COPY.monthlyLimit, used(q().fortMonthlyUsed, q().fortMonthlyCap)],
             ]}
           />
         )}
@@ -198,23 +199,21 @@ function ProviderDialog(props: { item?: ProviderConnection; close: () => void })
 function Status(props: { of: DomainVerificationStatus | undefined }) {
   const status = () => props.of ?? DomainVerificationStatus.UNSPECIFIED;
   const color = () =>
-    status() === DomainVerificationStatus.VERIFIED ? 'success' : status() === DomainVerificationStatus.FAILED ? 'error' : 'default';
-  return <Badge color={color()}>{valueWords(DomainVerificationStatusSchema, status())}</Badge>;
+    status() === DomainVerificationStatus.VERIFIED ? 'success' : status() === DomainVerificationStatus.FAILED ? 'error' : 'warning';
+  return <Badge color={color()}>{named(VERIFICATION, status())}</Badge>;
 }
 
-function Records(props: { label: string; status?: DomainVerificationStatus; records: readonly DnsRecord[] }) {
+function Records(props: { facts: readonly (readonly [string, string])[]; records: readonly DnsRecord[] }) {
   return (
     <void-section>
-      <h3>{props.label}</h3>
-      <div>
-        <Status of={props.status} />
-      </div>
+      <Facts of={props.facts} />
       <Show when={props.records.length > 0}>
-        <void-table compact scrollable aria-label={props.label}>
+        <h3>{COPY.dnsRecords}</h3>
+        <void-table compact scrollable aria-label={COPY.dnsRecords}>
           <table>
             <thead>
               <tr>
-                <For each={['type', 'name', 'value', 'priority', 'status']}>{(name) => <th>{words(name)}</th>}</For>
+                <For each={[COPY.type, COPY.host, COPY.value, COPY.priority, COPY.status]}>{(name) => <th>{name}</th>}</For>
               </tr>
             </thead>
             <tbody>
@@ -242,6 +241,9 @@ function Records(props: { label: string; status?: DomainVerificationStatus; reco
     </void-section>
   );
 }
+
+const envelope = (d: Domain) =>
+  named(VERIFICATION, d.inboundVerification?.envelopeRoutingVerified ? DomainVerificationStatus.VERIFIED : DomainVerificationStatus.UNVERIFIED);
 
 function DomainDialog(props: { item?: Domain; close: () => void }) {
   const { client } = useDesk();
@@ -271,13 +273,13 @@ function DomainDialog(props: { item?: Domain; close: () => void }) {
       action={COPY.save}
       run={run}
       onClose={props.close}
-      more={props.item && <Deletes name={props.item.domain} run={() => client.deleteDomain(it!).then(props.close)} onClose={props.close} />}
+      more={props.item && <Deletes name={props.item.domain} run={() => client.deleteDomain(it!)} onClose={props.close} />}
     >
       <Show when={!props.item}>
-        <Text label={words('domain')} required value={f().domain} onInput={form.set('domain')} />
+        <Text label={COPY.domain} required value={f().domain} onInput={form.set('domain')} />
       </Show>
-      <Choice label={words('outbound_connection')} value={f().outbound} options={options(f().outbound)} onChange={form.set('outbound')} />
-      <Choice label={words('inbound_connection')} value={f().inbound} options={options(f().inbound)} onChange={form.set('inbound')} />
+      <Choice label={COPY.sendingProvider} value={f().outbound} options={options(f().outbound)} onChange={form.set('outbound')} />
+      <Choice label={COPY.receivingProvider} value={f().inbound} options={options(f().inbound)} onChange={form.set('inbound')} />
       <Show when={item()}>
         {(d) => (
           <>
@@ -290,8 +292,21 @@ function DomainDialog(props: { item?: Domain; close: () => void }) {
               </Button>
             </void-actions>
             <Failure error={checking.error()} />
-            <Records label={words('outbound')} status={d().outboundVerification?.status} records={d().outboundVerification?.requiredDnsRecords ?? []} />
-            <Records label={words('inbound')} status={d().inboundVerification?.status} records={d().inboundVerification?.requiredDnsRecords ?? []} />
+            <Records
+              facts={[
+                [COPY.sendingStatus, named(VERIFICATION, d().outboundVerification?.status ?? 0)],
+                [COPY.lastChecked, when(d().outboundVerification?.lastCheckedAt)],
+              ]}
+              records={d().outboundVerification?.requiredDnsRecords ?? []}
+            />
+            <Records
+              facts={[
+                [COPY.receivingStatus, named(VERIFICATION, d().inboundVerification?.status ?? 0)],
+                [COPY.envelopeCheck, envelope(d())],
+                [COPY.lastChecked, when(d().inboundVerification?.lastCheckedAt)],
+              ]}
+              records={d().inboundVerification?.requiredDnsRecords ?? []}
+            />
           </>
         )}
       </Show>
@@ -329,21 +344,21 @@ function SenderDialog(props: { item?: SenderIdentity; close: () => void }) {
       disabled={!it && (!f().domain || !f().mailbox)}
       run={run}
       onClose={props.close}
-      more={it && <Deletes name={it.address} run={() => client.deleteSender(it).then(props.close)} onClose={props.close} />}
+      more={it && <Deletes name={it.address} run={() => client.deleteSender(it)} onClose={props.close} />}
     >
       <Show when={!it}>
         <Choice
-          label={words('domain')}
+          label={COPY.domain}
           value={f().domain}
           options={[{ value: '', label: NONE }, ...(domains.answer().data ?? []).map((d) => ({ value: d.id, label: d.domain }))]}
           onChange={form.set('domain')}
         />
-        <Text label={words('address')} required value={f().address} onInput={form.set('address')} />
+        <Text label={COPY.address} required value={f().address} onInput={form.set('address')} />
         <PickMailbox value={f().mailbox} onChange={form.set('mailbox')} />
       </Show>
-      <Text label={words('display_name')} value={f().name} onInput={form.set('name')} />
+      <Text label={COPY.displayName} value={f().name} onInput={form.set('name')} />
       <Text label={COPY.replyTo} value={f().replyTo} onInput={form.set('replyTo')} />
-      <Switch label={words('enabled')} checked={f().enabled} onChange={form.set('enabled')} />
+      <Switch label={COPY.enabled} checked={f().enabled} onChange={form.set('enabled')} />
     </ActionDialog>
   );
 }
@@ -420,26 +435,26 @@ function MailboxDialog(props: { item?: Mailbox; close: () => void }) {
   const agent = () => f().kind === MailboxClass.AGENT;
   return (
     <ActionDialog title={it?.name ?? COPY.addMailbox} action={COPY.save} run={run} onClose={props.close}>
-      <Text label={words('name')} required value={f().name} onInput={form.set('name')} />
-      <Text label={words('addresses')} value={f().addresses} onInput={form.set('addresses')} />
+      <Text label={COPY.name} required value={f().name} onInput={form.set('name')} />
+      <Text label={COPY.addresses} value={f().addresses} onInput={form.set('addresses')} />
       <Choice
-        label={words('mailbox_class')}
+        label={COPY.type}
         disabled={it !== undefined}
         value={String(f().kind)}
-        options={enumOptions(MailboxClassSchema)}
+        options={enumOptions(CLASS)}
         onChange={(v) => form.set('kind')(Number(v))}
       />
       <Show when={agent()}>
-        <Text label={words('assigned_agent_id')} required disabled={it !== undefined} value={f().agent} onInput={form.set('agent')} />
+        <Text label={COPY.assignedAgent} required disabled={it !== undefined} value={f().agent} onInput={form.set('agent')} />
       </Show>
       <Show when={!agent()}>
         <Switch label={COPY.sensitive} disabled={it?.sensitive} checked={f().sensitive} onChange={form.set('sensitive')} />
       </Show>
-      <Text label={words('daily_recipient_cap')} type="number" value={f().daily} onInput={form.set('daily')} />
-      <Text label={words('hourly_recipient_cap')} type="number" value={f().hourly} onInput={form.set('hourly')} />
-      <Text label={words('max_recipients_per_message')} type="number" value={f().each} onInput={form.set('each')} />
-      <Text label={words('allowed_recipients')} value={f().recipients} onInput={form.set('recipients')} />
-      <Text label={words('allowed_recipient_domains')} value={f().domains} onInput={form.set('domains')} />
+      <Text label={COPY.dailyLimit} type="number" placeholder={COPY.unlimited} value={f().daily} onInput={form.set('daily')} />
+      <Text label={COPY.hourlyLimit} type="number" placeholder={COPY.unlimited} value={f().hourly} onInput={form.set('hourly')} />
+      <Text label={COPY.maxRecipients} type="number" placeholder={COPY.unlimited} value={f().each} onInput={form.set('each')} />
+      <Text label={COPY.allowedRecipients} value={f().recipients} onInput={form.set('recipients')} />
+      <Text label={COPY.allowedDomains} value={f().domains} onInput={form.set('domains')} />
     </ActionDialog>
   );
 }
@@ -453,7 +468,7 @@ function SuppressionDialog(props: { item?: SuppressionEntry; close: () => void }
     // One never changes: it can only be deleted.
     return (
       <ActionDialog title={it.address} action={COPY.delete} color="error" run={() => client.deleteSuppression(it)} onClose={props.close}>
-        <Facts of={[[COPY.reason, valueWords(SuppressionReasonSchema, it.reason)], [COPY.expires, when(it.expiresAt)]]} />
+        <Facts of={[[COPY.reason, named(SUPPRESSED, it.reason)], [COPY.expires, it.expiresAt ? when(it.expiresAt) : COPY.none]]} />
       </ActionDialog>
     );
   }
@@ -463,13 +478,13 @@ function SuppressionDialog(props: { item?: SuppressionEntry; close: () => void }
   };
   return (
     <ActionDialog title={COPY.addSuppression} action={COPY.save} run={run} onClose={props.close}>
-      <Text label={words('address')} required value={f().address} onInput={form.set('address')} />
+      <Text label={COPY.address} required value={f().address} onInput={form.set('address')} />
       <Text label={COPY.expires} type="date" value={f().until} onInput={form.set('until')} />
     </ActionDialog>
   );
 }
 
-const yes = (on: boolean | undefined) => (on ? '✓' : NONE);
+const yes = (on: boolean | undefined) => (on ? COPY.yes : COPY.no);
 
 function Providers() {
   const { client } = useDesk();
@@ -478,9 +493,15 @@ function Providers() {
       tab="providers"
       add={COPY.addProvider}
       ask={client.providers}
-      columns={[words('name'), words('adapter_kind'), words('credential_ref'), words('enabled')]}
+      columns={[COPY.name, COPY.provider, COPY.secretRef, COPY.capabilities, COPY.enabled, COPY.actions]}
       title={(p) => p.name}
-      cells={(p) => [valueWords(ProviderAdapterKindSchema, p.adapterKind), p.credentialRef, yes(p.enabled)]}
+      cells={(p, reload) => [
+        named(ADAPTER, p.adapterKind),
+        p.credentialRef,
+        p.capabilities.map((c) => named(CAPABILITY, c)).join(', ') || COPY.none,
+        yes(p.enabled),
+        <Deletes name={p.name} size="sm" run={() => client.deleteProvider(p)} onClose={reload} />,
+      ]}
       dialog={(item, close) => <ProviderDialog item={item} close={close} />}
     />
   );
@@ -493,7 +514,7 @@ function Domains() {
       tab="domains"
       add={COPY.addDomain}
       ask={client.domains}
-      columns={[words('domain'), words('outbound'), words('inbound')]}
+      columns={[COPY.domain, COPY.sendingStatus, COPY.receivingStatus]}
       title={(d) => d.domain}
       cells={(d) => [<Status of={d.outboundVerification?.status} />, <Status of={d.inboundVerification?.status} />]}
       dialog={(item, close) => <DomainDialog item={item} close={close} />}
@@ -508,7 +529,7 @@ function Senders() {
       tab="senders"
       add={COPY.addSender}
       ask={(page, signal) => client.senders('', page, signal)}
-      columns={[words('address'), words('display_name'), words('verified'), words('enabled')]}
+      columns={[COPY.address, COPY.displayName, COPY.verified, COPY.enabled]}
       title={(s) => s.address}
       cells={(s) => [s.displayName || NONE, yes(s.verified), yes(s.enabled)]}
       dialog={(item, close) => <SenderDialog item={item} close={close} />}
@@ -523,13 +544,14 @@ function Mailboxes() {
       tab="mailboxes"
       add={COPY.addMailbox}
       ask={client.mailboxes}
-      columns={[words('name'), words('addresses'), words('mailbox_class')]}
+      columns={[COPY.name, COPY.type, COPY.addresses]}
       title={(m) => m.name}
       cells={(m) => [
-        m.addresses.map((address) => showAddress({ address, displayName: '' })).join(', ') || NONE,
-        <Show when={m.sensitive || m.mailboxClass === MailboxClass.AGENT} fallback={valueWords(MailboxClassSchema, m.mailboxClass)}>
+        <void-actions>
+          <Show when={m.mailboxClass !== MailboxClass.AGENT}>{named(CLASS, m.mailboxClass)}</Show>
           <MailboxBadges of={m} />
-        </Show>,
+        </void-actions>,
+        m.addresses.join(', ') || COPY.none,
       ]}
       dialog={(item, close) => <MailboxDialog item={item} close={close} />}
     />
@@ -545,10 +567,10 @@ function Suppressions() {
       add={COPY.addSuppression}
       of={address()}
       ask={(page, signal) => client.suppressions(address(), page, signal)}
-      filter={<Search label={words('address')} placeholder={words('address')} value={address()} onSearch={setAddress} />}
-      columns={[words('address'), COPY.reason, words('created_at'), COPY.expires]}
+      filter={<Search label={COPY.address} placeholder={COPY.address} value={address()} onSearch={setAddress} />}
+      columns={[COPY.address, COPY.reason, COPY.added, COPY.expires]}
       title={(s) => s.address}
-      cells={(s) => [valueWords(SuppressionReasonSchema, s.reason), when(s.createdAt), when(s.expiresAt)]}
+      cells={(s) => [named(SUPPRESSED, s.reason), when(s.createdAt), s.expiresAt ? when(s.expiresAt) : COPY.none]}
       dialog={(item, close) => <SuppressionDialog item={item} close={close} />}
     />
   );

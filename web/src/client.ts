@@ -208,11 +208,11 @@ export function createClient(apiBase: string) {
     // Deliveries.
     deliveries: async (
       mailbox: string,
-      f: { folder: DeliveryFolder; q: string; unread: boolean },
+      f: { folder: DeliveryFolder; q: string },
       p: PageRequest,
       signal?: AbortSignal,
     ): Promise<Page<DeliverySummary>> => {
-      const filter = { folder: DeliveryFolderSchema.value[f.folder]!.name, q: f.q, unread_only: f.unread ? 'true' : undefined };
+      const filter = { folder: DeliveryFolderSchema.value[f.folder]!.name, q: f.q };
       const m = await ask(ListDeliveriesResponseSchema, paged(`${box(mailbox)}/deliveries`, p, filter), signal);
       return { items: m.deliveries, next: m.nextPageToken };
     },

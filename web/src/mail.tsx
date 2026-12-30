@@ -3,11 +3,8 @@
 import { createSignal, Show } from 'solid-js';
 import {
   DeliveryFolder,
-  MailAuthResultSchema,
   MailboxEventKind as Kind,
   MailDirection,
-  SubmissionFailureReasonSchema,
-  SubmissionRecipientStateSchema,
   SubmissionState,
   type Delivery,
   type DeliverySummary,
@@ -15,13 +12,13 @@ import {
 } from '@workfort/proto';
 import { Body } from './body';
 import { APIError } from './client';
-import { COPY, NONE, SUBMISSION, valueWords, words } from './copy';
+import { CHECK, COPY, named, NONE, RECIPIENT, SUBMISSION } from './copy';
 import { Files } from './files';
 import { inLine, showAddress, showAddresses, when } from './format';
 import { Link, useDesk } from './nav';
 import { createQuery } from './query';
 import { NEW, place, type View } from './route';
-import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Search, Switch, Trouble, useLive, type Color } from './ui';
+import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Search, Trouble, useLive, type Color } from './ui';
 
 export const FOLDERS = {
   inbox: DeliveryFolder.INBOX,
@@ -40,7 +37,7 @@ const COLORS: Partial<Record<SubmissionState, Color>> = {
 };
 
 function StateBadge(props: { state: SubmissionState }) {
-  return <Badge color={COLORS[props.state] ?? 'info'}>{SUBMISSION[props.state] ?? NONE}</Badge>;
+  return <Badge color={COLORS[props.state] ?? 'info'}>{named(SUBMISSION, props.state)}</Badge>;
 }
 
 const STATES = Object.entries(SUBMISSION).map(([value, label]) => ({ value, label }));
@@ -64,12 +61,12 @@ function Submissions(props: { mailbox: string }) {
   return (
     <Show when={some()}>
       <Choice
-        label={words('state')}
+        label={COPY.status}
         value={String(state())}
         options={[{ value: '0', label: NONE }, ...STATES]}
         onChange={(v) => setState(Number(v) as SubmissionState)}
       />
-      <ListTable list={list} label={words('submissions')} empty={COPY.emptyFolder} columns={[COPY.to, words('state'), words('created_at')]}>
+      <ListTable list={list} label={COPY.status} empty={COPY.emptyFolder} columns={[COPY.recipients, COPY.status, COPY.date]}>
         {(s) => (
           <tr>
             <td>{recipients(s)}</td>
@@ -87,10 +84,9 @@ function Submissions(props: { mailbox: string }) {
 export function Folder(props: { mailbox: string; view: FolderView }) {
   const desk = useDesk();
   const [q, setQ] = createSignal('');
-  const [unread, setUnread] = createSignal(false);
   const list = createList(
-    () => JSON.stringify([props.mailbox, props.view, q(), unread()]),
-    (page, signal) => desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: q(), unread: unread() }, page, signal),
+    () => JSON.stringify([props.mailbox, props.view, q()]),
+    (page, signal) => desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: q() }, page, signal),
   );
   useLive([Kind.DELIVERY_CREATED, Kind.DELIVERY_UPDATED], list.reload);
   const sent = () => props.view === 'sent';
@@ -102,12 +98,11 @@ export function Folder(props: { mailbox: string; view: FolderView }) {
         <Submissions mailbox={props.mailbox} />
       </Show>
       <Search label={COPY.search} placeholder={COPY.search} value={q()} onSearch={setQ} />
-      <Switch label={words('unread_only')} checked={unread()} onChange={setUnread} />
       <ListTable
         list={list}
         label={COPY.nav[props.view]}
         empty={q() ? COPY.emptySearch : COPY.emptyFolder}
-        columns={[COPY.subject, sent() ? COPY.to : COPY.from, sent() ? COPY.nav.sent : COPY.received]}
+        columns={[COPY.subject, sent() ? COPY.to : COPY.from, COPY.date]}
       >
         {(d) => (
           <tr>
@@ -151,11 +146,7 @@ function Outcome(props: { mailbox: string; submission: string }) {
         <StateBadge state={answer().data!.state} />
       </div>
       <Facts
-        of={answer().data!.recipients.map((r) => {
-          const state = valueWords(SubmissionRecipientStateSchema, r.state);
-          const why = valueWords(SubmissionFailureReasonSchema, r.failureReason);
-          return [r.address, why === NONE ? state : `${state}. ${why}`] as const;
-        })}
+        of={answer().data!.recipients.map((r) => [r.address, named(RECIPIENT, r.state)])}
       />
     </Show>
   );
@@ -245,7 +236,7 @@ export function Reader(props: { mailbox: string; view: FolderView; delivery: str
                       <Facts
                         of={(['spf', 'dkim', 'dmarc'] as const).map((check) => [
                           check.toUpperCase(),
-                          valueWords(MailAuthResultSchema, signals()[check]),
+                          named(CHECK, signals()[check]),
                         ])}
                       />
                     </void-collapsible-content>

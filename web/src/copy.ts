@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Every word that people see. Uplink's Lead writes them: don't add or change one
-// here on your own. What has no words yet is named after the contract, below.
-import type { DescEnum } from '@bufbuild/protobuf';
-import { SubmissionState } from '@workfort/proto';
+// here on your own.
+import {
+  DomainVerificationStatus,
+  DraftStatus,
+  MailAuthResult,
+  MailboxClass,
+  ProviderAdapterKind,
+  ProviderCapability,
+  QuarantineReason,
+  SubmissionRecipientState,
+  SubmissionState,
+  SuppressionReason,
+  ThrottleState,
+} from '@workfort/proto';
 
 export const COPY = {
   app: 'Uplink',
@@ -100,13 +111,53 @@ export const COPY = {
   secretHelp: 'Enter a secret reference name, never a raw key.',
   quota: 'Sending is paused until quota resets.',
 
+  name: 'Name',
+  provider: 'Provider',
+  secretRef: 'Secret reference',
+  enabled: 'Enabled',
+  dailyLimit: 'Daily limit',
+  monthlyLimit: 'Monthly limit',
+  hourlyLimit: 'Hourly limit',
+  capabilities: 'Capabilities',
+  domain: 'Domain',
+  sendingProvider: 'Sending provider',
+  receivingProvider: 'Receiving provider',
+  sendingStatus: 'Sending status',
+  receivingStatus: 'Receiving status',
+  envelopeCheck: 'Envelope check',
+  dnsRecords: 'DNS records',
+  type: 'Type',
+  host: 'Host',
+  value: 'Value',
+  priority: 'Priority',
+  status: 'Status',
+  lastChecked: 'Last checked',
+  address: 'Address',
+  displayName: 'Display name',
+  verified: 'Verified',
+  addresses: 'Addresses',
+  assignedAgent: 'Assigned agent',
+  maxRecipients: 'Max recipients',
+  allowedRecipients: 'Allowed recipients',
+  allowedDomains: 'Allowed domains',
+  added: 'Added',
+  date: 'Date',
+  recipients: 'Recipients',
+  updated: 'Updated',
+  yes: 'Yes',
+  no: 'No',
+  unlimited: 'Unlimited',
+  none: 'None',
+
   unavailable: 'Unable to load right now. Try again.',
   denied: 'You do not have access to this action.',
   reconnecting: 'Reconnecting...',
 } as const;
 
-/** What a submission's state is called. One that a newer service may add has no name. */
-export const SUBMISSION: Partial<Record<SubmissionState, string>> = {
+/** What the values of the contract are called. One that a newer service adds has no name. */
+type Names<E extends number> = Partial<Record<E, string>>;
+
+export const SUBMISSION: Names<SubmissionState> = {
   [SubmissionState.QUEUED]: 'Queued',
   [SubmissionState.DISPATCHING]: 'Sending',
   [SubmissionState.AMBIGUOUS_RECONCILING]: 'Checking status',
@@ -119,17 +170,108 @@ export const SUBMISSION: Partial<Record<SubmissionState, string>> = {
   [SubmissionState.FAILED_PERMANENT]: 'Failed',
 };
 
+export const RECIPIENT: Names<SubmissionRecipientState> = {
+  [SubmissionRecipientState.QUEUED]: 'Queued',
+  [SubmissionRecipientState.ACCEPTED]: 'Accepted',
+  [SubmissionRecipientState.DELIVERED]: 'Delivered',
+  [SubmissionRecipientState.DEFERRED]: 'Delayed',
+  [SubmissionRecipientState.BOUNCED]: 'Bounced',
+  [SubmissionRecipientState.COMPLAINED]: 'Spam complaint',
+  [SubmissionRecipientState.SUPPRESSED]: 'Suppressed',
+  [SubmissionRecipientState.FAILED_PERMANENT]: 'Failed',
+};
+
+export const DRAFT: Names<DraftStatus> = {
+  [DraftStatus.EDITING]: 'Editing',
+  [DraftStatus.PENDING_REVIEW]: 'Waiting for review',
+  [DraftStatus.SUBMITTED]: 'Submitted',
+};
+
+export const CHECK: Names<MailAuthResult> = {
+  [MailAuthResult.NONE]: 'None',
+  [MailAuthResult.PASS]: 'Pass',
+  [MailAuthResult.FAIL]: 'Fail',
+  [MailAuthResult.SOFT_FAIL]: 'Soft fail',
+  [MailAuthResult.NEUTRAL]: 'Neutral',
+  [MailAuthResult.TEMP_ERROR]: 'Temporary error',
+  [MailAuthResult.PERM_ERROR]: 'Permanent error',
+};
+
+export const QUARANTINED: Names<QuarantineReason> = {
+  [QuarantineReason.ENVELOPE_UNPROVEN]: 'Unverified routing',
+  [QuarantineReason.UNKNOWN_RECIPIENT]: 'Unknown address',
+  [QuarantineReason.AMBIGUOUS_DESTINATION]: 'Multiple destinations',
+  [QuarantineReason.SIZE_OR_MIME_LIMIT]: 'Message too large',
+};
+
+export const ADAPTER: Names<ProviderAdapterKind> = {
+  [ProviderAdapterKind.RESEND]: 'Resend',
+  [ProviderAdapterKind.AMAZON_SES]: 'Amazon SES',
+  [ProviderAdapterKind.CLOUDFLARE_EMAIL_WORKER]: 'Cloudflare Email Worker',
+  [ProviderAdapterKind.IMAP_SMTP]: 'IMAP / SMTP',
+  [ProviderAdapterKind.MAILGUN]: 'Mailgun',
+};
+
+export const CAPABILITY: Names<ProviderCapability> = {
+  [ProviderCapability.SUBMIT]: 'Send',
+  [ProviderCapability.INBOUND_WEBHOOK]: 'Receive',
+  [ProviderCapability.DELIVERY_EVENTS]: 'Delivery updates',
+  [ProviderCapability.DOMAIN_VERIFY]: 'Domain checks',
+  [ProviderCapability.CHECKPOINT_PULL]: 'Mail sync',
+};
+
+export const VERIFICATION: Names<DomainVerificationStatus> = {
+  [DomainVerificationStatus.UNVERIFIED]: 'Not verified',
+  [DomainVerificationStatus.PENDING]: 'Pending',
+  [DomainVerificationStatus.VERIFIED]: 'Verified',
+  [DomainVerificationStatus.FAILED]: 'Failed',
+  [DomainVerificationStatus.UNSUPPORTED]: 'Not supported',
+};
+
+export const SUPPRESSED: Names<SuppressionReason> = {
+  [SuppressionReason.HARD_BOUNCE]: 'Bounced',
+  [SuppressionReason.COMPLAINT]: 'Spam complaint',
+  [SuppressionReason.MANUAL]: 'Added manually',
+};
+
+export const CLASS: Names<MailboxClass> = {
+  [MailboxClass.HUMAN]: 'Human',
+  [MailboxClass.AGENT]: 'Agent',
+};
+
+export const THROTTLE: Names<ThrottleState> = {
+  [ThrottleState.OK]: 'Active',
+  [ThrottleState.PROVIDER_THROTTLED]: 'Provider rate limit',
+  [ThrottleState.MAILBOX_QUOTA_EXHAUSTED]: 'Mailbox limit reached',
+  [ThrottleState.FORT_QUOTA_EXHAUSTED]: 'Fort limit reached',
+};
+
 /** Shown for what isn't known or isn't there. */
 export const NONE = '—';
 
-/** A name of the contract as words: `credential_ref` is "Credential ref". */
-export function words(name: string): string {
-  const plain = name.replace(/_/g, ' ').trim().toLowerCase();
-  return plain.charAt(0).toUpperCase() + plain.slice(1);
-}
+export const named = <E extends number>(names: Names<E>, value: E): string => names[value] ?? NONE;
 
-/** A value of an enum as words, without the prefix that all its names have. */
-export function valueWords(of: DescEnum, value: number): string {
-  const name = value === 0 ? undefined : of.value[value]?.name;
-  return name ? words(name.slice(of.sharedPrefix?.length ?? 0)) : NONE;
-}
+/** The label of a field that the service says is wrong, by its name in the contract. */
+export const FIELDS: Record<string, string> = {
+  sender_identity_id: COPY.from,
+  to: COPY.to,
+  cc: COPY.cc,
+  bcc: COPY.bcc,
+  reply_to: COPY.replyTo,
+  reply_to_address: COPY.replyTo,
+  subject: COPY.subject,
+  body_text: COPY.message,
+  name: COPY.name,
+  adapter_kind: COPY.provider,
+  credential_ref: COPY.secretRef,
+  domain: COPY.domain,
+  domain_id: COPY.domain,
+  outbound_connection_id: COPY.sendingProvider,
+  inbound_connection_id: COPY.receivingProvider,
+  address: COPY.address,
+  addresses: COPY.addresses,
+  display_name: COPY.displayName,
+  mailbox_id: COPY.mailbox,
+  assigned_agent_id: COPY.assignedAgent,
+  expires_at: COPY.expires,
+};

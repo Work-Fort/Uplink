@@ -225,7 +225,7 @@
           "action": "expect_visible",
           "target": {
             "role": "table",
-            "name": "Submissions"
+            "name": "Status"
           }
         }
       ]
