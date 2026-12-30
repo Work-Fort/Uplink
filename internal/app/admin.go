@@ -253,7 +253,8 @@ func (a *Admin) checkDomain(ctx context.Context, connectionID, name string, dir 
 // ---- Sender identities
 
 // Senders lists sender identities: all of them for an administrator, and
-// otherwise the usable ones of a mailbox that the caller may write from.
+// otherwise the usable ones of a mailbox that the caller may write from, or whose
+// agent they may let send.
 func (a *Admin) Senders(ctx context.Context, by domain.Caller, mailboxID string, r PageRequest) ([]domain.SenderIdentity, string, error) {
 	access, _, err := a.auth.Access(ctx)
 	if err != nil {
