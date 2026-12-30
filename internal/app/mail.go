@@ -348,8 +348,14 @@ func (m *Mail) Submit(ctx context.Context, by domain.Caller, mailboxID, draftID 
 	}
 	hash := sha256.Sum256(fmt.Appendf(nil, "%d %s", in.ExpectedRevision, in.SnapshotHash))
 	request := domain.SubmitRequest{MailboxID: mailboxID, DraftID: draftID, By: by.Actor(), IdempotencyKey: in.IdempotencyKey, RequestHash: hex.EncodeToString(hash[:])}
+	return m.submit(ctx, request, func(s domain.SubmitState) (domain.Submission, error) {
+		return s.Submission(request.By, in.ExpectedRevision, in.SnapshotHash)
+	})
+}
+
+func (m *Mail) submit(ctx context.Context, request domain.SubmitRequest, check func(domain.SubmitState) (domain.Submission, error)) (domain.Submission, error) {
 	out, err := m.stores.Submissions.Submit(ctx, request, m.now(), func(s domain.SubmitState) (domain.Submission, error) {
-		sub, err := s.Submission(request.By, in.ExpectedRevision, in.SnapshotHash)
+		sub, err := check(s)
 		if err == nil && !m.canSend(s.Connection.Adapter) {
 			err = fmt.Errorf("%w: the mail provider can't send", domain.ErrStateConflict)
 		}

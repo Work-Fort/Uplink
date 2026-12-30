@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -237,8 +238,12 @@ func (*ThrottledError) Error() string { return "the provider asked to wait" }
 type SubmitResult struct {
 	ProviderMessageID string // stays inside Uplink
 	AcceptedAt        time.Time
-	// Recipients has those that the provider didn't simply accept, by address.
+	// Recipients has those that the provider didn't simply accept, by address. One
+	// that is QUEUED is unknown: it may have been sent to.
 	Recipients map[string]RecipientState
+	// NotTaken are those that the provider surely didn't take, but may later. An
+	// adapter that names any must take the IdempotencyKey again for only these.
+	NotTaken []string
 }
 
 // Submitter sends mail.
@@ -394,6 +399,11 @@ type DeliveryEvent struct {
 	// Suppress says why the recipients get no more mail, or "".
 	Suppress   SuppressionReason
 	OccurredAt time.Time
+}
+
+// Names says whether the event is about an address.
+func (e DeliveryEvent) Names(address string) bool {
+	return slices.ContainsFunc(e.Recipients, func(a string) bool { return strings.EqualFold(a, address) })
 }
 
 // DeliveryEventHandler reads the news of webhooks about sent mail.

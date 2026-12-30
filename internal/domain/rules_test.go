@@ -114,7 +114,7 @@ func TestCapabilitiesComeFromTheAdapter(t *testing.T) {
 }
 
 func TestEveryCapabilityIsDescribed(t *testing.T) {
-	if len(Capabilities) != 13 {
+	if len(Capabilities) != 14 {
 		t.Errorf("%d capabilities", len(Capabilities))
 	}
 	for _, c := range Capabilities {

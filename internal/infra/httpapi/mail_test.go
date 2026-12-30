@@ -3,11 +3,14 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -38,12 +41,24 @@ type step struct {
 	SizeBytes                string `json:"size_bytes"`
 	Request, Draft           json.RawMessage
 	Submission, Identity     json.RawMessage
+	Authorization, Usage     json.RawMessage
+	DirectoryStale           bool      `json:"directory_stale"`
+	Accepted                 *[]string // nil: everyone
+	NotTaken                 []string  `json:"not_taken"`
 }
 
 type vectorIdentity struct {
 	Address     string
 	DisplayName string `json:"display_name"`
 	ReplyTo     string `json:"reply_to_address"`
+}
+
+type scenario struct {
+	ID             string
+	Draft, Mailbox json.RawMessage
+	Authorizations []json.RawMessage
+	Used           struct{ Hourly, Daily string }
+	Steps          []step
 }
 
 type mailVectors struct {
@@ -67,15 +82,16 @@ type mailVectors struct {
 	Drafts struct {
 		Identities map[string]vectorIdentity
 		Callers    map[string]struct {
-			Actor                      json.RawMessage
-			Read, Draft, Send, Approve bool
+			Actor                                 json.RawMessage
+			Read, Draft, Send, Approve, Authorize bool
 		}
-		Scenarios []struct {
-			ID    string
-			Draft json.RawMessage
-			Steps []step
-		}
+		Scenarios []scenario
 	}
+	SendChoices []struct {
+		ID              string
+		Valid           bool
+		Body, Canonical json.RawMessage
+	} `json:"send_choices"`
 	Submissions []struct {
 		ID    string
 		Retry []string
@@ -146,13 +162,61 @@ func (f fixedAuthority) Rights(_ context.Context, by domain.Caller, _ *domain.Ma
 	return domain.Rights{}, false, nil
 }
 
-// accepts is a provider that takes everything.
-type accepts struct{}
+// sceneAuthority is the authority of a scenario with a mailbox of its own.
+type sceneAuthority struct {
+	fixedAuthority
+	stale bool
+}
 
-func (accepts) Adapter() domain.AdapterKind      { return domain.AdapterResend }
-func (accepts) IdempotencyWindow() time.Duration { return time.Hour }
-func (accepts) Submit(context.Context, domain.Account, domain.OutgoingMessage) (domain.SubmitResult, error) {
-	return domain.SubmitResult{ProviderMessageID: "synthetic"}, nil
+func (a *sceneAuthority) AgentActive(id string) bool {
+	return !a.stale && a.fixedAuthority[domain.Caller{Kind: domain.KindAgent, ID: id}] != nil
+}
+
+func (a *sceneAuthority) Rights(ctx context.Context, by domain.Caller, m *domain.Mailbox) (domain.Rights, bool, error) {
+	if by.Kind == domain.KindAgent && (a.stale || m.Class != domain.MailboxAgent || m.AssignedAgentID != by.ID) {
+		return domain.Rights{}, a.stale, nil
+	}
+	return a.fixedAuthority.Rights(ctx, by, m)
+}
+
+func (fixedAuthority) AgentActive(string) bool { return false }
+
+// answers is a provider that takes everything, or only what a step says.
+type answers struct {
+	accepted *[]string // of the next calls; for the others it doesn't answer
+	later    domain.SubmitResult
+	key      string
+	calls    [][]string
+}
+
+func (*answers) Adapter() domain.AdapterKind      { return domain.AdapterResend }
+func (*answers) IdempotencyWindow() time.Duration { return time.Hour }
+func (p *answers) Submit(_ context.Context, _ domain.Account, m domain.OutgoingMessage) (domain.SubmitResult, error) {
+	var to []string
+	out := domain.SubmitResult{ProviderMessageID: "synthetic", Recipients: map[string]domain.RecipientState{}}
+	for _, r := range m.Recipients {
+		to = append(to, r.Address)
+		if p.accepted != nil && !slices.Contains(*p.accepted, r.Address) {
+			out.Recipients[r.Address] = domain.RecipientQueued
+		}
+	}
+	p.calls, p.key = append(p.calls, to), m.IdempotencyKey
+	// Until a step says more, nobody knows about the others.
+	p.later = domain.SubmitResult{ProviderMessageID: "synthetic", Recipients: maps.Clone(out.Recipients)}
+	if p.accepted != nil && len(*p.accepted) == 0 {
+		p.later.Recipients = map[string]domain.RecipientState{}
+		for _, a := range to {
+			p.later.Recipients[a] = domain.RecipientQueued
+		}
+	}
+	if p.accepted != nil && len(*p.accepted) == 0 {
+		return domain.SubmitResult{}, context.DeadlineExceeded
+	}
+	return out, nil
+}
+
+func (p *answers) FindSubmission(context.Context, domain.Account, string) (domain.SubmitResult, string, error) {
+	return p.later, p.key, nil
 }
 
 type anySecret struct{}
@@ -187,6 +251,10 @@ type scene struct {
 	ids     map[string]string
 	uploads map[string]string
 	connID  string
+	sending *app.SendAuthorizations
+	out     *answers
+	raw     *sql.DB
+	now     time.Time
 }
 
 func (s *scene) real(raw []byte) []byte {
@@ -248,7 +316,7 @@ func (s *scene) sameSubmission(id string, sub domain.Submission, raw []byte) {
 	same(s.T, id, got, want)
 }
 
-func newScene(t *testing.T, db string, v mailVectors, auth fixedAuthority) *scene {
+func newScene(t *testing.T, db string, v mailVectors, auth app.AgentAuthority, box domain.Mailbox) *scene {
 	ctx := t.Context()
 	store, err := sqlstore.Open(ctx, db)
 	check(t, err)
@@ -263,22 +331,120 @@ func newScene(t *testing.T, db string, v mailVectors, auth fixedAuthority) *scen
 		return d.Checked(domain.Outbound, c.ID, d.Outbound.Revision, domain.DomainCheck{Status: domain.StatusVerified}, time.Now()), nil
 	})
 	check(t, err)
-	m, err := store.CreateMailbox(ctx, domain.Mailbox{Name: "Dev", Class: domain.MailboxHuman})
+	class := box.Class
+	box.Class = cmp.Or(class, domain.MailboxAgent)
+	m, err := store.CreateMailbox(ctx, box)
 	check(t, err)
-	s := &scene{T: t, Store: store, objects: &claims{objects: map[string]domain.StoredObject{}}, ids: map[string]string{"mbx_dev": m.ID}, uploads: map[string]string{}, connID: c.ID}
+	s := &scene{T: t, Store: store, objects: &claims{objects: map[string]domain.StoredObject{}}, ids: map[string]string{"mbx_dev": m.ID}, uploads: map[string]string{}, connID: c.ID, out: &answers{}, now: time.Now()}
+	driver, dsn := "sqlite", "file:"+db+"?_pragma=busy_timeout(5000)"
+	if sqlstore.IsPostgres(db) {
+		driver, dsn = "pgx", db
+	}
+	s.raw, err = sql.Open(driver, dsn)
+	check(t, err)
+	t.Cleanup(func() { _ = s.raw.Close() })
+	if class == "" { // the database doesn't take that, unless it is told to
+		s.raw.SetMaxOpenConns(1)
+		if driver == "pgx" {
+			s.exec(`ALTER TABLE mailboxes DROP CONSTRAINT mailboxes_class_check, DROP CONSTRAINT mailboxes_check`)
+		} else {
+			s.exec(`PRAGMA ignore_check_constraints = ON`)
+		}
+		s.exec(`UPDATE mailboxes SET class = '' WHERE id = ?`, m.ID)
+	}
+	other, err := store.CreateMailbox(ctx, domain.Mailbox{Name: "Other", Class: domain.MailboxHuman})
+	check(t, err)
+	s.ids["mbx_other"] = other.ID
 	for id, i := range v.Drafts.Identities {
 		made, err := store.CreateSender(ctx, domain.SenderIdentity{DomainID: d.ID, Address: i.Address, DisplayName: i.DisplayName, ReplyToAddress: i.ReplyTo, MailboxID: m.ID, Enabled: true})
 		check(t, err)
 		s.ids[id] = made.ID
 	}
-	adapters := domain.ProviderRegistry{domain.AdapterResend: accepts{}}
+	adapters := domain.ProviderRegistry{domain.AdapterResend: s.out}
+	now, pages := func() time.Time { return s.now }, app.NewPager([]byte("synthetic"), time.Now)
 	s.mail = app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store}, auth, s.objects, adapters,
-		app.NewPager([]byte("synthetic"), time.Now), time.Now, func() {})
-	s.sender = app.NewDispatcher(store, auth, adapters, anySecret{}, s.objects, time.Now)
+		pages, now, func() {})
+	s.sender = app.NewDispatcher(store, auth, adapters, anySecret{}, s.objects, now)
+	s.sending = app.NewSendAuthorizations(app.SendAuthorizationStores{Mailboxes: store, Authorizations: store}, auth, pages, now)
 	return s
 }
 
-func (s *scene) do(id string, st step, auth fixedAuthority, callers map[string]domain.Caller) {
+func (s *scene) exec(query string, args ...any) {
+	s.Helper()
+	for _, a := range args { // the drivers differ in their placeholders
+		query = strings.Replace(query, "?", "'"+strings.ReplaceAll(fmt.Sprint(a), "'", "")+"'", 1)
+	}
+	_, err := s.raw.ExecContext(s.Context(), query)
+	check(s.T, err)
+}
+
+// authorized puts the authorizations of a scenario into the database, also those
+// that Uplink would never make.
+func (s *scene) authorized(c scenario) {
+	s.Helper()
+	var all []*uplinkv1.AgentSendAuthorization
+	for _, raw := range c.Authorizations {
+		id := read(s.T, raw, &uplinkv1.AgentSendAuthorization{}).Id
+		m := read(s.T, s.real(raw), &uplinkv1.AgentSendAuthorization{})
+		a, err := s.CreateSendAuthorization(s.Context(), domain.SendAuthorization{MailboxID: m.MailboxId, AgentID: m.AgentId, SenderIdentityID: m.SenderIdentityId, ReplyTo: m.ReplyToAddress,
+			Recipients: sendRecipients(m.Recipients), Limits: sendLimits(m.Limits), AuthorizedBy: fromActor(m.AuthorizedBy)}, func(domain.Mailbox, domain.SenderIdentity) error { return nil })
+		check(s.T, err)
+		s.exec(`UPDATE agent_send_authorizations SET state = 'REVOKED' WHERE id = ?`, a.ID) // for the next one
+		s.ids[id], m.Id = a.ID, a.ID
+		all = append(all, m)
+		hour, day, _ := domain.Windows(s.now)
+		for period, w := range map[string]struct {
+			start time.Time
+			used  string
+		}{"hour": {hour, c.Used.Hourly}, "day": {day, c.Used.Daily}} {
+			if w.used != "" {
+				s.exec(`INSERT INTO quota_usage (owner, period, starts_at, used) VALUES (?, ?, ?, ?)`, "authorization:"+a.ID, period, w.start.UnixMilli(), w.used)
+			}
+		}
+	}
+	for _, m := range all {
+		state := ""
+		if m.State != 0 {
+			state = enumName[string](m.State, prefixAuthorization)
+		}
+		s.exec(`UPDATE agent_send_authorizations SET state = ? WHERE id = ?`, state, m.Id)
+	}
+}
+
+func (s *scene) sameAuthorization(id string, a domain.SendAuthorization, raw []byte) {
+	s.Helper()
+	got, want := toAuthorization(a), read(s.T, raw, &uplinkv1.AgentSendAuthorization{})
+	s.learn(id, want.Id, got.Id)
+	want = read(s.T, s.real(raw), &uplinkv1.AgentSendAuthorization{})
+	if (got.RevokedAt == nil) != (want.RevokedAt == nil) || got.CreatedAt == nil || got.UpdatedAt == nil {
+		s.Errorf("%s: the times are %v", id, got)
+	}
+	for _, m := range []*uplinkv1.AgentSendAuthorization{got, want} {
+		m.CreatedAt, m.UpdatedAt, m.RevokedAt = nil, nil, nil
+	}
+	same(s.T, id, got, want)
+}
+
+// only returns the one submission of the scenario.
+func (s *scene) only(id string) domain.Submission {
+	s.Helper()
+	all, err := s.Submissions(s.Context(), s.ids["mbx_dev"], "", domain.Page{Limit: 9})
+	check(s.T, err)
+	if len(all) != 1 {
+		s.Fatalf("%s: %d submissions", id, len(all))
+	}
+	return all[0]
+}
+
+// due makes the outbox entry due, if there still is one.
+func (s *scene) due(id string) {
+	s.Helper()
+	if err := s.RetryOutbox(s.Context(), id, s.now.Add(-time.Second)); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		s.Fatal(err)
+	}
+}
+
+func (s *scene) do(id string, st step, auth *sceneAuthority, callers map[string]domain.Caller) {
 	s.Helper()
 	ctx, by, box, draft := s.Context(), callers[st.Caller], s.ids["mbx_dev"], s.ids["drf_1"]
 	attachment := s.ids[st.AttachmentID]
@@ -343,16 +509,92 @@ func (s *scene) do(id string, st step, auth fixedAuthority, callers map[string]d
 		d, err = s.Draft(ctx, box, draft)
 		have = true
 	case "revoke":
-		r := auth[by]
-		*map[string]*bool{"read": &r.Read, "draft": &r.Draft, "send": &r.Send, "approve": &r.Approve}[st.Right] = false
-	case "dispatch":
-		check(s.T, s.sender.Once(ctx))
-		var all []domain.Submission
-		all, err = s.Submissions(ctx, box, "", domain.Page{Limit: 9})
-		if len(all) != 1 {
-			s.Fatalf("%s: %d submissions", id, len(all))
+		if st.Right == "active" {
+			delete(auth.fixedAuthority, by)
+			break
 		}
-		s.sameSubmission(id, all[0], st.Submission)
+		r := auth.fixedAuthority[by]
+		*map[string]*bool{"read": &r.Read, "draft": &r.Draft, "send": &r.Send, "approve": &r.Approve, "authorize": &r.Authorize}[st.Right] = false
+	case "submit_authorized":
+		var m uplinkv1.SubmitAuthorizedDraftRequest
+		if err = readBody(post(request), &m); err == nil {
+			sub, err = s.mail.SubmitAuthorized(ctx, by, box, draft, authorizedSubmit(&m))
+		}
+		if err == nil {
+			if st.Submission != nil {
+				s.sameSubmission(id, sub, st.Submission)
+			}
+			d, err = s.Draft(ctx, box, draft)
+			have = st.Draft != nil
+		}
+	case "authorize", "update_authorization", "revoke_authorization":
+		var a domain.SendAuthorization
+		var made uplinkv1.CreateAgentSendAuthorizationRequest
+		var change uplinkv1.UpdateAgentSendAuthorizationRequest
+		var end uplinkv1.RevokeAgentSendAuthorizationRequest
+		one := s.ids["asa_1"]
+		switch st.Op {
+		case "authorize":
+			if err = readBody(post(request), &made); err == nil {
+				a, err = s.sending.Create(ctx, by, newAuthorization(box, &made))
+			}
+		case "update_authorization":
+			if err = readBody(post(request), &change); err == nil {
+				a, err = s.sending.Update(ctx, by, box, one, authorizationChange(&change))
+			}
+		default:
+			if err = readBody(post(request), &end); err == nil {
+				a, err = s.sending.Revoke(ctx, by, box, one, end.ExpectedRevision)
+			}
+		}
+		if err == nil {
+			s.sameAuthorization(id, a, st.Authorization)
+		}
+	case "usage":
+		want := read(s.T, s.real(st.Usage), &uplinkv1.AgentSendAuthorizationUsage{})
+		used, usageErr := s.SendAuthorizationUsage(ctx, want.AuthorizationId, s.now)
+		check(s.T, usageErr)
+		if used.Hour != want.GetHourlyUsed() || used.Day != want.GetDailyUsed() {
+			s.Errorf("%s: %+v, want %v", id, used, want)
+		}
+	case "dispatch":
+		before, calls := s.only(id), len(s.out.calls)
+		s.due(before.ID)
+		s.out.accepted, auth.stale = st.Accepted, st.DirectoryStale
+		err = s.sender.Once(ctx)
+		if auth.stale = false; st.Accepted == nil {
+			check(s.T, err)
+		}
+		err = nil
+		sub = s.only(id)
+		if before.State == domain.SubmissionReconciling && (len(s.out.calls) != calls || sub.Revision != before.Revision) {
+			s.Errorf("%s: %d more calls, and revision %d after %d", id, len(s.out.calls)-calls, sub.Revision, before.Revision)
+		}
+		if len(s.out.calls) > calls {
+			var open []string
+			for _, r := range before.Recipients {
+				if r.State == domain.RecipientQueued {
+					open = append(open, r.Address)
+				}
+			}
+			if !slices.Equal(s.out.calls[calls], open) {
+				s.Errorf("%s: sent to %v, but %v waited", id, s.out.calls[calls], open)
+			}
+		}
+		s.sameSubmission(id, sub, st.Submission)
+	case "reconcile":
+		s.out.later = domain.SubmitResult{ProviderMessageID: "synthetic", NotTaken: st.NotTaken, Recipients: map[string]domain.RecipientState{}}
+		for _, r := range s.only(id).Recipients {
+			if st.Accepted == nil || !slices.Contains(*st.Accepted, r.Address) {
+				s.out.later.Recipients[r.Address] = domain.RecipientQueued
+			}
+		}
+		var known bool
+		known, err = s.sender.Observe(ctx, domain.ProviderConnection{ID: s.connID, Adapter: domain.AdapterResend}, domain.DeliveryEvent{ProviderMessageID: "synthetic", IdempotencyKey: s.out.key})
+		if !known {
+			s.Errorf("%s: the event is of nothing", id)
+		}
+		s.sameSubmission(id, s.only(id), st.Submission)
 	default:
 		s.Fatalf("%s: op %s", id, st.Op)
 	}
@@ -370,12 +612,28 @@ func TestDraftScenarios(t *testing.T) {
 	for _, c := range v.Drafts.Scenarios {
 		t.Run(c.ID, func(t *testing.T) {
 			dbtest.Each(t, func(t *testing.T, db string) {
-				auth, callers := fixedAuthority{}, map[string]domain.Caller{}
+				auth, callers := &sceneAuthority{fixedAuthority: fixedAuthority{}}, map[string]domain.Caller{}
 				for name, who := range v.Drafts.Callers {
 					callers[name] = domain.Caller(fromActor(read(t, who.Actor, &commonv1.ActorRef{})))
-					auth[callers[name]] = &domain.Rights{Read: who.Read, Draft: who.Draft, Send: who.Send, Approve: who.Approve}
+					// An agent has the same rights by any name: all that it was ever given.
+					r := auth.fixedAuthority[callers[name]]
+					if r == nil {
+						r = &domain.Rights{}
+						auth.fixedAuthority[callers[name]] = r
+					}
+					all := c.Mailbox != nil
+					r.Read, r.Draft = r.Read || who.Read, r.Draft || who.Draft
+					if callers[name].Kind == domain.KindUser || all {
+						r.Send, r.Approve, r.Authorize = r.Send || who.Send, r.Approve || who.Approve, r.Authorize || who.Authorize
+					}
 				}
-				s := newScene(t, db, v, auth)
+				box := domain.Mailbox{Name: "Dev", Class: domain.MailboxHuman}
+				var authority app.AgentAuthority = auth.fixedAuthority
+				if c.Mailbox != nil {
+					authority, box = auth, fromMailbox(read(t, c.Mailbox, &uplinkv1.Mailbox{}))
+				}
+				s := newScene(t, db, v, authority, box)
+				s.authorized(c)
 				answered, err := s.Deliver(t.Context(), domain.MessageContent{Subject: "Plans"}, []domain.Delivery{{MailboxID: s.ids["mbx_dev"], Direction: domain.Inbound, Folder: domain.FolderInbox}})
 				check(t, err)
 				s.ids["dlv_1"] = answered[0].ID
@@ -400,8 +658,34 @@ func TestDraftScenarios(t *testing.T) {
 			})
 		})
 	}
-	if len(v.Drafts.Scenarios) < 19 {
+	if len(v.Drafts.Scenarios) < 52 {
 		t.Error("scenarios are missing")
+	}
+}
+
+func TestSendChoices(t *testing.T) {
+	v := loadMail(t)
+	for _, c := range v.SendChoices {
+		var m uplinkv1.CreateAgentSendAuthorizationRequest
+		err := readBody(post(c.Body), &m)
+		a := newAuthorization("mbx_dev", &m)
+		if err == nil {
+			err = a.Validate()
+		}
+		if (err == nil) != c.Valid || err != nil && code(err) != "invalid_request" {
+			t.Errorf("%s: %v", c.ID, err)
+		}
+		if c.Canonical == nil {
+			continue
+		}
+		var want map[string]any
+		check(t, json.Unmarshal(c.Canonical, &want))
+		if fmt.Sprint(want["reply_to_address"]) != a.ReplyTo || fmt.Sprint(want["allowed_addresses"]) != fmt.Sprint(a.Recipients.Allowed) {
+			t.Errorf("%s: %+v, want %v", c.ID, a, want)
+		}
+	}
+	if len(v.SendChoices) < 40 {
+		t.Error("choices are missing")
 	}
 }
 
@@ -414,7 +698,7 @@ func TestSubmitAnswers(t *testing.T) {
 	t.Parallel()
 	dbtest.Each(t, func(t *testing.T, db string) {
 		by := domain.Caller{Kind: domain.KindUser, ID: "sub_ann", Issuer: "https://id.example.com"}
-		s := newScene(t, db, loadMail(t), fixedAuthority{by: {Read: true, Draft: true, Send: true}})
+		s := newScene(t, db, loadMail(t), fixedAuthority{by: {Read: true, Draft: true, Send: true}}, domain.Mailbox{Name: "Dev", Class: domain.MailboxHuman})
 		d, err := s.mail.CreateDraft(t.Context(), by, s.ids["mbx_dev"], domain.DraftContent{SenderIdentityID: s.ids["snd_1"], To: []domain.EmailAddress{{Address: "kim@example.org"}}})
 		check(t, err)
 		h := (&API{Mail: s.mail, Tokens: fixedToken{by}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
@@ -447,7 +731,7 @@ func TestDeliveryRoutes(t *testing.T) {
 	dbtest.Each(t, func(t *testing.T, db string) {
 		by := domain.Caller{Kind: domain.KindUser, ID: "sub_ann"}
 		auth := fixedAuthority{by: {Read: true}}
-		s := newScene(t, db, loadMail(t), auth)
+		s := newScene(t, db, loadMail(t), auth, domain.Mailbox{Name: "Dev", Class: domain.MailboxHuman})
 		check(t, s.ExpectObject(t.Context(), "objects/a", time.Now().Add(time.Hour)))
 		made, err := s.Deliver(t.Context(), domain.MessageContent{Subject: "Plans", BodyText: "Hello", SPF: "softfail",
 			Attachments: []domain.StoredObject{{ObjectKey: "objects/a", Filename: "a.txt", MediaType: "text/plain", SizeBytes: 1, SHA256: strings.Repeat("a", 64)}}},
@@ -457,36 +741,76 @@ func TestDeliveryRoutes(t *testing.T) {
 		one := path + "/" + made[0].ID
 		link := one + "/attachments/" + made[0].Attachments[0].ID + "/download-link"
 		h := (&API{Mail: s.mail, Tokens: fixedToken{by}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
-		call := func(want int, method, path, body string, has ...string) {
-			t.Helper()
-			r := httptest.NewRequest(method, path, strings.NewReader(body))
-			r.Header.Set("Authorization", "Bearer x")
-			if body != "" {
-				r.Header.Set("Content-Type", "application/json")
-			}
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, r)
-			if w.Code != want || w.Header().Get("Cache-Control") != "private, no-store" {
-				t.Errorf("%s %s %s: %d %s, want %d", method, path, body, w.Code, w.Body, want)
-			}
-			for _, part := range has {
-				if !strings.Contains(w.Body.String(), part) {
-					t.Errorf("%s %s: %s isn't in %s", method, path, part, w.Body)
-				}
-			}
-		}
-		call(200, "GET", path+"?q=plans&folder=DELIVERY_FOLDER_INBOX&unread_only=true", "", made[0].ID)
-		call(200, "GET", one, "", "MAIL_AUTH_RESULT_SOFT_FAIL")
-		call(200, "PATCH", one, `{"expected_revision":"1","is_read":true,"folder":"DELIVERY_FOLDER_ARCHIVE","add_labels":["later"]}`, `"later"`, "DELIVERY_FOLDER_ARCHIVE")
-		call(409, "PATCH", one, `{"expected_revision":"1","is_read":false}`, "revision_conflict")
-		call(400, "PATCH", one, `{"expected_revision":"2","folder":"DELIVERY_FOLDER_SENT"}`, "invalid_request")
-		call(400, "PATCH", one, `{"expected_revision":"2","folder":"DELIVERY_FOLDER_UNSPECIFIED"}`, "invalid_request")
-		call(400, "PATCH", one, `{"expected_revision":"2","subject":"Other"}`, "invalid_request")
-		call(400, "GET", path+"?mailbox=x", "", "invalid_request")
-		call(200, "POST", link, "", "https://objects.example/objects/a", "expires_at")
+		call(t, h, 200, "GET", path+"?q=plans&folder=DELIVERY_FOLDER_INBOX&unread_only=true", "", made[0].ID)
+		call(t, h, 200, "GET", one, "", "MAIL_AUTH_RESULT_SOFT_FAIL")
+		call(t, h, 200, "PATCH", one, `{"expected_revision":"1","is_read":true,"folder":"DELIVERY_FOLDER_ARCHIVE","add_labels":["later"]}`, `"later"`, "DELIVERY_FOLDER_ARCHIVE")
+		call(t, h, 409, "PATCH", one, `{"expected_revision":"1","is_read":false}`, "revision_conflict")
+		call(t, h, 400, "PATCH", one, `{"expected_revision":"2","folder":"DELIVERY_FOLDER_SENT"}`, "invalid_request")
+		call(t, h, 400, "PATCH", one, `{"expected_revision":"2","folder":"DELIVERY_FOLDER_UNSPECIFIED"}`, "invalid_request")
+		call(t, h, 400, "PATCH", one, `{"expected_revision":"2","subject":"Other"}`, "invalid_request")
+		call(t, h, 400, "GET", path+"?mailbox=x", "", "invalid_request")
+		call(t, h, 200, "POST", link, "", "https://objects.example/objects/a", "expires_at")
 		auth[by].Read = false
-		call(404, "POST", link, "", "not_found")
-		call(404, "PATCH", one, `{"expected_revision":"2","is_read":false}`, "not_found")
+		call(t, h, 404, "POST", link, "", "not_found")
+		call(t, h, 404, "PATCH", one, `{"expected_revision":"2","is_read":false}`, "not_found")
+	})
+}
+
+// call asks a handler as one caller does, and checks the answer.
+func call(t *testing.T, h http.Handler, want int, method, path, body string, has ...string) {
+	t.Helper()
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer x")
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != want || w.Header().Get("Cache-Control") != "private, no-store" {
+		t.Errorf("%s %s %s: %d %s, want %d", method, path, body, w.Code, w.Body, want)
+	}
+	for _, part := range has {
+		if !strings.Contains(strings.ReplaceAll(w.Body.String(), " ", ""), part) {
+			t.Errorf("%s %s: %s isn't in %s", method, path, part, w.Body)
+		}
+	}
+}
+
+func TestSendAuthorizationRoutes(t *testing.T) {
+	t.Parallel()
+	dbtest.Each(t, func(t *testing.T, db string) {
+		by, agent := domain.Caller{Kind: domain.KindUser, ID: "sub_ann"}, domain.Caller{Kind: domain.KindAgent, ID: "agt_dev"}
+		auth := &sceneAuthority{fixedAuthority: fixedAuthority{by: {Read: true, Authorize: true}, agent: {Read: true, Draft: true}}}
+		s := newScene(t, db, loadMail(t), auth, domain.Mailbox{Name: "Dev", Class: domain.MailboxAgent, AssignedAgentID: agent.ID})
+		person := (&API{Mail: s.mail, Sending: s.sending, Tokens: fixedToken{by}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
+		robot := (&API{Mail: s.mail, Sending: s.sending, Tokens: fixedToken{agent}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
+		path := "/v1/mailboxes/" + s.ids["mbx_dev"] + "/send-authorizations"
+		choice := `"reply_to_address":"help@example.com","recipients":{"mode":"AGENT_SEND_RECIPIENT_MODE_ANY"},"limits":`
+		body := `{"agent_id":"agt_dev","sender_identity_id":"` + s.ids["snd_1"] + `",` + choice + `{"mode":"AGENT_SEND_LIMIT_MODE_LIMITED","hourly_recipient_limit":"5"}}`
+		call(t, robot, 403, "POST", path, body, "permission_denied")
+		call(t, person, 201, "POST", path, body, `"revision":"1"`)
+		call(t, person, 409, "POST", path, body)
+		all, err := s.SendAuthorizations(t.Context(), domain.SendAuthorizationFilter{MailboxID: s.ids["mbx_dev"]}, domain.Page{Limit: 9})
+		check(t, err)
+		if len(all) != 1 {
+			t.Fatalf("%d authorizations", len(all))
+		}
+		one := path + "/" + all[0].ID
+		for _, h := range []http.Handler{person, robot} {
+			call(t, h, 200, "GET", path+"?state=AGENT_SEND_AUTHORIZATION_STATE_ACTIVE&page_size=5", "", all[0].ID)
+			call(t, h, 200, "GET", one, "", all[0].ID)
+			call(t, h, 200, "GET", one+"/usage", "", `"hourly_used":"0"`)
+			call(t, h, 400, "GET", path+"?mode=x", "", "invalid_request")
+			call(t, h, 404, "GET", path+"/asa_none", "", "not_found")
+		}
+		call(t, robot, 403, "PUT", one, `{"expected_revision":"1",`+choice+`{"mode":"AGENT_SEND_LIMIT_MODE_UNLIMITED"}}`, "permission_denied")
+		call(t, person, 200, "PUT", one, `{"expected_revision":"1",`+choice+`{"mode":"AGENT_SEND_LIMIT_MODE_UNLIMITED"}}`, `"revision":"2"`)
+		call(t, person, 409, "PUT", one, `{"expected_revision":"1",`+choice+`{"mode":"AGENT_SEND_LIMIT_MODE_UNLIMITED"}}`, "revision_conflict")
+		call(t, robot, 403, "POST", one+"/revoke", `{"expected_revision":"2"}`, "permission_denied")
+		call(t, person, 200, "POST", one+"/revoke", `{"expected_revision":"2"}`, "REVOKED")
+		call(t, robot, 404, "GET", one, "", "not_found")
+		call(t, robot, 404, "POST", "/v1/mailboxes/"+s.ids["mbx_dev"]+"/drafts/drf_none/submit-authorized",
+			`{"expected_revision":"1","expected_snapshot_hash":"`+strings.Repeat("a", 64)+`","authorization_id":"`+all[0].ID+`","expected_authorization_revision":"2","idempotency_key":"key"}`, "not_found")
 	})
 }
 
@@ -653,7 +977,7 @@ func TestIsolation(t *testing.T) {
 	dbtest.Each(t, func(t *testing.T, db string) {
 		ctx := t.Context()
 		by := domain.Caller{Kind: domain.KindUser, ID: "sub_ann"}
-		s := newScene(t, db, v, fixedAuthority{by: {Read: true, Draft: true}})
+		s := newScene(t, db, v, fixedAuthority{by: {Read: true, Draft: true}}, domain.Mailbox{Name: "Dev", Class: domain.MailboxHuman})
 		for _, c := range v.Isolation {
 			var to []domain.Delivery
 			var content domain.MessageContent

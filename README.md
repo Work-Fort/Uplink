@@ -136,11 +136,18 @@ quarantine and can be reprocessed.
 The contract is `workfort.uplink.v1` in
 [Work-Fort/Proto](https://github.com/Work-Fort/Proto): connections, domains,
 sender identities, suppressions, mailboxes, deliveries, drafts, submissions,
-quarantine, events (also as a WebSocket at `/v1/events/stream`) and the webhooks of
-providers under `/v1/`.
+send authorizations, quarantine, events (also as a WebSocket at
+`/v1/events/stream`) and the webhooks of providers under `/v1/`.
 `GET /v1/storage/usage` is `workfort.common.v1`. Permissions are
 `workfort.policy.v1` at `/v1/policy/shared`, and `GET /ui/health` is the
 service's manifest.
+
+An agent only drafts, and a person sends what it wrote, unless somebody with
+`uplink:mailbox:authorize_send` authorizes it at
+`/v1/mailboxes/{mailbox_id}/send-authorizations`. That is for one agent, its own
+mailbox and one sender, to any recipient or to a list of exact addresses, with
+limits or without. The agent then submits with `submit-authorized`. Revoking or
+changing the authorization stops what no provider was asked to send yet.
 
 ## Develop
 

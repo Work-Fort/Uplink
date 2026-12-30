@@ -36,10 +36,12 @@ const (
 type API struct {
 	Health *app.Health
 	// Tokens is nil when no bearer token is accepted.
-	Tokens  domain.TokenVerifier
-	Admin   *app.Admin
-	Policy  *app.Policy
-	Mail    *app.Mail
+	Tokens domain.TokenVerifier
+	Admin  *app.Admin
+	Policy *app.Policy
+	Mail   *app.Mail
+	// Sending is what agents may send without a review.
+	Sending *app.SendAuthorizations
 	Inbound *app.Inbound
 	Events  *app.Events
 	Storage *app.Storage
@@ -88,6 +90,7 @@ func (a *API) Server(addr string, cert func(*http.Request) (domain.Caller, error
 	s.adminRoutes()
 	s.policyRoutes()
 	s.mailRoutes()
+	s.authorizationRoutes()
 	s.eventRoutes()
 	s.storageRoutes()
 	s.webhookRoutes()
@@ -222,9 +225,12 @@ var refusals = []struct {
 	{domain.ErrInvalid, http.StatusBadRequest, "invalid_request"},
 	{domain.ErrSensitiveDowngrade, http.StatusForbidden, "sensitive_downgrade"},
 	{domain.ErrPermissionDenied, http.StatusForbidden, "permission_denied"},
+	{domain.ErrAuthorizationRequired, http.StatusForbidden, "authorization_required"},
+	{domain.ErrOutsideAuthorization, http.StatusForbidden, "outside_authorization"},
 	{domain.ErrNotFound, http.StatusNotFound, "not_found"},
 	{domain.ErrRevisionConflict, http.StatusConflict, "revision_conflict"},
 	{domain.ErrSnapshotConflict, http.StatusConflict, "snapshot_conflict"},
+	{domain.ErrAuthorizationConflict, http.StatusConflict, "authorization_conflict"},
 	{domain.ErrStateConflict, http.StatusConflict, "state_conflict"},
 	{domain.ErrIdempotencyConflict, http.StatusConflict, "idempotency_conflict"},
 	{domain.ErrAddressInUse, http.StatusConflict, "address_in_use"},

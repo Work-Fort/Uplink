@@ -520,9 +520,14 @@ func (s *Store) FinalizeUpload(ctx context.Context, draftID, attachmentID, objec
 
 func scanSubmission(scan scan) (s domain.Submission, err error) {
 	var approved domain.Actor
+	var under domain.SendProvenance
 	var retry, created, updated, first int64
 	err = scan(&s.ID, &s.MailboxID, &s.DraftID, &s.SenderIdentityID, &s.ConnectionID, &s.SubmittedBy.Kind, &s.SubmittedBy.ID, &s.SubmittedBy.Issuer,
-		&approved.Kind, &approved.ID, &approved.Issuer, &s.SnapshotHash, &s.State, &s.FailureReason, &retry, &s.DeliveryID, &s.Revision, &created, &updated, &first, &s.ProviderMessageID)
+		&approved.Kind, &approved.ID, &approved.Issuer, &s.SnapshotHash, &s.State, &s.FailureReason, &retry, &s.DeliveryID, &s.Revision, &created, &updated, &first, &s.ProviderMessageID,
+		&s.Called, &under.AuthorizationID, &under.Revision, &under.AuthorizedBy.Kind, &under.AuthorizedBy.ID, &under.AuthorizedBy.Issuer)
+	if under.AuthorizationID != "" {
+		s.Authorization = &under
+	}
 	if approved.ID != "" {
 		s.ApprovedBy = &approved
 	}
@@ -532,7 +537,8 @@ func scanSubmission(scan scan) (s domain.Submission, err error) {
 
 func (q querier) submissions(ctx context.Context, where string, args ...any) ([]domain.Submission, error) {
 	out, err := all(ctx, q, scanSubmission, `SELECT id, mailbox_id, draft_id, sender_identity_id, connection_id, submitted_kind, submitted_id, submitted_issuer,
-		approved_kind, approved_id, approved_issuer, snapshot_hash, state, failure_reason, retry_after, delivery_id, revision, created_at, updated_at, first_attempt_at, provider_message_id FROM submissions `+where, args...)
+		approved_kind, approved_id, approved_issuer, snapshot_hash, state, failure_reason, retry_after, delivery_id, revision, created_at, updated_at, first_attempt_at, provider_message_id,
+		called, authorization_id, authorization_revision, authorized_kind, authorized_id, authorized_issuer FROM submissions `+where, args...)
 	for i := range out {
 		if err == nil {
 			out[i].Recipients, err = all(ctx, q, func(scan scan) (r domain.Recipient, err error) {
@@ -646,13 +652,17 @@ func (s *Store) Submit(ctx context.Context, r domain.SubmitRequest, t time.Time,
 		if err != nil {
 			return err
 		}
+		if state.Authorization, state.AuthorizationUsage, err = q.sendingUnder(ctx, r.AuthorizationID, t); err != nil {
+			return err
+		}
 		sub, err := next(state)
 		if err != nil {
 			return err
 		}
-		n := len(sub.Recipients)
-		if err := errors.Join(q.reserve(ctx, mailboxOwner+sub.MailboxID, n, t), q.reserve(ctx, connectionOwner+sub.ConnectionID, n, t)); err != nil {
-			return err
+		for _, owner := range quotaOwners(sub) {
+			if err := q.reserve(ctx, owner, len(sub.Recipients), t); err != nil {
+				return err
+			}
 		}
 		if err := q.exec(ctx, `UPDATE drafts SET frozen_address = ?, frozen_name = ?, frozen_reply_to = ? WHERE id = ?`, d.From.Address, d.From.DisplayName, d.SenderReplyTo, d.ID); err != nil {
 			return err
@@ -667,10 +677,16 @@ func (s *Store) Submit(ctx context.Context, r domain.SubmitRequest, t time.Time,
 		if sub.ApprovedBy != nil {
 			approved = *sub.ApprovedBy
 		}
+		var under domain.SendProvenance
+		if sub.Authorization != nil {
+			under = *sub.Authorization
+		}
 		if err := q.exec(ctx, `INSERT INTO submissions (id, mailbox_id, draft_id, sender_identity_id, connection_id, submitted_kind, submitted_id, submitted_issuer, approved_kind, approved_id, approved_issuer,
-			snapshot_hash, state, failure_reason, retry_after, delivery_id, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 1, ?, ?)`,
+			snapshot_hash, state, failure_reason, retry_after, delivery_id, revision, created_at, updated_at,
+			authorization_id, authorization_revision, authorized_kind, authorized_id, authorized_issuer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 1, ?, ?, ?, ?, ?, ?, ?)`,
 			id, sub.MailboxID, sub.DraftID, sub.SenderIdentityID, sub.ConnectionID, by.Kind, by.ID, by.Issuer, approved.Kind, approved.ID, approved.Issuer,
-			sub.SnapshotHash, domain.SubmissionQueued, ms(t), ms(t)); err != nil {
+			sub.SnapshotHash, domain.SubmissionQueued, ms(t), ms(t),
+			under.AuthorizationID, under.Revision, under.AuthorizedBy.Kind, under.AuthorizedBy.ID, under.AuthorizedBy.Issuer); err != nil {
 			return err
 		}
 		for i, r := range sub.Recipients {
@@ -710,6 +726,11 @@ func (s *Store) Dispatch(ctx context.Context, id string, t time.Time) (out domai
 		return out, err
 	}
 	out.Submission = sub
+	if under := sub.Authorization; under != nil {
+		if out.Authorization, out.AuthorizationUsage, err = q.sendingUnder(ctx, under.AuthorizationID, t); err != nil {
+			return out, err
+		}
+	}
 	if d.InReplyTo != "" {
 		err = q.row(ctx, `SELECT d.thread_key, c.message_id FROM deliveries d JOIN message_contents c ON c.id = d.content_id WHERE d.id = ? AND d.mailbox_id = ?`,
 			d.InReplyTo, d.MailboxID).Scan(&out.ThreadKey, &out.InReplyTo)
@@ -721,27 +742,34 @@ func (s *Store) Dispatch(ctx context.Context, id string, t time.Time) (out domai
 }
 
 // AcceptSubmission implements domain.SubmissionStore.
-func (s *Store) AcceptSubmission(ctx context.Context, id string, c domain.MessageContent, to domain.Delivery, next func(domain.Submission) (domain.Submission, error)) (out domain.Submission, err error) {
+func (s *Store) AcceptSubmission(ctx context.Context, id string, c domain.MessageContent, to domain.Delivery, retry time.Time, next func(domain.Submission) (domain.Submission, error)) (out domain.Submission, err error) {
 	err = s.tx(ctx, func(q querier) error {
 		waiting, err := q.submission(ctx, id)
 		if err != nil {
 			return err
 		}
-		if waiting.State != domain.SubmissionDispatching && waiting.State != domain.SubmissionReconciling {
+		if !waiting.Unanswered() || waiting.State != domain.SubmissionDispatching && waiting.State != domain.SubmissionReconciling {
 			return domain.ErrStateConflict // another worker was faster
 		}
-		if err := q.exec(ctx, `DELETE FROM outbox WHERE submission_id = ?`, id); err != nil {
-			return err
-		}
-		copies, err := q.deliver(ctx, c, []domain.Delivery{to})
+		out, err = q.updateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
+			after, err := next(s)
+			if err != nil || after.DeliveryID != "" || !after.Begun() {
+				return after, err
+			}
+			copies, err := q.deliver(ctx, c, []domain.Delivery{to})
+			if err == nil {
+				after.DeliveryID = copies[0].ID
+			}
+			return after, err
+		})
 		if err != nil {
 			return err
 		}
-		out, err = q.updateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
-			s.DeliveryID = copies[0].ID
-			return next(s)
-		})
-		return err
+		if !out.Waiting() {
+			return q.exec(ctx, `DELETE FROM outbox WHERE submission_id = ?`, id)
+		}
+		return q.exec(ctx, `INSERT INTO outbox (submission_id, attempts, not_before, leased_until) VALUES (?, 0, ?, 0)
+			ON CONFLICT (submission_id) DO UPDATE SET not_before = excluded.not_before, leased_until = 0`, id, ms(retry))
 	})
 	return out, err
 }
@@ -800,9 +828,24 @@ func (q querier) updateSubmission(ctx context.Context, id string, next func(doma
 	if err != nil || out.Revision == before.Revision {
 		return out, err
 	}
+	if out.Authorization != nil && out.Unanswered() && !before.Unanswered() {
+		// It is about to be sent. A revocation is either before this or after it.
+		if under, _, err := q.sendingUnder(ctx, out.Authorization.AuthorizationID, out.CreatedAt); err != nil {
+			return out, err
+		} else if !out.Holds(under) {
+			return out, domain.ErrAuthorizationRequired
+		}
+	}
+	if out.State == domain.SubmissionRevoked && before.State != domain.SubmissionRevoked {
+		for _, owner := range quotaOwners(before) {
+			if err := q.release(ctx, owner, len(before.Recipients), before.CreatedAt); err != nil {
+				return out, err
+			}
+		}
+	}
 	out.UpdatedAt = now()
-	if err := q.exec(ctx, `UPDATE submissions SET state = ?, failure_reason = ?, retry_after = ?, delivery_id = ?, revision = ?, updated_at = ?, first_attempt_at = ?, provider_message_id = ? WHERE id = ?`,
-		out.State, out.FailureReason, ms(out.RetryAfter), out.DeliveryID, out.Revision, ms(out.UpdatedAt), ms(out.FirstAttemptAt), out.ProviderMessageID, id); err != nil {
+	if err := q.exec(ctx, `UPDATE submissions SET state = ?, failure_reason = ?, retry_after = ?, delivery_id = ?, revision = ?, updated_at = ?, first_attempt_at = ?, provider_message_id = ?, called = ? WHERE id = ?`,
+		out.State, out.FailureReason, ms(out.RetryAfter), out.DeliveryID, out.Revision, ms(out.UpdatedAt), ms(out.FirstAttemptAt), out.ProviderMessageID, out.Called, id); err != nil {
 		return out, err
 	}
 	for _, r := range out.Recipients {

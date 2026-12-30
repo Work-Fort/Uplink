@@ -124,15 +124,38 @@ type DraftStore interface {
 	FinalizeUpload(ctx context.Context, draftID, attachmentID, objectKey, objectVersion string, now time.Time) (Draft, error)
 }
 
+// SendAuthorizationStore keeps what agents may send without a review.
+type SendAuthorizationStore interface {
+	// CreateSendAuthorization fails with ErrStateConflict when the sender has an
+	// ACTIVE one. check gets the mailbox and the sender, which is empty when there
+	// is none.
+	CreateSendAuthorization(ctx context.Context, a SendAuthorization, check func(Mailbox, SenderIdentity) error) (SendAuthorization, error)
+	SendAuthorization(ctx context.Context, mailboxID, id string) (SendAuthorization, error)
+	// SendAuthorizations are the newest first.
+	SendAuthorizations(ctx context.Context, f SendAuthorizationFilter, p Page) ([]SendAuthorization, error)
+	UpdateSendAuthorization(ctx context.Context, mailboxID, id string, next func(SendAuthorization) (SendAuthorization, error)) (SendAuthorization, error)
+	SendAuthorizationUsage(ctx context.Context, id string, now time.Time) (Usage, error)
+}
+
+// SendAuthorizationFilter picks authorizations of one mailbox.
+type SendAuthorizationFilter struct {
+	MailboxID string
+	State     AuthorizationState // "" for all
+	AgentID   string             // "" for all
+}
+
 // SubmissionStore queues drafts and keeps what became of them.
 type SubmissionStore interface {
-	// Submit makes the draft SUBMITTED, reserves its recipients in the quotas and
+	// Submit makes the draft SUBMITTED, reserves its recipients in all quotas and
 	// adds an outbox entry: all or nothing. next checks the state and returns the
 	// submission. A repeat with the same key and hash returns the recorded one.
 	Submit(ctx context.Context, r SubmitRequest, now time.Time, next func(SubmitState) (Submission, error)) (Submission, error)
 	Submission(ctx context.Context, mailboxID, id string) (Submission, error)
 	// Submissions are the newest first. state "" is all.
 	Submissions(ctx context.Context, mailboxID string, state SubmissionState, p Page) ([]Submission, error)
+	// UpdateSubmission gives the reserved recipients back when the submission becomes
+	// REVOKED_BEFORE_DISPATCH. It fails with ErrAuthorizationRequired when next calls
+	// the provider for an agent whose authorization doesn't hold any more.
 	UpdateSubmission(ctx context.Context, id string, next func(Submission) (Submission, error)) (Submission, error)
 	// SubmissionOf finds the submission of a provider's message.
 	SubmissionOf(ctx context.Context, connectionID, providerMessageID string) (Submission, error)
@@ -140,10 +163,11 @@ type SubmissionStore interface {
 	ClaimOutbox(ctx context.Context, now, until time.Time, limit int) ([]OutboxEntry, error)
 	// Dispatch returns a queued submission with all that it is checked against.
 	Dispatch(ctx context.Context, id string, now time.Time) (DispatchState, error)
-	// AcceptSubmission updates the submission, puts the copy into its mailbox and
-	// finishes the outbox entry, if there still is one: all or nothing. It fails
-	// with ErrStateConflict when the submission doesn't wait for an answer.
-	AcceptSubmission(ctx context.Context, id string, copied MessageContent, to Delivery, next func(Submission) (Submission, error)) (Submission, error)
+	// AcceptSubmission updates the submission, puts a copy into its mailbox when the
+	// provider first took it for someone, and finishes the outbox entry or, while a
+	// recipient waits, makes it due at retry: all or nothing. It fails with
+	// ErrStateConflict when the submission doesn't wait for an answer.
+	AcceptSubmission(ctx context.Context, id string, copied MessageContent, to Delivery, retry time.Time, next func(Submission) (Submission, error)) (Submission, error)
 	// RetryOutbox gives an entry back; FinishOutbox removes it.
 	RetryOutbox(ctx context.Context, submissionID string, notBefore time.Time) error
 	FinishOutbox(ctx context.Context, submissionID string) error

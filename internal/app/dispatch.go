@@ -94,41 +94,54 @@ func (d *Dispatcher) one(ctx context.Context, e domain.OutboxEntry) error {
 	if err != nil {
 		return err
 	}
-	switch s.Submission.State {
+	switch sub := s.Submission; sub.State {
 	case domain.SubmissionQueued:
 		return d.send(ctx, e, s, now)
 	case domain.SubmissionDispatching, domain.SubmissionReconciling:
+		switch {
+		case !sub.Unanswered(): // the provider surely doesn't have it for those who wait
+			return d.send(ctx, e, s, now)
+		case sub.Authorization != nil || sub.Begun():
+			return d.ask(ctx, e, s, now)
+		}
 		return d.reconcile(ctx, e, s, now)
 	}
 	return d.submissions.FinishOutbox(ctx, e.SubmissionID)
 }
 
-// revoked says whether a right of those who sent it is gone. It is ErrUnavailable
-// while that can't be known.
-func (d *Dispatcher) revoked(ctx context.Context, s domain.DispatchState) (bool, error) {
+// revoked says which right to send it is gone, or "". It is ErrUnavailable while
+// that can't be known.
+func (d *Dispatcher) revoked(ctx context.Context, s domain.DispatchState) (domain.FailureReason, error) {
+	may := s.Draft.MaySubmit
+	if s.Submission.Authorization != nil {
+		may = s.Draft.MaySend
+	}
 	actors := []domain.Actor{s.Submission.SubmittedBy}
 	if s.Submission.ApprovedBy != nil {
 		actors = append(actors, *s.Submission.ApprovedBy)
-	} else if s.Draft.NeedsApproval() {
-		return true, nil
+	} else if s.Draft.NeedsApproval() && s.Submission.Authorization == nil {
+		return domain.FailureRevoked, nil
 	}
 	for _, a := range actors {
 		by := domain.Caller(a)
 		r, stale, err := d.auth.Rights(ctx, by, &s.Mailbox)
 		if err != nil {
-			return false, err
+			return "", err
 		}
-		if s.Draft.MaySubmit(by, r) != nil {
+		if may(by, r) != nil {
 			if stale {
-				return false, domain.ErrUnavailable
+				return "", domain.ErrUnavailable
 			}
-			return true, nil
+			return domain.FailureRevoked, nil
 		}
 	}
-	return false, nil
+	if s.Submission.Authorization != nil && !s.Submission.Holds(s.Authorization) {
+		return domain.FailureUnauthorized, nil
+	}
+	return "", nil
 }
 
-// fail ends a submission of which the provider has nothing.
+// fail ends a submission for those of whom the provider has nothing.
 func (d *Dispatcher) fail(ctx context.Context, id string, why domain.FailureReason, now time.Time) error {
 	_, err := d.submissions.UpdateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
 		s.Fail(why, now)
@@ -140,7 +153,8 @@ func (d *Dispatcher) fail(ctx context.Context, id string, why domain.FailureReas
 	return d.submissions.FinishOutbox(ctx, id)
 }
 
-// wait puts a submission of which the provider has nothing back into the queue.
+// wait puts a submission back into the queue, for those of whom the provider has
+// nothing.
 func (d *Dispatcher) wait(ctx context.Context, s domain.Submission, why domain.FailureReason, until, now time.Time) error {
 	if now.Sub(s.CreatedAt) > maxWait || until.Sub(s.CreatedAt) > maxWait+retryMax {
 		if why == "" {
@@ -150,6 +164,9 @@ func (d *Dispatcher) wait(ctx context.Context, s domain.Submission, why domain.F
 	}
 	_, err := d.submissions.UpdateSubmission(ctx, s.ID, func(s domain.Submission) (domain.Submission, error) {
 		s.State, s.FailureReason, s.RetryAfter, s.FirstAttemptAt = domain.SubmissionQueued, why, until, time.Time{}
+		if s.Begun() {
+			s.State = domain.SubmissionDispatching
+		}
 		s.Revision++
 		return s, nil
 	})
@@ -159,16 +176,19 @@ func (d *Dispatcher) wait(ctx context.Context, s domain.Submission, why domain.F
 	return d.submissions.RetryOutbox(ctx, s.ID, until)
 }
 
-// send checks everything again and calls the provider for the first time.
+// send checks everything again and calls the provider for those that it surely
+// doesn't have.
 func (d *Dispatcher) send(ctx context.Context, e domain.OutboxEntry, s domain.DispatchState, now time.Time) error {
 	id := s.Submission.ID
 	revoked, err := d.revoked(ctx, s)
-	if err != nil {
-		// Without an answer from the directory nothing is sent, and nothing is lost.
-		return errors.Join(ignore(err, domain.ErrUnavailable), d.wait(ctx, s.Submission, "", now.Add(backoff(e.Attempts)), now))
+	if errors.Is(err, domain.ErrUnavailable) {
+		// Without an answer from the directory nothing is sent, and nothing changes.
+		return d.submissions.RetryOutbox(ctx, id, now.Add(backoff(e.Attempts)))
+	} else if err != nil {
+		return errors.Join(err, d.wait(ctx, s.Submission, "", now.Add(backoff(e.Attempts)), now))
 	}
-	if revoked {
-		return d.fail(ctx, id, domain.FailureRevoked, now)
+	if revoked != "" {
+		return d.fail(ctx, id, revoked, now)
 	}
 	if why := s.Failure(); why != "" {
 		return d.fail(ctx, id, why, now)
@@ -189,11 +209,12 @@ func (d *Dispatcher) send(ctx context.Context, e domain.OutboxEntry, s domain.Di
 			sub.Fail(domain.FailureSuppressed, now)
 			return sub, nil
 		}
-		sub.State, sub.FirstAttemptAt, sub.FailureReason, sub.RetryAfter = domain.SubmissionDispatching, now, "", time.Time{}
-		sub.Revision++
+		sub.Call(now)
 		return sub, nil
 	})
-	if err != nil {
+	if errors.Is(err, domain.ErrAuthorizationRequired) { // it was revoked just now
+		return d.fail(ctx, id, domain.FailureUnauthorized, now)
+	} else if err != nil {
 		return err
 	}
 	if nobody {
@@ -236,23 +257,66 @@ func (d *Dispatcher) reconcile(ctx context.Context, e domain.OutboxEntry, s doma
 	if err != nil {
 		return errors.Join(ignore(err, domain.ErrUnavailable), d.unknown(ctx, s.Submission.ID, now.Add(backoff(e.Attempts))))
 	}
-	if revoked || s.Failure() != "" {
+	if revoked != "" || s.Failure() != "" {
 		return d.giveUp(ctx, s.Submission.ID)
 	}
 	return d.call(ctx, e, s, submitter, account, true)
 }
 
+// ask finds out what the provider took, and never sends anything. So it needs no
+// right, no authorization and no fresh directory. An agent's submission has only
+// this way out: a repeat would be one more send. Events can end the wait too.
+func (d *Dispatcher) ask(ctx context.Context, e domain.OutboxEntry, s domain.DispatchState, now time.Time) error {
+	sub, until := s.Submission, now.Add(backoff(e.Attempts))
+	if now.After(sub.FirstAttemptAt.Add(maxWait)) {
+		return d.giveUp(ctx, sub.ID)
+	}
+	if sub.State != domain.SubmissionReconciling { // the answer got lost
+		return d.unknown(ctx, sub.ID, until)
+	}
+	if sub.ProviderMessageID != "" && s.Connection.ID == sub.ConnectionID {
+		result, found, err := d.find(ctx, s.Connection, sub.ProviderMessageID, sub.ID)
+		if err != nil {
+			return errors.Join(err, d.submissions.RetryOutbox(ctx, sub.ID, until))
+		}
+		if found {
+			return d.accept(ctx, s, result, now)
+		}
+	}
+	return d.submissions.RetryOutbox(ctx, sub.ID, until)
+}
+
+// find asks the provider for a message of a submission by its ID, if the adapter
+// can.
+func (d *Dispatcher) find(ctx context.Context, c domain.ProviderConnection, messageID, submissionID string) (r domain.SubmitResult, found bool, err error) {
+	finder, ok := d.adapters[c.Adapter].(domain.SubmissionFinder)
+	if !ok {
+		return r, false, nil
+	}
+	_, account, err := d.account(ctx, c)
+	if err != nil {
+		return r, false, err
+	}
+	limited, cancel := context.WithTimeout(ctx, providerTimeout)
+	defer cancel()
+	r, key, err := finder.FindSubmission(limited, account, messageID)
+	return r, err == nil && key == submissionID, err
+}
+
 // unknown marks a submission as one to find out about, and tries again then.
 func (d *Dispatcher) unknown(ctx context.Context, id string, until time.Time) error {
 	s, err := d.submissions.UpdateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
-		if s.DeliveryID != "" {
+		if !s.Unanswered() {
 			return s, nil // an event had the answer meanwhile
 		}
 		s.State, s.RetryAfter = domain.SubmissionReconciling, until
+		if s.Authorization != nil || s.Begun() {
+			s.RetryAfter = time.Time{} // nothing is sent then
+		}
 		s.Revision++
 		return s, nil
 	})
-	if err != nil || s.DeliveryID != "" {
+	if err != nil || !s.Unanswered() {
 		return err
 	}
 	return d.submissions.RetryOutbox(ctx, id, until)
@@ -262,14 +326,14 @@ func (d *Dispatcher) unknown(ctx context.Context, id string, until time.Time) er
 // sent again.
 func (d *Dispatcher) giveUp(ctx context.Context, id string) error {
 	s, err := d.submissions.UpdateSubmission(ctx, id, func(s domain.Submission) (domain.Submission, error) {
-		if s.DeliveryID != "" {
-			return s, nil // an event had the answer meanwhile
+		if !s.Unanswered() || s.FailureReason == domain.FailureTimedOut {
+			return s, nil // an event had the answer meanwhile, or none ever comes
 		}
 		s.State, s.FailureReason, s.RetryAfter = domain.SubmissionReconciling, domain.FailureTimedOut, time.Time{}
 		s.Revision++
 		return s, nil
 	})
-	if err != nil || s.DeliveryID != "" {
+	if err != nil || !s.Unanswered() {
 		return err
 	}
 	return d.submissions.FinishOutbox(ctx, id)
@@ -340,7 +404,7 @@ func (d *Dispatcher) accept(ctx context.Context, s domain.DispatchState, result 
 	content, sub := contentOf(s.Draft), s.Submission
 	content.SentAt = result.AcceptedAt
 	_, err := d.submissions.AcceptSubmission(ctx, sub.ID, content, domain.Delivery{MailboxID: sub.MailboxID, ThreadKey: s.ThreadKey, Direction: domain.Outbound,
-		Folder: domain.FolderSent, Read: true, Bcc: s.Draft.Bcc, SubmissionID: sub.ID}, func(s domain.Submission) (domain.Submission, error) {
+		Folder: domain.FolderSent, Read: true, Bcc: s.Draft.Bcc, SubmissionID: sub.ID}, now.Add(retryFirst), func(s domain.Submission) (domain.Submission, error) {
 		s.Accept(result, now)
 		return s, nil
 	})
@@ -361,6 +425,11 @@ func (d *Dispatcher) Observe(ctx context.Context, c domain.ProviderConnection, e
 	if err != nil {
 		return false, err
 	}
+	if s.Unanswered() {
+		if err := d.settle(ctx, c, s, e); err != nil {
+			return true, err
+		}
+	}
 	var named []string
 	if _, err := d.submissions.UpdateSubmission(ctx, s.ID, func(s domain.Submission) (domain.Submission, error) {
 		named = s.Observe(e, d.now())
@@ -377,6 +446,30 @@ func (d *Dispatcher) Observe(ctx context.Context, c domain.ProviderConnection, e
 		}
 	}
 	return true, nil
+}
+
+// settle learns from an event, and then from the provider, who of a submission got
+// the message. Neither sends anything.
+func (d *Dispatcher) settle(ctx context.Context, c domain.ProviderConnection, sub domain.Submission, e domain.DeliveryEvent) error {
+	s, err := d.submissions.Dispatch(ctx, sub.ID, d.now())
+	if err != nil {
+		return err
+	}
+	told := domain.SubmitResult{ProviderMessageID: e.ProviderMessageID, AcceptedAt: e.AcceptedAt, Recipients: map[string]domain.RecipientState{}}
+	for _, r := range sub.Recipients {
+		told.Recipients[r.Address] = domain.RecipientQueued
+		if e.Names(r.Address) {
+			told.Recipients[r.Address] = r.State.After(e.State)
+		}
+	}
+	if err := d.accept(ctx, s, told, d.now()); err != nil {
+		return err
+	}
+	result, found, err := d.find(ctx, c, e.ProviderMessageID, sub.ID)
+	if err != nil || !found {
+		return err
+	}
+	return d.accept(ctx, s, result, d.now())
 }
 
 // recover finds the submission that nobody knew the outcome of, when an event
@@ -397,18 +490,8 @@ func (d *Dispatcher) recover(ctx context.Context, c domain.ProviderConnection, e
 	if !e.AcceptedAt.IsZero() {
 		return true, d.accept(ctx, s, domain.SubmitResult{ProviderMessageID: e.ProviderMessageID, AcceptedAt: e.AcceptedAt}, d.now())
 	}
-	finder, ok := d.adapters[c.Adapter].(domain.SubmissionFinder)
-	if !ok {
-		return false, nil
-	}
-	_, account, err := d.account(ctx, c)
-	if err != nil {
-		return false, err
-	}
-	limited, cancel := context.WithTimeout(ctx, providerTimeout)
-	defer cancel()
-	result, key, err := finder.FindSubmission(limited, account, e.ProviderMessageID)
-	if err != nil || key != s.Submission.ID {
+	result, found, err := d.find(ctx, c, e.ProviderMessageID, s.Submission.ID)
+	if err != nil || !found {
 		return false, err
 	}
 	return true, d.accept(ctx, s, result, d.now())

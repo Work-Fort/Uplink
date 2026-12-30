@@ -65,8 +65,15 @@ func (a *Authorizer) Rights(ctx context.Context, by domain.Caller, m *domain.Mai
 	if err != nil {
 		return r, false, err
 	}
-	return access.Rights(by, m), a.directory != nil && !access.Directory.TeamsFresh(), nil
+	fresh := access.Directory.TeamsFresh()
+	if by.Kind == domain.KindAgent { // whose rights need no team, but that it is active
+		fresh = access.Directory.PrincipalsFresh()
+	}
+	return access.Rights(by, m), a.directory != nil && !fresh, nil
 }
+
+// AgentActive says whether a fresh directory has the agent as active.
+func (a *Authorizer) AgentActive(agentID string) bool { return a.now().Active(agentID) }
 
 // need fails with ErrPermissionDenied unless the caller has an unscoped permission.
 func (a *Authorizer) need(ctx context.Context, by domain.Caller, permission string) (domain.Access, error) {
