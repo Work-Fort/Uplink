@@ -267,7 +267,23 @@ uplink drafts submit <mailbox-id> <draft-id> --confirm
 uplink events watch --mailbox <mailbox-id>
 ```
 
-There are also `health`, `submissions` and `storage usage`; `--help` has the rest.
+There are also `health`, `submissions` and `storage usage`. These manage Uplink:
+
+```sh
+uplink providers create --name Main --kind resend --credential-ref <name of a secret>
+uplink domains create --domain mail.example.com --outbound <provider-id>
+uplink domains verify <domain-id> --direction outbound
+uplink senders create --domain <domain-id> --mailbox <mailbox-id> --address team@mail.example.com
+uplink suppressions list
+uplink quarantine list
+uplink inbox-import preview <provider-id> --mailbox <mailbox-id>
+uplink sending create <mailbox-id> --sender <sender-id> --agent <agent-id> \
+  --recipient-mode allowlist --recipient kim@example.org --limit-mode limited --daily-limit 20
+uplink policy get --hujson > policy.hujson
+uplink policy set --file policy.hujson
+```
+
+`--help` has the rest.
 `--json` prints ProtoJSON of the contract instead of tables.
 
 - **Sign-in:** a file with a token (`--token-file`, or `--credentials-file`, which
@@ -278,6 +294,13 @@ There are also `health`, `submissions` and `storage usage`; `--help` has the res
   the one that you looked at. Then a newer one is a conflict.
 - **Attachments** go directly to and from the bucket, without your sign-in. If its
   certificate is from an authority of your own, name that with `--storage-ca-cert`.
+- **Secrets** never go on the command line. `--credential-ref` is the name of one,
+  which also has the servers, regions and other settings of the provider.
+- **An inbox import** needs `--confirm-scope`. With the `--preview-token` of
+  `inbox-import preview` it only starts if nothing has changed since.
+- **Agents** send their own drafts with `drafts submit --authorization`, under a rule
+  of `uplink sending`. A rule applies until it is revoked. Without any limits it has
+  `--recipient-mode any --limit-mode unlimited`.
 - **Sending** needs `--confirm`. If the answer gets lost, the command says how to
   try again without sending twice.
 

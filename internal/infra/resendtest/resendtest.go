@@ -88,10 +88,14 @@ func (s *Server) Receive(id string, raw []byte, shown object) {
 	s.received[id], s.raw[id] = m, raw
 }
 
-// AddDomain adds a domain to every account.
+// AddDomain adds a domain to every account, or replaces the one with its ID.
 func (s *Server) AddDomain(d object) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if at := slices.IndexFunc(s.domains, func(old object) bool { return old["id"] == d["id"] }); at >= 0 {
+		s.domains[at] = d
+		return
+	}
 	s.domains = append(s.domains, d)
 }
 

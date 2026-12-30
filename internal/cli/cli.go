@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/Work-Fort/Proto/wire"
 
@@ -25,6 +27,8 @@ import (
 const (
 	defaultHost = "127.0.0.1"
 	defaultPort = "17600"
+	// maxInput is above what Uplink takes in any configuration.
+	maxInput = 8 << 20
 )
 
 // connection is how the commands reach Uplink and answer.
@@ -68,7 +72,8 @@ func (c *connection) addFlags(cmd *cobra.Command) {
 func Commands() []*cobra.Command {
 	// Each has its own flags, so that the daemon doesn't get them.
 	var out []*cobra.Command
-	for _, command := range []func(*connection) *cobra.Command{health, mailboxes, mail, drafts, submissions, events, storage} {
+	for _, command := range []func(*connection) *cobra.Command{health, mailboxes, mail, drafts, submissions, events, storage,
+		quarantine, providers, inboxImport, domains, senders, suppressions, sending, policy} {
 		c := &connection{}
 		cmd := command(c)
 		c.addFlags(cmd)
@@ -171,6 +176,67 @@ func (c *connection) show(cmd *cobra.Command, m proto.Message, human func(*page)
 	human(p)
 	_, err := io.WriteString(cmd.OutOrStdout(), p.String())
 	return err
+}
+
+// asking is a command that asks Uplink once or more, and shows the answer.
+func asking[M proto.Message](c *connection, use, short string, args int, ask func(cmd *cobra.Command, api *client.Client, args []string) (M, error), human func(*page, M)) *cobra.Command {
+	return &cobra.Command{Use: use, Short: short, Args: cobra.ExactArgs(args), RunE: func(cmd *cobra.Command, args []string) error {
+		api, err := c.open(cmd)
+		if err != nil {
+			return err
+		}
+		m, err := ask(cmd, api, args)
+		if err != nil {
+			return err
+		}
+		return c.show(cmd, m, func(p *page) { human(p, m) })
+	}}
+}
+
+// removing is a command that ends something, whose ID is the last argument.
+// current reads its revision.
+func removing(c *connection, use, short, done string, current func(ctx context.Context, api *client.Client, args []string) (int64, error),
+	remove func(ctx context.Context, api *client.Client, args []string, revision int64) error) *cobra.Command {
+	var revision int64
+	args := strings.Count(use, "<")
+	cmd := asking(c, use, short, args, func(cmd *cobra.Command, api *client.Client, args []string) (*emptypb.Empty, error) {
+		err := expect(cmd, &revision, func() (int64, error) { return current(cmd.Context(), api, args) })
+		if err == nil {
+			err = remove(cmd.Context(), api, args, revision)
+		}
+		return &emptypb.Empty{}, err
+	}, func(p *page, _ *emptypb.Empty) { p.line("%s.", done) })
+	revisionFlag(cmd, &revision)
+	return cmd
+}
+
+// expect sets the revision to the current one, unless --revision names it.
+func expect(cmd *cobra.Command, revision *int64, current func() (int64, error)) (err error) {
+	if !cmd.Flags().Changed("revision") {
+		*revision, err = current()
+	}
+	return err
+}
+
+// readInput reads the file of a flag, or the standard input for "-".
+func readInput(cmd *cobra.Command, flag, name string) (string, error) {
+	from := cmd.InOrStdin()
+	if name != "-" {
+		f, err := os.Open(name)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close() //nolint:errcheck // only read
+		from = f
+	}
+	raw, err := io.ReadAll(io.LimitReader(from, maxInput+1))
+	if err != nil {
+		return "", fmt.Errorf("--%s: %w", flag, err)
+	}
+	if len(raw) > maxInput {
+		return "", fmt.Errorf("--%s: the text is too long", flag)
+	}
+	return string(raw), nil
 }
 
 // paging are the flags of a list.
