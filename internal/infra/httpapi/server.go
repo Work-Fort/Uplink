@@ -138,7 +138,9 @@ func (s *server) wrap(next http.Handler) http.Handler {
 			defer cancel()
 			r = r.WithContext(ctx)
 		}
-		r.Body = http.MaxBytesReader(out, r.Body, s.MaxBody)
+		if !strings.HasPrefix(r.URL.Path, webhookBase) { // which have limits of their own
+			r.Body = http.MaxBytesReader(out, r.Body, s.MaxBody)
+		}
 		defer func() {
 			if v := recover(); v != nil {
 				slog.Error("a request panicked", "route", r.Pattern, "stack", string(debug.Stack()))

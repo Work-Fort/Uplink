@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/config"
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/blobs3"
+	"github.com/Work-Fort/Uplink/internal/infra/cfworker"
 	"github.com/Work-Fort/Uplink/internal/infra/hive"
 	"github.com/Work-Fort/Uplink/internal/infra/httpapi"
 	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
@@ -25,6 +26,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/infra/policydoc"
 	"github.com/Work-Fort/Uplink/internal/infra/resend"
 	"github.com/Work-Fort/Uplink/internal/infra/secretfile"
+	"github.com/Work-Fort/Uplink/internal/infra/ses"
 	"github.com/Work-Fort/Uplink/internal/infra/sqlstore"
 	"github.com/Work-Fort/Uplink/web"
 )
@@ -32,7 +34,11 @@ import (
 const shutdownTimeout = 10 * time.Second
 
 // adapters are the providers of this build.
-var adapters = domain.ProviderRegistry{domain.AdapterResend: resend.New(resend.Config{})}
+var adapters = domain.ProviderRegistry{
+	domain.AdapterResend:     resend.New(resend.Config{}),
+	domain.AdapterSES:        ses.New(ses.Config{}),
+	domain.AdapterCloudflare: cfworker.New(cfworker.Config{}),
+}
 
 // runDaemon serves until ctx ends or a listener fails.
 func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
@@ -97,7 +103,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	sweeper := app.NewSweeper(store, objects, time.Now)
 	inbound := app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
 		auth, objects, mailhtml.Reader{}, pages, time.Now)
-	webhooks := app.NewWebhooks(store, store, adapters, secrets, inbound, dispatcher, time.Now)
+	webhooks := app.NewWebhooks(store, store, store, adapters, secrets, inbound, dispatcher, time.Now)
 	background.Go(func() { dispatcher.Run(ctx) })
 	background.Go(func() { webhooks.Run(ctx) })
 	background.Go(func() { sweeper.Run(ctx) })

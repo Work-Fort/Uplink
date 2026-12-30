@@ -46,7 +46,7 @@ func broken(dir, imp string) string {
 	case dir == "internal/infra/httpapi": // drives the app instead of serving it
 		return only("internal/domain", "internal/app")
 	case strings.HasPrefix(dir, "internal/infra/"):
-		return only("internal/domain")
+		return only("internal/domain", "internal/infra/mailmime") // which parses mail for the adapters that receive it
 	case dir == "web": // only holds the built files
 		if thirdParty {
 			return "is not needed to embed files"
@@ -116,6 +116,7 @@ func TestTheBoundaryRulesRefuse(t *testing.T) {
 		{"internal/app", "github.com/go-jose/go-jose/v4"},
 		{"internal/config", module + "internal/infra/oidc"},
 		{"internal/infra/hive", module + "internal/app"},
+		{"internal/infra/ses", module + "internal/infra/resend"},
 		{"internal/infra/httpapi", module + "internal/infra/sqlstore"},
 		{"web", module + "internal/app"},
 		{"web", "github.com/spf13/viper"},

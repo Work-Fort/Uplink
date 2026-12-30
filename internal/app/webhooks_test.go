@@ -3,6 +3,7 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -38,7 +39,7 @@ type wired struct {
 func (f *fort) wire(s *resendtest.Server, adapter domain.EmailProvider, store domain.WebhookStore) *wired {
 	adapters := domain.ProviderRegistry{domain.AdapterResend: adapter}
 	f.send = app.NewDispatcher(f.Store, f.auth, adapters, secrets{}, f.objects, f.now)
-	return &wired{fort: f, resend: s, hooks: app.NewWebhooks(f.Store, store, adapters, secrets{}, f.in, f.send, f.now)}
+	return &wired{fort: f, resend: s, hooks: app.NewWebhooks(f.Store, store, f.Store, adapters, secrets{}, f.in, f.send, f.now)}
 }
 
 func eachWired(t *testing.T, test func(f *wired)) {
@@ -53,7 +54,7 @@ func eachWired(t *testing.T, test func(f *wired)) {
 // call is a webhook as Resend makes it.
 func (f *wired) call(id, kind, emailID string, data object) error {
 	body := resendtest.Event(kind, emailID, data)
-	return f.hooks.Accept(f.Context(), f.conn.ID, resendtest.Sign(resendtest.Secret("mail-main.webhook"), id, f.now(), body), body)
+	return f.hooks.Accept(f.Context(), f.conn.ID, resendtest.Sign(resendtest.Secret("mail-main.webhook"), id, f.now(), body), bytes.NewReader(body))
 }
 
 // event is a new webhook that is processed.
@@ -103,19 +104,19 @@ func TestAccept(t *testing.T) {
 		body := resendtest.Event("email.received", "in-1", object{"to": []string{"team@example.com"}})
 		mine := resendtest.Secret("mail-main.webhook")
 		signed := resendtest.Sign(mine, "msg_1", now, body)
-		f.fails(f.hooks.Accept(ctx, f.conn.ID, nil, body), domain.ErrUnauthenticated)
-		f.fails(f.hooks.Accept(ctx, f.conn.ID, resendtest.Sign(resendtest.Secret("other"), "msg_1", now, body), body), domain.ErrUnauthenticated)
-		f.fails(f.hooks.Accept(ctx, f.conn.ID, resendtest.Sign(mine, "msg_1", now.Add(-time.Hour), body), body), domain.ErrUnauthenticated)
-		f.fails(f.hooks.Accept(ctx, "con_none", signed, body), domain.ErrUnauthenticated)
-		f.fails(f.hooks.Accept(ctx, f.connection("mail-spare").ID, signed, body), domain.ErrUnauthenticated)
+		f.fails(f.hooks.Accept(ctx, f.conn.ID, nil, bytes.NewReader(body)), domain.ErrUnauthenticated)
+		f.fails(f.hooks.Accept(ctx, f.conn.ID, resendtest.Sign(resendtest.Secret("other"), "msg_1", now, body), bytes.NewReader(body)), domain.ErrUnauthenticated)
+		f.fails(f.hooks.Accept(ctx, f.conn.ID, resendtest.Sign(mine, "msg_1", now.Add(-time.Hour), body), bytes.NewReader(body)), domain.ErrUnauthenticated)
+		f.fails(f.hooks.Accept(ctx, "con_none", signed, bytes.NewReader(body)), domain.ErrUnauthenticated)
+		f.fails(f.hooks.Accept(ctx, f.connection("mail-spare").ID, signed, bytes.NewReader(body)), domain.ErrUnauthenticated)
 
 		failing := f.wire(f.resend, adapterFor(f.resend), full{f.Store})
-		f.fails(failing.hooks.Accept(ctx, f.conn.ID, signed, body), domain.ErrUnavailable)
+		f.fails(failing.hooks.Accept(ctx, f.conn.ID, signed, bytes.NewReader(body)), domain.ErrUnavailable)
 		f.ok(f.hooks.Once(ctx))
 		if calls := f.resend.Calls(); len(calls) != 0 {
 			f.Errorf("something was done before the event was safe: %v", calls)
 		}
-		f.ok(f.hooks.Accept(ctx, f.conn.ID, signed, body)) // the provider's next try
+		f.ok(f.hooks.Accept(ctx, f.conn.ID, signed, bytes.NewReader(body))) // the provider's next try
 
 		off := func(on bool) {
 			_, err := f.UpdateConnection(ctx, f.conn.ID, func(c domain.ProviderConnection) (domain.ProviderConnection, error) {
@@ -124,7 +125,7 @@ func TestAccept(t *testing.T) {
 			f.ok(err)
 		}
 		off(false)
-		f.fails(f.hooks.Accept(ctx, f.conn.ID, signed, body), domain.ErrUnavailable)
+		f.fails(f.hooks.Accept(ctx, f.conn.ID, signed, bytes.NewReader(body)), domain.ErrUnavailable)
 		off(true)
 	})
 }

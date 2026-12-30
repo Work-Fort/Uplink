@@ -77,7 +77,7 @@ func TestSignatures(t *testing.T) {
 		"expired":               {mine, signed(now.Add(-6 * time.Minute)), body, false},
 		"from the future":       {mine, signed(now.Add(6 * time.Minute)), body, false},
 	} {
-		e, err := resend.New(resend.Config{}).ReadWebhook(domain.NewSecret(c.secret), domain.Webhook{Headers: c.header, Body: c.body, Now: now})
+		e, err := resend.New(resend.Config{}).ReadWebhook(t.Context(), domain.NewSecret(c.secret), domain.Webhook{Headers: c.header, Body: c.body, Now: now})
 		if c.ok && (err != nil || e.ID != "msg_1" || e.Kind != domain.WebhookDelivery) || !c.ok && !errors.Is(err, domain.ErrUnauthenticated) {
 			t.Errorf("%s: %+v, %v", name, e, err)
 		}
@@ -113,7 +113,7 @@ func TestDeliveryEvents(t *testing.T) {
 		"another event": {"email.opened", to("kim@example.org"), "", ""},
 	} {
 		body := resendtest.Event(c.kind, "e-1", c.data)
-		e, err := a.ReadWebhook(domain.NewSecret(secret), domain.Webhook{Headers: resendtest.Sign(secret, "msg_1", now, body), Body: body, Now: now})
+		e, err := a.ReadWebhook(t.Context(), domain.NewSecret(secret), domain.Webhook{Headers: resendtest.Sign(secret, "msg_1", now, body), Body: body, Now: now})
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -227,7 +227,7 @@ func payload(t *testing.T, id string, data object) []byte {
 	t.Helper()
 	secret, now := resendtest.Secret("mine"), time.Now()
 	body := resendtest.Event("email.received", id, data)
-	e, err := resend.New(resend.Config{}).ReadWebhook(domain.NewSecret(secret), domain.Webhook{Headers: resendtest.Sign(secret, "msg_1", now, body), Body: body, Now: now})
+	e, err := resend.New(resend.Config{}).ReadWebhook(t.Context(), domain.NewSecret(secret), domain.Webhook{Headers: resendtest.Sign(secret, "msg_1", now, body), Body: body, Now: now})
 	if err != nil || e.Kind != domain.WebhookInbound {
 		t.Fatalf("%+v, %v", e, err)
 	}

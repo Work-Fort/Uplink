@@ -3,6 +3,7 @@
 package resend
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -88,7 +89,7 @@ type notice struct {
 }
 
 // ReadWebhook implements domain.WebhookReader.
-func (*Adapter) ReadWebhook(secret domain.Secret, w domain.Webhook) (domain.WebhookEvent, error) {
+func (*Adapter) ReadWebhook(_ context.Context, secret domain.Secret, w domain.Webhook) (domain.WebhookEvent, error) {
 	id, err := verify(secret, w)
 	if err != nil {
 		return domain.WebhookEvent{}, err

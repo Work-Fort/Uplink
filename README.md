@@ -5,8 +5,10 @@ a mail provider that each Fort brings itself.
 
 This version has the service core, the mail API and the web UI: the database,
 permissions and administration, deliveries, drafts with their reviews, the outbox,
-quarantine, events and storage usage. It sends through [Resend](#resend). Mail that
-comes in through Resend stays in quarantine for now. More adapters come later.
+quarantine, events and storage usage. It sends through [Resend](#resend) or
+[Amazon SES](#amazon-ses), and receives through a
+[Cloudflare Email Worker](#cloudflare-email-worker). Mail that comes in through
+Resend stays in quarantine for now. More adapters come later.
 
 ## Run it
 
@@ -84,6 +86,50 @@ uplink probe-resend-envelope --domain mail.example.com --from you@example.org \
 ```
 
 Its result changes nothing by itself: the adapter has to be changed to trust a field.
+
+### Amazon SES
+
+SES is for sending only. The `credential_ref` of a connection names one secret, with
+this JSON:
+
+```json
+{
+  "region": "eu-west-1",
+  "access_key_id": "...",
+  "secret_access_key": "...",
+  "configuration_set": "uplink",
+  "sns_topic_arn": "arn:aws:sns:eu-west-1:111122223333:uplink"
+}
+```
+
+- `role_arn` and `external_id` are optional: a role to take with the keys. Uplink
+  never uses keys from its own environment.
+- The keys need `ses:SendEmail`, `ses:GetEmailIdentity` and
+  `ses:CreateEmailIdentity`. Checking a domain adds it to the account if it isn't
+  there, and lists its DNS records.
+- `configuration_set` publishes events for Delivery, Bounce, Complaint, Delivery
+  delay and Reject to the SNS topic. Without the set and the topic, Uplink doesn't
+  learn what became of a message.
+
+Subscribe `https://<uplink>/v1/webhooks/delivery/<connection ID>` to the topic, over
+HTTPS and without raw message delivery. Uplink confirms the subscription itself, for
+this topic only. Signature version 2 (SHA-256) is better, but version 1, the default
+of SNS, works too. Permanent bounces and complaints suppress the address.
+
+SES has no idempotency keys, so Uplink never repeats a call that got no answer. The
+events of the message then tell what became of it.
+
+### Cloudflare Email Worker
+
+This is for receiving only, with Cloudflare Email Routing. The Worker is in
+[contrib/cf-email-worker](contrib/cf-email-worker/README.md), with how to set it up.
+The `credential_ref` names the secret that it shares with Uplink, of at least 32
+characters. It can be several, one on each line, while one is replaced.
+
+The Worker signs the real recipient of each message, so mail goes to its mailbox
+whatever its headers say. A domain is verified for receiving when its MX records are
+Cloudflare's and one signed message for it has arrived. That first message waits in
+quarantine and can be reprocessed.
 
 ## API
 

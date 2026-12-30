@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Work-Fort/Uplink/internal/domain"
+	"github.com/Work-Fort/Uplink/internal/infra/mailmime"
 )
 
 const (
@@ -87,7 +88,7 @@ func (a *Adapter) FetchInbound(ctx context.Context, account domain.Account, payl
 		return m, err
 	}
 	m.SizeBytes = int64(len(raw))
-	if parse(raw, &m) != nil {
+	if mailmime.Parse(raw, &m) != nil {
 		return unreadable()
 	}
 	if auth := r.Authentication; auth != nil {
