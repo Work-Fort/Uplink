@@ -47,6 +47,11 @@ func broken(dir, imp string) string {
 		return only("internal/domain", "internal/app")
 	case strings.HasPrefix(dir, "internal/infra/"):
 		return only("internal/domain", "internal/infra/mailmime") // which reads and writes raw mail for the adapters
+	case dir == "internal/client", dir == "internal/cli": // use a running Uplink over its API, and share only the contract with it
+		if dir == "internal/client" {
+			return only()
+		}
+		return only("internal/client")
 	case dir == "web": // only holds the built files
 		if thirdParty {
 			return "is not needed to embed files"
@@ -118,6 +123,9 @@ func TestTheBoundaryRulesRefuse(t *testing.T) {
 		{"internal/infra/hive", module + "internal/app"},
 		{"internal/infra/ses", module + "internal/infra/resend"},
 		{"internal/infra/httpapi", module + "internal/infra/sqlstore"},
+		{"internal/client", module + "internal/domain"},
+		{"internal/client", module + "internal/infra/httpapi"},
+		{"internal/cli", module + "internal/app"},
 		{"web", module + "internal/app"},
 		{"web", "github.com/spf13/viper"},
 		{"cmd/uplink", "github.com/jackc/pgx/v5"},

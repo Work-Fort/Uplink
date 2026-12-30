@@ -41,6 +41,20 @@ type Server struct {
 
 	mu      sync.Mutex
 	objects map[string][]byte
+	direct  []Direct
+}
+
+// Direct is a request with a signed URL, as people's own programs make it.
+type Direct struct {
+	Method string
+	Header http.Header
+}
+
+// Direct lists the requests with signed URLs so far.
+func (s *Server) Direct() []Direct {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.direct)
 }
 
 // New starts a server that ends with the test.
@@ -125,6 +139,11 @@ func refuse(w http.ResponseWriter, status int, code string) {
 
 // ServeHTTP has the calls that Uplink makes, with the bucket in the path.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("X-Amz-Signature") {
+		s.mu.Lock()
+		s.direct = append(s.direct, Direct{r.Method, r.Header.Clone()})
+		s.mu.Unlock()
+	}
 	key, ok := strings.CutPrefix(r.URL.Path, "/"+Bucket+"/")
 	if !ok || !signed(r) {
 		refuse(w, http.StatusForbidden, "SignatureDoesNotMatch")
