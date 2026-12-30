@@ -336,21 +336,9 @@ func newScene(t *testing.T, db string, v mailVectors, auth app.AgentAuthority, b
 	m, err := store.CreateMailbox(ctx, box)
 	check(t, err)
 	s := &scene{T: t, Store: store, objects: &claims{objects: map[string]domain.StoredObject{}}, ids: map[string]string{"mbx_dev": m.ID}, uploads: map[string]string{}, connID: c.ID, out: &answers{}, now: time.Now()}
-	driver, dsn := "sqlite", "file:"+db+"?_pragma=busy_timeout(5000)"
-	if sqlstore.IsPostgres(db) {
-		driver, dsn = "pgx", db
-	}
-	s.raw, err = sql.Open(driver, dsn)
-	check(t, err)
-	t.Cleanup(func() { _ = s.raw.Close() })
-	if class == "" { // the database doesn't take that, unless it is told to
-		s.raw.SetMaxOpenConns(1)
-		if driver == "pgx" {
-			s.exec(`ALTER TABLE mailboxes DROP CONSTRAINT mailboxes_class_check, DROP CONSTRAINT mailboxes_check`)
-		} else {
-			s.exec(`PRAGMA ignore_check_constraints = ON`)
-		}
-		s.exec(`UPDATE mailboxes SET class = '' WHERE id = ?`, m.ID)
+	s.open(db)
+	if class == "" {
+		s.classless(db, m.ID)
 	}
 	other, err := store.CreateMailbox(ctx, domain.Mailbox{Name: "Other", Class: domain.MailboxHuman})
 	check(t, err)
@@ -367,6 +355,32 @@ func newScene(t *testing.T, db string, v mailVectors, auth app.AgentAuthority, b
 	s.sender = app.NewDispatcher(store, auth, adapters, anySecret{}, s.objects, now)
 	s.sending = app.NewSendAuthorizations(app.SendAuthorizationStores{Mailboxes: store, Authorizations: store}, auth, pages, now)
 	return s
+}
+
+// open connects to the database beside the store.
+func (s *scene) open(db string) {
+	s.Helper()
+	driver, dsn := "sqlite", "file:"+db+"?_pragma=busy_timeout(5000)"
+	if sqlstore.IsPostgres(db) {
+		driver, dsn = "pgx", db
+	}
+	var err error
+	s.raw, err = sql.Open(driver, dsn)
+	check(s.T, err)
+	s.Cleanup(func() { _ = s.raw.Close() })
+}
+
+// classless takes the class of a mailbox away. The database doesn't take that,
+// unless it is told to.
+func (s *scene) classless(db, mailbox string) {
+	s.Helper()
+	s.raw.SetMaxOpenConns(1)
+	if sqlstore.IsPostgres(db) {
+		s.exec(`ALTER TABLE mailboxes DROP CONSTRAINT mailboxes_class_check, DROP CONSTRAINT mailboxes_check`)
+	} else {
+		s.exec(`PRAGMA ignore_check_constraints = ON`)
+	}
+	s.exec(`UPDATE mailboxes SET class = '' WHERE id = ?`, mailbox)
 }
 
 func (s *scene) exec(query string, args ...any) {

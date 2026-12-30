@@ -9,7 +9,7 @@ import {
   type Mailbox,
   type SenderIdentity,
 } from '@workfort/proto';
-import { APIError } from './client';
+import { APIError, type Client } from './client';
 import { AUTHORIZATION, COPY, named, NONE, SEND_LIMIT, SEND_TO } from './copy';
 import { on } from './events';
 import { createForm, MANY, shown } from './form';
@@ -280,6 +280,25 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
   );
 }
 
+/** More pages than any mailbox has. */
+const MOST_PAGES = 100;
+
+/** All senders of a mailbox. It fails rather than leave some out. */
+async function allSenders(client: Client, mailbox: string, signal: AbortSignal): Promise<SenderIdentity[]> {
+  const items: SenderIdentity[] = [];
+  const seen = new Set<string>();
+  let token = '';
+  do {
+    seen.add(token);
+    const page = await client.senders(mailbox, { token, size: MANY }, signal);
+    signal.throwIfAborted();
+    items.push(...page.items);
+    token = page.next;
+  } while (!seen.has(token) && seen.size < MOST_PAGES);
+  if (token) throw new APIError(502, 'the list of senders does not end');
+  return items;
+}
+
 function Rules(props: { mailbox: Mailbox }) {
   const { client } = useDesk();
   const box = props.mailbox;
@@ -289,7 +308,7 @@ function Rules(props: { mailbox: Mailbox }) {
   );
   const senders = createQuery(
     () => box.id,
-    async (id, signal) => (await client.senders(id, { token: '', size: MANY }, signal)).items,
+    (id, signal) => allSenders(client, id, signal),
   );
   const nameOf = (id: string) => senders.answer().data?.find((s) => s.id === id)?.address ?? id;
   const [open, setOpen] = createSignal<{ item?: AgentSendAuthorization } | undefined>(undefined, { ownedWrite: true });

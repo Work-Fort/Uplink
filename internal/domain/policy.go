@@ -463,7 +463,8 @@ func (a Access) Rights(c Caller, m *Mailbox) Rights {
 	r.SeeDraft = draft || approve
 	r.Send = r.SeeDraft && send
 	r.Approve = approve && send
-	r.Lookup = draft || send
 	r.Authorize = c.Kind == KindUser && a.Granted(c, PermMailboxAuthorize, m)
+	// Who decides what the agent may send has to choose the sender.
+	r.Lookup = draft || send || r.Authorize && m.Class == MailboxAgent
 	return r
 }

@@ -404,6 +404,13 @@ func TestSendersAndSuppressions(t *testing.T) {
 		}
 		d.as("writer", "404 not_found", "GET", "/v1/sender-identities?mailbox_id="+two, nil)
 		d.as("writer", "403 permission_denied", "GET", "/v1/sender-identities", nil)
+		// So does who decides what an agent may send, in the mailbox of that agent.
+		agent := d.admin("201", "POST", "/v1/mailboxes", obj{"name": "Agent", "mailbox_class": "MAILBOX_CLASS_AGENT", "assigned_agent_id": "agt_1"})["id"].(string)
+		for _, id := range []string{agent, one} {
+			d.allow("authorizer", id, "uplink:mailbox:read", "uplink:mailbox:authorize_send")
+		}
+		d.as("authorizer", "200", "GET", "/v1/sender-identities?mailbox_id="+agent, nil)
+		d.as("authorizer", "404 not_found", "GET", "/v1/sender-identities?mailbox_id="+one, nil)
 		if got := d.admin("200", "GET", "/v1/sender-identities", nil); len(got["sender_identities"].([]any)) != 1 {
 			d.Errorf("%v", got)
 		}

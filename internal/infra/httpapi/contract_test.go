@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,8 @@ import (
 
 	"github.com/Work-Fort/Uplink/internal/app"
 	"github.com/Work-Fort/Uplink/internal/domain"
+	"github.com/Work-Fort/Uplink/internal/infra/dbtest"
+	"github.com/Work-Fort/Uplink/internal/infra/sqlstore"
 )
 
 type vectorCaller struct{ Kind, Principal string }
@@ -85,6 +88,7 @@ type vectors struct {
 			NextPage       bool     `json:"next_page"`
 			TokenOf        string   `json:"token_of"`
 			DirectoryStale bool     `json:"directory_stale"`
+			Revoked        []string
 		} `json:"sender_lookups"`
 	}
 }
@@ -413,29 +417,127 @@ type fakeAccess struct {
 func (f fakeAccess) Decode(string) (domain.Policy, error) { return f.Policy, nil }
 func (f fakeAccess) Directory() domain.Directory          { return f.Access.Directory }
 
-func TestSenderLookups(t *testing.T) {
-	v := load(t)
-	senders := fakeSenders{}
-	for _, raw := range v.Authorization.SenderIdentities {
-		m := read(t, raw, &uplinkv1.SenderIdentity{})
-		senders.all = append(senders.all, domain.SenderIdentity{ID: m.Id, MailboxID: m.MailboxId, Verified: m.Verified, Enabled: m.GetEnabled()})
+// lookupScene has the mailboxes and senders of the vectors in a database.
+func lookupScene(t *testing.T, db string, v vectors) *scene {
+	t.Helper()
+	ctx := t.Context()
+	store, err := sqlstore.Open(ctx, db)
+	check(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	s := &scene{T: t, Store: store, ids: map[string]string{}}
+	s.open(db)
+	c, err := store.CreateConnection(ctx, domain.ProviderConnection{Name: "Main", Adapter: domain.AdapterResend, CredentialRef: "mail-main", Enabled: true})
+	check(t, err)
+	// Whether a sender is verified depends on its domain, so there is one of each kind.
+	domains := map[bool]domain.MailDomain{}
+	for verified, name := range map[bool]string{true: "example.com", false: "unproven.example.com"} {
+		parsed, err := domain.NewMailDomain(name, c.ID, "")
+		check(t, err)
+		d, err := store.CreateDomain(ctx, parsed)
+		check(t, err)
+		if verified {
+			_, err = store.UpdateDomain(ctx, d.ID, func(d domain.MailDomain) (domain.MailDomain, error) {
+				return d.Checked(domain.Outbound, c.ID, d.Outbound.Revision, domain.DomainCheck{Status: domain.StatusVerified}, time.Now()), nil
+			})
+			check(t, err)
+		}
+		domains[verified] = d
 	}
-	pages := app.NewPager([]byte("synthetic"), time.Now)
-	tokens := map[string]string{}
-	for _, c := range v.Authorization.SenderLookups {
-		access := fakeAccess{Access: v.access(t, c.DirectoryStale, false)}
-		admin := app.NewAdmin(app.AdminStores{Senders: senders, Mailboxes: v.mailboxes(t)}, app.NewAuthorizer(fakePolicies{}, access, access), nil, nil, pages, time.Now)
-		mailboxID, _ := c.Request["mailbox_id"].(string)
-		size, _ := c.Request["page_size"].(float64)
-		found, next, err := admin.Senders(t.Context(), c.Caller.caller(), mailboxID, app.PageRequest{Size: int32(size), Token: tokens[c.TokenOf]})
-		var ids []string
-		for _, s := range found {
-			ids = append(ids, s.ID)
+	for _, raw := range v.Authorization.Mailboxes {
+		m := fromMailbox(read(t, raw, &uplinkv1.Mailbox{}))
+		id, class := m.ID, m.Class
+		m.Class = cmp.Or(class, domain.MailboxAgent)
+		made, err := store.CreateMailbox(ctx, m)
+		check(t, err)
+		if class == "" {
+			s.classless(db, made.ID)
 		}
-		if code(err) != c.Error || !slices.Equal(ids, c.IDs) || (next != "") != c.NextPage {
-			t.Errorf("%s: %v, next page %v, %v", c.ID, ids, next != "", err)
+		s.ids[id] = made.ID
+	}
+	for _, raw := range v.Authorization.SenderIdentities { // new IDs sort in this order, too
+		m := read(t, raw, &uplinkv1.SenderIdentity{})
+		local, _, _ := strings.Cut(m.Address, "@")
+		d := domains[m.Verified]
+		made, err := store.CreateSender(ctx, domain.SenderIdentity{DomainID: d.ID, Address: local + "@" + d.Name, MailboxID: s.ids[m.MailboxId], Enabled: m.GetEnabled()})
+		check(t, err)
+		if made.Verified != m.Verified {
+			t.Fatalf("%s: verified is %v", m.Id, made.Verified)
 		}
-		tokens[c.ID] = next
+		s.ids[m.Id] = made.ID
+	}
+	return s
+}
+
+// without is the access after a caller lost permissions that its rules gave.
+func without(a domain.Access, c domain.Caller, permissions []string) domain.Access {
+	for i, r := range a.Policy.Rules {
+		if slices.Contains(r.Principals, c.Principal()) {
+			a.Policy.Rules[i].Grants = slices.DeleteFunc(r.Grants, func(g domain.Grant) bool { return slices.Contains(permissions, g.Permission) })
+		}
+	}
+	return a
+}
+
+func TestSenderLookups(t *testing.T) {
+	t.Parallel()
+	dbtest.Each(t, func(t *testing.T, db string) {
+		s := lookupScene(t, db, load(t))
+		raw, err := os.ReadFile("testdata/uplink_v1.json")
+		check(t, err)
+		var v vectors // with the IDs of the database
+		check(t, json.Unmarshal(s.real(raw), &v))
+		pages := app.NewPager([]byte("synthetic"), time.Now)
+		tokens := map[string]string{}
+		for _, c := range v.Authorization.SenderLookups {
+			by := c.Caller.caller()
+			access := fakeAccess{Access: without(v.access(t, c.DirectoryStale, false), by, c.Revoked)}
+			admin := app.NewAdmin(app.AdminStores{Senders: s.Store, Mailboxes: s.Store}, app.NewAuthorizer(fakePolicies{}, access, access), nil, nil, pages, time.Now)
+			mailboxID, _ := c.Request["mailbox_id"].(string)
+			size, _ := c.Request["page_size"].(float64)
+			if c.TokenOf != "" && tokens[c.TokenOf] == "" {
+				t.Fatalf("%s: %s gave no token", c.ID, c.TokenOf)
+			}
+			found, next, err := admin.Senders(t.Context(), by, mailboxID, app.PageRequest{Size: int32(size), Token: tokens[c.TokenOf]})
+			var ids []string
+			for _, s := range found {
+				ids = append(ids, s.ID)
+			}
+			if code(err) != c.Error || !slices.Equal(ids, c.IDs) || (next != "") != c.NextPage {
+				t.Errorf("%s: %v, next page %v, %v", c.ID, ids, next != "", err)
+			}
+			tokens[c.ID] = next
+		}
+		if len(v.Authorization.SenderLookups) < 41 {
+			t.Error("lookups are missing")
+		}
+	})
+}
+
+// The database has no sensitive mailbox of an agent, but the rule holds for one.
+func TestAuthorizersOfASensitiveMailbox(t *testing.T) {
+	box := domain.Mailbox{ID: "mbx_agent", Class: domain.MailboxAgent, AssignedAgentID: "agt_dev", Sensitive: true}
+	senders := fakeSenders{all: []domain.SenderIdentity{{ID: "a", MailboxID: box.ID, Verified: true, Enabled: true}, {ID: "b", MailboxID: box.ID, Enabled: true},
+		{ID: "c", MailboxID: box.ID, Verified: true}, {ID: "d", MailboxID: "mbx_other", Verified: true, Enabled: true}}}
+	ann := domain.Caller{Kind: domain.KindUser, ID: "sub_ann"}
+	for _, c := range []struct {
+		permissions []string
+		want        string
+	}{
+		{[]string{domain.PermMailboxRead, domain.PermMailboxReadSens, domain.PermMailboxAuthorize}, ""},
+		{[]string{domain.PermMailboxRead, domain.PermMailboxAuthorize}, "not_found"},
+		{[]string{domain.PermMailboxRead, domain.PermMailboxReadSens}, "not_found"},
+	} {
+		rule := domain.Rule{Principals: []string{ann.Principal()}}
+		for _, p := range c.permissions {
+			rule.Grants = append(rule.Grants, domain.Grant{Permission: p, Scope: map[string]string{domain.ScopeMailbox: box.ID}})
+		}
+		access := fakeAccess{Access: domain.Access{Policy: domain.Policy{Rules: []domain.Rule{rule}}}}
+		admin := app.NewAdmin(app.AdminStores{Senders: senders, Mailboxes: fakeMailboxes{all: map[string]domain.Mailbox{box.ID: box}}},
+			app.NewAuthorizer(fakePolicies{}, access, access), nil, nil, app.NewPager([]byte("synthetic"), time.Now), time.Now)
+		found, _, err := admin.Senders(t.Context(), ann, box.ID, app.PageRequest{})
+		if code(err) != c.want || c.want == "" && (len(found) != 1 || found[0].ID != "a") {
+			t.Errorf("%v: %v, %v", c.permissions, found, err)
+		}
 	}
 }
 

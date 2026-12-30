@@ -104,7 +104,7 @@ beforeEach(() => {
     const path = own ? url.slice(API.length) : url;
     const call = { method: init.method!, path, body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body, init };
     calls.push(call);
-    const said = instead(call);
+    const said = await instead(call);
     if (said instanceof Error) throw said;
     const known = declared.fixtures.find((f) => f.path === `/v1${path}`) ?? declared.fixtures.find((f) => f.path === `/v1${path.split('?')[0]}`);
     const got =
@@ -774,6 +774,53 @@ describe('agent sending', () => {
       limits: { mode: 'AGENT_SEND_LIMIT_MODE_LIMITED', hourly_recipient_limit: '20' },
     });
     expect(el.querySelector('void-dialog')).toBeNull();
+  });
+
+  it('offers the senders of every page', async () => {
+    const [sender] = fixture('senders').sender_identities;
+    const page = (n: number) => ({ sender_identities: [{ ...sender, id: `snd_${n}`, mailbox_id: 'mbx_helper', address: `helper-${n}@example.com`, verified: true, enabled: true }] });
+    let rules: object[] = [];
+    answer({
+      ...made,
+      'GET /sender-identities': (c: Call) => {
+        const token = new URLSearchParams(c.path.split('?')[1]).get('page_token');
+        return token === 'p3' ? page(3) : token === 'p2' ? { ...page(2), next_page_token: 'p3' } : { ...page(1), next_page_token: 'p2' };
+      },
+      [`GET ${RULES}`]: () => ({ authorizations: rules }),
+    });
+    await show();
+    await press('Allow agent sending');
+    expect([...(field('Sender') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(expect.arrayContaining(['helper-1@example.com', 'helper-2@example.com', 'helper-3@example.com']));
+    await pick('Sender', 'helper-3@example.com');
+    await pick('Recipients', 'Any recipient');
+    await pick('Sending limits', 'No Uplink limit');
+    rules = [rule({ sender_identity_id: 'snd_3' })];
+    await submit();
+    expect(sent('POST', RULES)[0]!.body).toMatchObject({ sender_identity_id: 'snd_3', reply_to_address: 'helper-3@example.com' });
+    expect(el.querySelector('tbody td')!.textContent).toBe('helper-3@example.com');
+  });
+
+  it.each([
+    ['repeat', () => 'again', 2],
+    ['never end', (n: number) => `p${n}`, 100],
+  ])('stops when the pages of senders %s', async (_, next, asked) => {
+    let n = 0;
+    answer({ 'GET /sender-identities': () => ({ next_page_token: next(++n) }) });
+    await show();
+    const pages = sent('GET', '/sender-identities').filter((c) => c.path.includes('mailbox_id=mbx_helper'));
+    expect(pages).toHaveLength(asked);
+    expect(text()).toContain('Unable to load right now. Try again.');
+  });
+
+  it('asks for no more senders once the page is left', async () => {
+    let first: (body: unknown) => void = () => {};
+    answer({ 'GET /sender-identities': (c: Call) => (c.path.includes('mailbox_id=mbx_helper') ? new Promise((done) => (first = done)) : {}) });
+    await show();
+    unmount(el);
+    const before = calls.length;
+    first({ next_page_token: 'p2' });
+    await settle();
+    expect(calls).toHaveLength(before);
   });
 
   it('allows any recipient without limits, with advice and nothing in the way', async () => {
