@@ -43,9 +43,9 @@ export function MailboxPicker(props: {
       <Choice label={props.label ?? COPY.mailbox} value={props.value} options={options()} onChange={(id) => id && props.onChange(id)} />
       <Pages list={props.list as List<unknown>} label={props.label ?? COPY.mailbox} />
       <Show when={props.chosen && props.chosen.id === props.value && (props.chosen.sensitive || props.chosen.mailboxClass === MailboxClass.AGENT)}>
-        <void-actions>
+        <void-cluster>
           <MailboxBadges of={props.chosen!} />
-        </void-actions>
+        </void-cluster>
       </Show>
     </void-stack>
   );

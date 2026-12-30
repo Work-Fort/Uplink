@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check": "voidable check --stats src index.html && pnpm typecheck && pnpm test"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",

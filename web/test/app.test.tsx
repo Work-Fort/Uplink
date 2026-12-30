@@ -56,6 +56,15 @@ const press = (name: string, within?: Element) => {
   if (!found) throw new Error(`no button ${name} in ${text()}`);
   return send(found, 'void-click');
 };
+/** Chooses an item of an overflow menu. */
+const choose = (name: string) => {
+  const found = [...el.querySelectorAll('void-dropdown-menu-item')].find((i) => i.textContent!.trim() === name);
+  if (!found) throw new Error(`no menu item ${name} in ${text()}`);
+  return send(found, 'void-select', { value: found.getAttribute('value') });
+};
+/** What is in a row and in the menu next to it. */
+const inRow = (links: string, menu: string) =>
+  [...el.querySelectorAll(`${links}, void-dropdown-menu:has([aria-label^="${menu}"]) void-dropdown-menu-item`)].map((e) => e.textContent);
 const disabled = (name: string) => (buttons(name)[0] as any).disabled as boolean;
 const dialog = () => el.querySelector('void-dialog')!;
 const submit = () => send(dialog().querySelector('form')!, 'submit');
@@ -275,9 +284,9 @@ describe('a message', () => {
     let tries = 0;
     answer({ [`PATCH ${BOX}/deliveries/dlv_order`]: () => (tries++ === 0 ? problem(409, 'revision_conflict') : fixture('delivery')) });
     await open(`${BOX}/inbox/dlv_order`);
-    await press('Mark read');
+    await choose('Mark read');
     expect(sent('PATCH', /dlv_order/).map((c) => c.body)).toEqual(Array(2).fill({ expected_revision: '1', is_read: true }));
-    await press('Move to trash');
+    await choose('Move to trash');
     expect(calls.findLast((c) => c.method === 'PATCH')!.body).toEqual({ expected_revision: '1', folder: 'DELIVERY_FOLDER_TRASH' });
     expect(window.location.pathname).toBe('/forts/home/uplink/mailboxes/mbx_support/inbox');
   });
@@ -614,7 +623,8 @@ describe('quarantine', () => {
 });
 
 describe('settings', () => {
-  const nav = () => [...el.querySelectorAll('nav a')].map((a) => a.textContent);
+  const nav = () => inRow('nav a', 'More views');
+  const tabs = () => inRow('void-tabs-trigger', 'More settings');
 
   it('are there only for those who may use them', async () => {
     const no = problem(403, 'permission_denied');
@@ -626,13 +636,13 @@ describe('settings', () => {
     delete list.mailboxes[1].unread_count; // managed, not read, so its agent isn't theirs to decide about
     answer({ 'GET /mailboxes': list });
     await open('/settings');
-    expect([...el.querySelectorAll('void-tabs-trigger')].map((t) => t.textContent)).toEqual(['Mailboxes']);
+    expect(tabs()).toEqual(['Mailboxes']);
   });
 
   it('never ask for a key, and keep a secret reference that did not change', async () => {
     answer({ 'PATCH /providers/con_main': fixture('providers').connections[0] });
     await open('/settings');
-    expect([...el.querySelectorAll('void-tabs-trigger')].map((t) => t.textContent)).toEqual(['Providers', 'Domains', 'Senders', 'Mailboxes', 'Suppressions', 'Agent sending']);
+    expect(tabs()).toEqual(['Providers', 'Domains', 'Senders', 'Mailboxes', 'Suppressions', 'Agent sending']);
     await press('Main');
     expect(el.querySelector('void-field-helper')!.textContent).toBe('Enter a secret reference name, never a raw key.');
     await type('Daily limit', '');
@@ -694,7 +704,7 @@ describe('agent sending', () => {
   const HELPER = '/mailboxes/mbx_helper';
   const RULES = `${HELPER}/send-authorizations`;
   const rule = (more: object = {}) => ({ ...fixture('send-authorizations').authorizations[0], ...more });
-  const tabs = () => [...el.querySelectorAll('void-tabs-trigger')].map((t) => t.textContent);
+  const tabs = () => inRow('void-tabs-trigger', 'More settings');
   const show = () => open('/settings?tab=sending');
   const pick = async (label: string, option: string) => {
     const select = field(label) as HTMLSelectElement;
@@ -1246,7 +1256,7 @@ describe('inbox import', () => {
   it('is told on the messages that it brought in, and only on those', async () => {
     await open(`${BOX}/inbox`);
     const rows = [...el.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('void-badge')].map((b) => b.textContent));
-    expect(rows).toEqual([['Attachments 1'], ['Imported']]);
+    expect(rows).toEqual([['Unread', 'Attachments 1'], ['Imported']]);
   });
 
   it.each([

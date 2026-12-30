@@ -6,7 +6,7 @@ import { createKeys } from './client';
 import { COPY, named, QUARANTINED } from './copy';
 import { size, when } from './format';
 import { useDesk } from './nav';
-import { ActionDialog, Button, createAction, createList, Facts, Failure, ListTable } from './ui';
+import { ActionDialog, Badge, Button, createAction, createList, Facts, Failure, ListTable } from './ui';
 
 export function Quarantine() {
   const desk = useDesk();
@@ -41,7 +41,9 @@ export function Quarantine() {
         {(i) => (
           <tr>
             <td>{when(i.receivedAt)}</td>
-            <td>{reason(i)}</td>
+            <td>
+              <Badge color="warning">{reason(i)}</Badge>
+            </td>
             <td>{size(i.sizeBytes)}</td>
             <td>{i.claimedRecipientsCount}</td>
             <td>{when(i.retentionExpiresAt)}</td>

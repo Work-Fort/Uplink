@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the views share.
 import type { JSX } from '@solidjs/web';
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import type { MailboxEventKind } from '@workfort/proto';
 import { APIError, type Page, type PageRequest } from './client';
 import { COPY, FIELDS, NONE } from './copy';
@@ -34,6 +34,57 @@ export function Button(props: {
     >
       {props.children}
     </void-button>
+  );
+}
+
+export interface MenuItem {
+  value: string;
+  label: string;
+  run: () => void;
+  disabled?: boolean;
+  /** Deletes something. It comes last, apart from the others. */
+  destructive?: boolean;
+}
+
+/** What doesn't fit in a row of at most four controls. */
+export function Menu(props: { label: string; items: readonly MenuItem[]; current?: string }) {
+  // The trigger says which of them is shown, so that it isn't hidden in the menu.
+  const current = () => props.items.find((i) => i.value === props.current)?.label;
+  return (
+    <Show when={props.items.length > 0}>
+      <void-dropdown-menu>
+        <void-dropdown-menu-trigger>
+          <void-button variant={current() ? 'outline' : 'ghost'} aria-label={current() ? `${props.label}: ${current()}` : props.label}>
+            {current() ? `${current()} ⋯` : '⋯'}
+          </void-button>
+        </void-dropdown-menu-trigger>
+        <void-dropdown-menu-content>
+          <For each={props.items} keyed={(i: MenuItem) => i.value}>
+            {(i, n) => (
+              <>
+                <Show when={i().destructive && n() > 0}>
+                  <void-dropdown-menu-separator />
+                </Show>
+                <void-dropdown-menu-item
+                  value={i().value}
+                  prop:disabled={i().disabled ?? false}
+                  prop:destructive={i().destructive ?? false}
+                  aria-current={i().value === props.current ? 'page' : undefined}
+                  ref={on('void-select', () => {
+                    const item = untrack(i);
+                    if (!item.disabled) item.run();
+                  })}
+                >
+                  <Show when={i().value === props.current} fallback={i().label}>
+                    <strong>{i().label}</strong>
+                  </Show>
+                </void-dropdown-menu-item>
+              </>
+            )}
+          </For>
+        </void-dropdown-menu-content>
+      </void-dropdown-menu>
+    </Show>
   );
 }
 
@@ -367,9 +418,9 @@ export function ListTable<T>(props: { list: List<T>; label: string; empty: strin
   );
 }
 
-export function Badge(props: { color?: Color; children: string }) {
+export function Badge(props: { color?: Color; filled?: boolean; children: string }) {
   return (
-    <void-badge size="sm" color={props.color ?? 'default'} variant="outline">
+    <void-badge size="sm" color={props.color ?? 'default'} variant={props.filled ? 'filled' : 'outline'}>
       {props.children}
     </void-badge>
   );

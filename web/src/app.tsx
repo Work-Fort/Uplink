@@ -10,9 +10,9 @@ import { MailboxPicker, ofAgent, readable } from './mailboxes';
 import { DeskContext, Link, type Desk } from './nav';
 import { Quarantine } from './quarantine';
 import { createQuery } from './query';
-import { NEW, parsePlace, place, placeHref, TABS, VIEWS, type Place, type Tab, type View } from './route';
+import { IN_ROW, NEW, parsePlace, place, placeHref, TABS, VIEWS, type Place, type Tab, type View } from './route';
 import { Settings } from './settings';
-import { Button, createList, Empty, Loading, Notice, Trouble } from './ui';
+import { Button, createList, Empty, Loading, Menu, Notice, Trouble } from './ui';
 
 const isFolder = (view: View): view is FolderView => Object.hasOwn(FOLDERS, view);
 const fortWide = (view: View): boolean => view === 'quarantine' || view === 'settings';
@@ -140,6 +140,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
   const views = () => VIEWS.filter((v) => (v === 'quarantine' ? quarantine.answer().data : v === 'settings' ? tabs().length > 0 : true));
 
   const view = () => at().view;
+  const to = (v: View) => place(v, { mailbox: fortWide(v) ? '' : mailbox() });
   const key = createMemo(() => {
     const { visit, item, reply } = at();
     return view() === 'settings' ? 'settings' : JSON.stringify([visit, view(), mailbox(), item, reply]);
@@ -204,19 +205,24 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
           />
         </Show>
         <nav aria-label={COPY.app}>
-          <void-nav-links
-            ref={(el: HTMLElement) => {
-              el.style.flexWrap = 'wrap'; // there are too many for a phone
-            }}
-          >
-            <For each={views()}>
-              {(v) => (
-                <Link to={place(v, { mailbox: fortWide(v) ? '' : mailbox() })} current={view() === v}>
-                  {COPY.nav[v]}
-                </Link>
-              )}
-            </For>
-          </void-nav-links>
+          <void-cluster>
+            <void-nav-links>
+              <For each={views().slice(0, IN_ROW)}>
+                {(v) => (
+                  <Link to={to(v)} current={view() === v}>
+                    {COPY.nav[v]}
+                  </Link>
+                )}
+              </For>
+            </void-nav-links>
+            <Menu
+              label={COPY.moreViews}
+              current={view()}
+              items={views()
+                .slice(IN_ROW)
+                .map((v) => ({ value: v, label: COPY.nav[v], run: () => desk.go(to(v)) }))}
+            />
+          </void-cluster>
         </nav>
         <Show when={key()} keyed>
           {(_: string) => main()}

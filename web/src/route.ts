@@ -7,6 +7,9 @@ export type View = (typeof VIEWS)[number];
 export const TABS = ['providers', 'domains', 'senders', 'mailboxes', 'suppressions', 'sending'] as const;
 export type Tab = (typeof TABS)[number];
 
+/** How many views, or tabs, are in a row. The others are in the menu at its end. */
+export const IN_ROW = 3;
+
 export interface Place {
   view: View;
   /** "" until one is chosen. Quarantine and settings have none. */

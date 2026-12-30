@@ -54,6 +54,8 @@ describe('the copy', () => {
         'Replacing an active import with new messages only skips mail not yet imported under the previous setting. Those messages stay untouched at your mail provider.',
         ...['I understand who can read this mailbox and want to import this entire inbox into it', 'Refresh preview', 'Imported', 'Imported from'],
         ...['Access or account details changed since this preview. Refresh to review the latest details.', 'Person', 'Group', 'Team', 'Everyone'],
+        // Rows of at most four controls
+        ...['More actions', 'More views', 'More settings', 'All statuses', 'Back', 'Unread', 'Starred'],
       ].sort(),
     );
   });

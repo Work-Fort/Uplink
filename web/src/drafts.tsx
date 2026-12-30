@@ -12,7 +12,7 @@ import { inLine, readAddresses, showAddress, showAddresses, when } from './forma
 import { Link, useDesk } from './nav';
 import { createQuery } from './query';
 import { NEW, place } from './route';
-import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Notice, Text, Trouble, useLive } from './ui';
+import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Menu, Notice, Text, Trouble, useLive } from './ui';
 
 const DRAFT_EVENTS = [Kind.DRAFT_CREATED, Kind.DRAFT_UPDATED, Kind.DRAFT_DELETED];
 
@@ -39,11 +39,12 @@ export function DraftList(props: { mailbox: string; view: 'drafts' | 'review' })
       {(d) => (
         <tr>
           <td>
-            <Link to={place(props.view, { mailbox: props.mailbox, item: d.id })}>{inLine(d.subject).trim() || NONE}</Link>
-            <Show when={byAgent(d)}>
-              {' '}
-              <Badge color="info">{COPY.byAgent}</Badge>
-            </Show>
+            <void-cluster>
+              <Link to={place(props.view, { mailbox: props.mailbox, item: d.id })}>{inLine(d.subject).trim() || NONE}</Link>
+              <Show when={byAgent(d)}>
+                <Badge color="info">{COPY.byAgent}</Badge>
+              </Show>
+            </void-cluster>
           </td>
           <td>{showAddress(d.from)}</td>
           <td>{showAddresses(d.to) || NONE}</td>
@@ -180,6 +181,9 @@ export function Review(props: { mailbox: string; id: string; canDraft: boolean }
   const waiting = () => draft()?.status === DraftStatus.PENDING_REVIEW;
   return (
     <void-stack>
+      <div>
+        <Link to={place('review', { mailbox: props.mailbox })}>{COPY.back}</Link>
+      </div>
       <Show when={stale.is()}>
         <StaleNotice reload={again} />
       </Show>
@@ -189,13 +193,19 @@ export function Review(props: { mailbox: string; id: string; canDraft: boolean }
       </Show>
       <Show when={draft()}>
         <h2>{inLine(draft()!.subject).trim() || NONE}</h2>
-        <void-actions>
+        <void-cluster>
           <Badge>{named(DRAFT, draft()!.status)}</Badge>
           <Show when={byAgent(draft()!)}>
             <Badge color="info">{COPY.byAgent}</Badge>
           </Show>
-        </void-actions>
-        <Snapshot draft={draft()!} />
+        </void-cluster>
+        <void-card variant="bordered">
+          <void-card-body>
+            <void-stack>
+              <Snapshot draft={draft()!} />
+            </void-stack>
+          </void-card-body>
+        </void-card>
         <Show when={waiting()}>
           <void-actions>
             <Button variant="filled" disabled={stale.is()} onPress={() => setDialog('send')}>
@@ -373,6 +383,8 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
       if (!gone) setDialog('send');
     });
   const close = () => setDialog('');
+  /** What an agent wrote is sent only after a review. */
+  const sendable = () => !draft() || byUser(draft());
   const blocked = () => action.busy() || stale.is();
   const options = () => {
     const known = props.senders.map((s) => ({ value: s.id, label: showAddress(s) }));
@@ -420,25 +432,31 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
         />
         <Failure error={action.error()} />
         <void-actions>
-          <Show when={!draft() || byUser(draft())}>
+          <Show
+            when={sendable()}
+            fallback={
+              <Button variant="filled" disabled={blocked()} onPress={() => void review()}>
+                {COPY.requestReview}
+              </Button>
+            }
+          >
             <Button variant="filled" disabled={blocked()} onPress={() => void send()}>
               {COPY.send}
             </Button>
           </Show>
-          <Button disabled={blocked()} onPress={() => void review()}>
-            {COPY.requestReview}
-          </Button>
           <Button disabled={blocked()} onPress={() => void act(save)}>
             {COPY.saveDraft}
           </Button>
           <Button disabled={blocked()} onPress={() => picker?.click()}>
             {COPY.addFile}
           </Button>
-          <Show when={draft()}>
-            <Button color="error" disabled={blocked()} onPress={() => setDialog('delete')}>
-              {COPY.deleteDraft}
-            </Button>
-          </Show>
+          <Menu
+            label={COPY.moreActions}
+            items={[
+              ...(sendable() ? [{ value: 'review', label: COPY.requestReview, disabled: blocked(), run: () => void review() }] : []),
+              ...(draft() ? [{ value: 'delete', label: COPY.deleteDraft, disabled: blocked(), destructive: true, run: () => setDialog('delete') }] : []),
+            ]}
+          />
         </void-actions>
         <input
           type="file"
