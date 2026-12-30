@@ -6,7 +6,7 @@ import { COPY } from './copy';
 import { Composer, DraftList, Review } from './drafts';
 import { createLive } from './live';
 import { Folder, FOLDERS, Reader, type FolderView } from './mail';
-import { MailboxPicker, ofAgent, readable } from './mailboxes';
+import { MailboxPicker, readable } from './mailboxes';
 import { DeskContext, Link, type Desk } from './nav';
 import { Quarantine } from './quarantine';
 import { createQuery } from './query';
@@ -108,12 +108,12 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
   // so this looks for one: the mailbox that is open, or one on this page of the picker.
   const [sendable, setSendable] = createSignal('', { ownedWrite: true });
   let found = '';
-  const agents = createMemo(() => {
+  const candidates = createMemo(() => {
     const open = chosen.answer().data;
-    const ids = [...(open ? [open] : []), ...(mailboxes.answer().data?.items ?? [])].filter(ofAgent).map((m: Mailbox) => m.id);
+    const ids = [...(open ? [open] : []), ...(mailboxes.answer().data?.items ?? [])].filter(readable).map((m: Mailbox) => m.id);
     return JSON.stringify([...new Set(ids)]);
   });
-  const sending = createQuery(agents, async (key, signal) => {
+  const sending = createQuery(candidates, async (key, signal) => {
     const ids = JSON.parse(key) as string[];
     const may = async (id: string) => {
       try {

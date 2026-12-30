@@ -162,10 +162,24 @@ func (a Access) Sources(c Caller, permission string, on Target) ([]GrantSource, 
 	return nil, DeniedNoGrant
 }
 
-// agentSources: an agent has only what a direct grant gives it in the mailbox
-// that it is assigned to, while a fresh directory says that it is active.
+// openTo says whether a direct grant can give the agent the permission in this
+// mailbox. In a person's mailbox that is what its owner chose for the agent;
+// approving and authorizing are never an agent's.
+func (m *Mailbox) openTo(agentID string, want Capability) bool {
+	switch m.Class {
+	case MailboxAgent:
+		return m.AssignedAgentID == agentID && (want.Name == PermMailboxRead || want.Name == PermMailboxDraft)
+	case MailboxHuman:
+		return slices.Contains([]string{PermMailboxRead, PermMailboxReadSens, PermMailboxDraft, PermMailboxSend}, want.Name)
+	}
+	return false
+}
+
+// agentSources: an agent has only what a rule that names it gives it for exactly
+// one mailbox, while a fresh directory says that it is active. Teams, groups,
+// bundles and wildcards give it nothing.
 func (a Access) agentSources(c Caller, want Capability, on Target) (out []GrantSource, _ string) {
-	if want.Name != PermMailboxRead && want.Name != PermMailboxDraft || !a.Directory.Active(c.ID) {
+	if !a.Directory.Active(c.ID) {
 		return nil, DeniedNoGrant
 	}
 	for i, r := range a.Policy.Rules {
@@ -177,7 +191,7 @@ func (a Access) agentSources(c Caller, want Capability, on Target) (out []GrantS
 			if on.Anywhere && on.Mailboxes != nil {
 				m = on.Mailboxes(g.Scope[ScopeMailbox])
 			}
-			if g.names(want) && g.exactly(m) && m.Class == MailboxAgent && m.AssignedAgentID == c.ID {
+			if g.names(want) && g.exactly(m) && m.openTo(c.ID, want) {
 				out = append(out, ruleSource(i, r, g, c.Principal()))
 			}
 		}
@@ -444,7 +458,7 @@ type Rights struct {
 	Approve  bool // send any other draft
 	Manage   bool // configuration, which never gives content
 	Lookup   bool // the usable sender identities
-	// Authorize: decide what the agent of the mailbox may send without a review.
+	// Authorize: decide what an agent may send from the mailbox without a review.
 	Authorize bool
 }
 
@@ -464,7 +478,7 @@ func (a Access) Rights(c Caller, m *Mailbox) Rights {
 	r.Send = r.SeeDraft && send
 	r.Approve = approve && send
 	r.Authorize = c.Kind == KindUser && a.Granted(c, PermMailboxAuthorize, m)
-	// Who decides what the agent may send has to choose the sender.
-	r.Lookup = draft || send || r.Authorize && m.Class == MailboxAgent
+	// Who decides what an agent may send has to choose the sender.
+	r.Lookup = draft || send || r.Authorize && (m.Class == MailboxHuman || m.Class == MailboxAgent)
 	return r
 }

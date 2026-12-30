@@ -47,6 +47,13 @@ func TestAuthorizersSeeUsableSenders(t *testing.T) {
 		if got, next, err := f.senders(ben, f.box.ID, app.PageRequest{}); err != nil || next != "" || !slices.Equal(got, usable) {
 			t.Errorf("%v, %q, %v, want %v", got, next, err, usable)
 		}
+		// In a person's mailbox, too.
+		human := f.mailbox("Human", "human@example.com")
+		mine := []string{f.newSender(f.domain.ID, "human@example.com", human.ID, true)}
+		f.access.allow(ben, human.ID, domain.PermMailboxRead, domain.PermMailboxAuthorize)
+		if got, _, err := f.senders(ben, human.ID, app.PageRequest{}); err != nil || !slices.Equal(got, mine) {
+			t.Errorf("%v, %v, want %v", got, err, mine)
+		}
 		_, _, err = f.senders(ben, other.ID, app.PageRequest{})
 		f.fails(err, domain.ErrNotFound)
 		_, _, err = f.senders(ben, "", app.PageRequest{})
@@ -66,8 +73,6 @@ func TestWhoSeesNoSenders(t *testing.T) {
 	const read, authorize = domain.PermMailboxRead, domain.PermMailboxAuthorize
 	service := domain.Caller{Kind: "service", ID: "svc_mail"}
 	each(t, func(f *fort) {
-		human := f.mailbox("Human", "human@example.com")
-		f.newSender(f.domain.ID, "human@example.com", human.ID, true)
 		f.access.revoke(dev, domain.PermMailboxDraft)
 		for name, c := range map[string]struct {
 			by          domain.Caller
@@ -77,7 +82,6 @@ func TestWhoSeesNoSenders(t *testing.T) {
 			"approves only":     {domain.Caller{Kind: domain.KindUser, ID: "approver"}, f.box.ID, []string{read, domain.PermMailboxApproveSend}},
 			"agent":             {dev, f.box.ID, []string{authorize}}, // it reads already
 			"service":           {service, f.box.ID, []string{read, authorize}},
-			"person's mailbox":  {domain.Caller{Kind: domain.KindUser, ID: "of-human"}, human.ID, []string{read, authorize}},
 			"doesn't read":      {domain.Caller{Kind: domain.KindUser, ID: "no-read"}, f.box.ID, []string{authorize}},
 			"doesn't authorize": {domain.Caller{Kind: domain.KindUser, ID: "reader"}, f.box.ID, []string{read}},
 		} {

@@ -62,6 +62,11 @@
       "file": "agent-submissions.json"
     },
     {
+      "path": "/v1/mailboxes/mbx_support/send-authorizations",
+      "status": 403,
+      "file": "events-denied.json"
+    },
+    {
       "path": "/v1/mailboxes/mbx_helper/send-authorizations",
       "file": "send-authorizations.json"
     },

@@ -470,7 +470,8 @@ type DeliveryProver interface {
 	ProveDeliveries(ctx context.Context, account Account, q DeliveryQuery) ([]ProvenDelivery, error)
 }
 
-// DomainVerifier checks the DNS records of one direction of a domain.
+// DomainVerifier checks one direction of a domain: its DNS records or, with a mail
+// server of the Fort's own, whether the server lets Uplink send.
 type DomainVerifier interface {
 	EmailProvider
 	VerifyDomain(ctx context.Context, account Account, domain string, direction Direction) (DomainCheck, error)

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// What people let the agent of a mailbox send without a review of each message.
+// What people let the agents of a mailbox send without a review of each message.
 import { createSignal, For, Show } from 'solid-js';
 import {
   AgentSendAuthorizationState as State,
   AgentSendLimitMode as LimitMode,
   AgentSendRecipientMode as SendTo,
   type AgentSendAuthorization,
+  MailboxClass,
   type Mailbox,
   type SenderIdentity,
 } from '@workfort/proto';
@@ -14,7 +15,7 @@ import { AUTHORIZATION, COPY, named, NONE, SEND_LIMIT, SEND_TO } from './copy';
 import { on } from './events';
 import { createForm, MANY, shown } from './form';
 import { canonical, canonicalList, showActor, when } from './format';
-import { MailboxPicker, ofAgent } from './mailboxes';
+import { MailboxPicker, readable } from './mailboxes';
 import { useDesk } from './nav';
 import { createQuery } from './query';
 import { ActionDialog, Badge, Button, Choice, createList, Facts, ListTable, Notice, Text, Trouble, type Option } from './ui';
@@ -147,7 +148,10 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
   const it = props.item;
   const was = it?.limits;
   const start = (n: bigint | number | undefined): LimitValue => ({ text: shown(n), cleared: false });
+  // An agent's mailbox has one agent. A person's has those that its owner gave access.
+  const anyAgent = props.mailbox.mailboxClass !== MailboxClass.AGENT;
   const form = createForm({
+    agent: '',
     sender: '',
     // Until somebody writes one, it follows the sender.
     replyTo: it?.replyToAddress as string | undefined,
@@ -164,8 +168,9 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
   const senderOf = (v: Values) => usable().find((s) => s.id === v.sender) ?? (usable().length === 1 ? usable()[0] : undefined);
   const replyToOf = (v: Values) => canonical(v.replyTo ?? (senderOf(v)?.replyToAddress || senderOf(v)?.address || ''));
   const limitsOf = (v: Values) => [readLimit(v.hourly.text, INT64), readLimit(v.daily.text, INT64), readLimit(v.each.text, INT32)] as const;
+  const agentOf = (v: Values) => (anyAgent ? v.agent.trim() : props.mailbox.assignedAgentId);
   const incomplete = (v: Values) => {
-    if (!it && !senderOf(v)) return true;
+    if (!it && (!senderOf(v) || !agentOf(v))) return true;
     if (!replyToOf(v) || (v.sendTo === SendTo.ALLOWLIST && canonicalList(v.allowed).length === 0)) return true;
     return v.limit === LimitMode.LIMITED && (limitsOf(v).includes('wrong') || limitsOf(v).every((n) => n === undefined));
   };
@@ -177,7 +182,7 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
     const all = { hourlyRecipientLimit: hourly, dailyRecipientLimit: daily, maxRecipientsPerMessage: each === undefined ? undefined : Number(each) };
     if (!it) {
       return client.createAuthorization(props.mailbox.id, {
-        agentId: props.mailbox.assignedAgentId,
+        agentId: agentOf(now),
         senderIdentityId: senderOf(now)!.id,
         replyToAddress: replyToOf(now),
         recipients,
@@ -205,7 +210,7 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
 
   const facts = () => [
     [COPY.mailbox, props.mailbox.name] as const,
-    [COPY.agent, it?.agentId ?? props.mailbox.assignedAgentId] as const,
+    ...(it || !anyAgent ? [[COPY.agent, it?.agentId ?? props.mailbox.assignedAgentId] as const] : []),
     ...(it ? ([[COPY.sender, props.nameOf(it.senderIdentityId)], [COPY.authorizedBy, showActor(it.authorizedBy)]] as const) : []),
   ];
   if (it && !active(it)) {
@@ -238,6 +243,9 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
       <Facts of={facts()} />
       <Show when={it}>
         <Usage of={it!} />
+      </Show>
+      <Show when={!it && anyAgent}>
+        <Text label={COPY.agent} required value={f().agent} onInput={form.set('agent')} />
       </Show>
       <Show when={!it}>
         <Choice
@@ -377,7 +385,7 @@ export function Sending(props: { mailbox: string }) {
   const { client } = useDesk();
   const [picked, setPicked] = createSignal('', { ownedWrite: true });
   const list = createList(
-    () => 'agents',
+    () => 'sending',
     (page, signal) => client.mailboxes(page, signal),
     MANY,
   );
@@ -385,7 +393,7 @@ export function Sending(props: { mailbox: string }) {
   const chosen = createQuery(id, async (mailbox, signal) => (mailbox ? client.mailbox(mailbox, signal) : undefined));
   return (
     <void-stack>
-      <MailboxPicker list={list} value={id()} chosen={chosen.answer().data} only={ofAgent} onChange={setPicked} />
+      <MailboxPicker list={list} value={id()} chosen={chosen.answer().data} only={readable} onChange={setPicked} />
       <Trouble answer={chosen.answer()} reload={chosen.reload} />
       <Show when={chosen.answer().data} keyed>
         {(m: Mailbox) => <Rules mailbox={m} />}

@@ -56,7 +56,7 @@ const (
 	AuthorizationRevoked AuthorizationState = "REVOKED"
 )
 
-// SendAuthorization is a person's decision that the agent of a mailbox may send
+// SendAuthorization is a person's decision that an agent of a mailbox may send
 // its own drafts without a review of each. It approves no message and opens no
 // mailbox. It stays when that person loses their rights.
 type SendAuthorization struct {
@@ -155,17 +155,18 @@ func checkLimit[T int32 | int64](field string, n *T) error {
 }
 
 // Fits says whether a new authorization can be made for this mailbox and sender.
-// active is whether a fresh directory has the agent as ACTIVE.
-func (a SendAuthorization) Fits(m Mailbox, s SenderIdentity, active bool) error {
+// active is whether a fresh directory has the agent as ACTIVE, and granted whether
+// it may read the mailbox, which in a person's one only its own grant gives it.
+func (a SendAuthorization) Fits(m Mailbox, s SenderIdentity, active, granted bool) error {
 	switch {
-	case m.Class != MailboxAgent:
-		return Invalid("mailbox_id", "it isn't the mailbox of an agent")
-	case a.AgentID != m.AssignedAgentID:
+	case m.Class == MailboxAgent && a.AgentID != m.AssignedAgentID:
 		return Invalid("agent_id", "the mailbox is assigned to another agent")
 	case s.ID == "" || s.MailboxID != m.ID:
 		return Invalid("sender_identity_id", "the mailbox has no such sender")
 	case !active:
 		return fmt.Errorf("%w: the agent isn't known to be active", ErrStateConflict)
+	case m.Class != MailboxAgent && !granted:
+		return Invalid("agent_id", "the agent has no access to the mailbox")
 	case !s.Verified || !s.Enabled:
 		return fmt.Errorf("%w: the sender can't be used now", ErrStateConflict)
 	}

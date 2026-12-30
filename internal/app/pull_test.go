@@ -323,22 +323,23 @@ func TestSMTPLater(t *testing.T) {
 	})
 }
 
-// A sign-in proves nothing about a domain.
-func TestOwnServerVerifiesNothing(t *testing.T) {
+// A sign-in proves that mail can be sent through the server, and nothing about mail
+// that comes in.
+func TestOwnServerVerifiesOnlyOutbound(t *testing.T) {
 	eachOwn(t, func(f *own) {
 		f.access.allow(ann, "", domain.PermProviderManage)
 		admin := app.NewAdmin(app.AdminStores{Providers: f.Store, Domains: f.Store, Senders: f.Store, Suppressions: f.Store, Mailboxes: f.Store, Quotas: f.Store},
 			f.auth, f.adapters, f.secret, app.NewPager([]byte("synthetic"), f.now), f.now)
-		for _, dir := range []domain.Direction{domain.Inbound, domain.Outbound} {
+		for dir, want := range map[domain.Direction]domain.VerificationStatus{domain.Inbound: domain.StatusUnsupported, domain.Outbound: domain.StatusVerified} {
 			d, err := f.Domain(f.Context(), f.domain.ID)
 			f.ok(err)
 			d, err = admin.VerifyDomain(f.Context(), ann, d.ID, dir, d.Revision)
 			f.ok(err)
-			if d.Binding(dir).Status != domain.StatusUnsupported || d.Proven(dir) {
+			if d.Binding(dir).Status != want || d.Proven(dir) != (dir == domain.Outbound) {
 				f.Errorf("%s: %+v", dir, d.Binding(dir))
 			}
 		}
-		if got := admin.Capabilities(f.conn); !slices.Equal(got, []domain.ProviderCapability{domain.CapabilitySubmit, domain.CapabilityCheckpointPull}) {
+		if got := admin.Capabilities(f.conn); !slices.Equal(got, []domain.ProviderCapability{domain.CapabilitySubmit, domain.CapabilityDomainVerify, domain.CapabilityCheckpointPull}) {
 			f.Error(got)
 		}
 	})

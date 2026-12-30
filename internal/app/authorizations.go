@@ -51,7 +51,7 @@ func (s *SendAuthorizations) visible(ctx context.Context, by domain.Caller, mail
 		return f, false, domain.ErrNotFound
 	case r.Authorize && by.Kind == domain.KindUser:
 		return f, true, nil
-	case by.Kind == domain.KindAgent && r.Draft: // only the assigned one ever has that
+	case by.Kind == domain.KindAgent && r.Draft: // only one with grants of its own has that
 		f.AgentID, f.State = by.ID, domain.AuthorizationActive
 		return f, false, nil
 	}
@@ -115,7 +115,7 @@ func audit(what string, by domain.Caller, a domain.SendAuthorization) {
 		"by", by.Principal(), "recipients", a.Recipients.Mode, "limits", a.Limits.Mode, "state", a.State)
 }
 
-// Create lets the agent of a mailbox send.
+// Create lets an agent of a mailbox send.
 func (s *SendAuthorizations) Create(ctx context.Context, by domain.Caller, a domain.SendAuthorization) (domain.SendAuthorization, error) {
 	if err := s.manages(ctx, by, a.MailboxID); err != nil {
 		return a, err
@@ -124,8 +124,16 @@ func (s *SendAuthorizations) Create(ctx context.Context, by domain.Caller, a dom
 		return a, err
 	}
 	a.AuthorizedBy = by.Actor()
+	m, err := s.stores.Mailboxes.Mailbox(ctx, a.MailboxID)
+	if err != nil {
+		return a, err
+	}
+	of, _, err := s.auth.Rights(ctx, domain.Caller{Kind: domain.KindAgent, ID: a.AgentID}, &m)
+	if err != nil {
+		return a, err
+	}
 	active := s.auth.AgentActive(a.AgentID)
-	a, err := s.stores.Authorizations.CreateSendAuthorization(ctx, a, func(m domain.Mailbox, from domain.SenderIdentity) error { return a.Fits(m, from, active) })
+	a, err = s.stores.Authorizations.CreateSendAuthorization(ctx, a, func(m domain.Mailbox, from domain.SenderIdentity) error { return a.Fits(m, from, active, of.Read) })
 	if err == nil {
 		audit("an agent was authorized to send", by, a)
 	}

@@ -14,7 +14,7 @@ type SenderIdentity struct {
 	MailboxID      string
 	Enabled        bool
 	// Verified is worked out with each read: the outbound direction of the domain
-	// is proven now.
+	// is proven now, or it sends through an enabled mail account of the Fort's own.
 	Verified bool
 	Revision int64
 }
