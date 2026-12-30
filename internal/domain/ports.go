@@ -75,7 +75,8 @@ type SuppressionStore interface {
 }
 
 // MailboxStore keeps the mailboxes. An address outside of the Fort's domains is
-// ErrInvalid, and one that is active on another mailbox ErrAddressInUse.
+// ErrInvalid, and one that is active on another mailbox, or that another mailbox
+// sends from, ErrAddressInUse.
 type MailboxStore interface {
 	CreateMailbox(ctx context.Context, m Mailbox) (Mailbox, error)
 	Mailbox(ctx context.Context, id string) (Mailbox, error)

@@ -226,6 +226,10 @@ func TestSenders(t *testing.T) {
 		}
 		off := must(f.CreateSender(ctx, domain.SenderIdentity{DomainID: d.ID, Address: "off@example.com", MailboxID: m.ID}))(f)
 		theirs := must(f.CreateSender(ctx, domain.SenderIdentity{DomainID: d.ID, Address: "other@example.com", MailboxID: other.ID, Enabled: true}))(f)
+		_, err := f.UpdateMailbox(ctx, other.ID, func(m domain.Mailbox) (domain.Mailbox, error) {
+			return m.Patched(domain.MailboxPatch{ExpectedRevision: 1, Addresses: &[]string{"other@example.com", "off@example.com"}}, true)
+		})
+		f.fails(err, domain.ErrAddressInUse) // m could go on sending from it
 		list := func(filter domain.SenderFilter) []domain.SenderIdentity {
 			f.Helper()
 			return must(f.Senders(ctx, filter, domain.Page{Limit: 9}))(f)

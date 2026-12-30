@@ -504,7 +504,9 @@ func (q querier) writeAddresses(ctx context.Context, m domain.Mailbox) error {
 		return err
 	}
 	for i, address := range m.Addresses {
-		if n, err := q.count(ctx, `SELECT 1 FROM mailbox_addresses WHERE address = ?`, address); err != nil {
+		// A sender of another mailbox has it too, or that one could go on sending as this one.
+		if n, err := q.count(ctx, `SELECT 1 FROM mailbox_addresses WHERE address = ? UNION ALL SELECT 1 FROM sender_identities WHERE address = ? AND mailbox_id <> ?`,
+			address, address, m.ID); err != nil {
 			return err
 		} else if n > 0 {
 			return domain.ErrAddressInUse
