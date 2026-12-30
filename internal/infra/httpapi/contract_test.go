@@ -338,6 +338,8 @@ func TestAuthorization(t *testing.T) {
 			got = r.Send
 		case c.Op == "approve":
 			got = r.Approve
+		case c.Op == "authorize_send":
+			got = r.Authorize
 		case c.Op == "manage":
 			got = r.Manage
 		case strings.HasPrefix(c.Op, "MAILBOX_EVENT_KIND_"):

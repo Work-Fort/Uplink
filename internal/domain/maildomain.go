@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Direction is a direction of mail.
@@ -176,8 +177,9 @@ var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-
 // NormalizeDomain returns a domain in lower case. An international one must be in
 // its ASCII form.
 func NormalizeDomain(field, name string) (string, error) {
+	ascii := isASCII(name) // some other letters have an ASCII one as their lower case
 	name = strings.ToLower(name)
-	if len(name) > 253 || !domainName.MatchString(name) {
+	if !ascii || len(name) > 253 || !domainName.MatchString(name) {
 		return "", Invalid(field, "it must be a domain name, in its ASCII form")
 	}
 	return name, nil
@@ -185,8 +187,15 @@ func NormalizeDomain(field, name string) (string, error) {
 
 var localPart = regexp.MustCompile("^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$")
 
+func isASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
+}
+
 // NormalizeAddress returns an email address in lower case, and its domain.
 func NormalizeAddress(field, address string) (normal, domain string, err error) {
+	if !isASCII(address) {
+		return "", "", Invalid(field, "it must be an email address")
+	}
 	normal = strings.ToLower(address)
 	at := strings.LastIndexByte(normal, '@')
 	if at < 1 || at > 64 || !localPart.MatchString(normal[:at]) {

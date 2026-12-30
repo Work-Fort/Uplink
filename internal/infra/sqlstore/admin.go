@@ -591,6 +591,8 @@ func (s *Store) UnreadCount(ctx context.Context, mailboxID string) (n int64, err
 const (
 	mailboxOwner    = "mailbox:"
 	connectionOwner = "connection:"
+	// authorizationOwner is before the ID of what an agent sends under.
+	authorizationOwner = "authorization:"
 )
 
 func (q querier) usage(ctx context.Context, owner string, t time.Time) (u domain.Usage, err error) {
@@ -608,15 +610,39 @@ func (q querier) usage(ctx context.Context, owner string, t time.Time) (u domain
 	return u, nil
 }
 
+// reserve counts n recipients. A count stops at the largest int64 instead of
+// wrapping around.
 func (q querier) reserve(ctx context.Context, owner string, n int, t time.Time) error {
 	hour, day, month := domain.Windows(t)
 	for period, start := range map[string]time.Time{"hour": hour, "day": day, "month": month} {
 		if err := q.exec(ctx, `INSERT INTO quota_usage (owner, period, starts_at, used) VALUES (?, ?, ?, ?)
-			ON CONFLICT (owner, period, starts_at) DO UPDATE SET used = quota_usage.used + excluded.used`, owner, period, ms(start), n); err != nil {
+			ON CONFLICT (owner, period, starts_at) DO UPDATE SET used = CASE WHEN quota_usage.used > 9223372036854775807 - excluded.used
+				THEN 9223372036854775807 ELSE quota_usage.used + excluded.used END`, owner, period, ms(start), n); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// release takes back what reserve counted at t, whose windows can be over.
+func (q querier) release(ctx context.Context, owner string, n int, t time.Time) error {
+	hour, day, month := domain.Windows(t)
+	for period, start := range map[string]time.Time{"hour": hour, "day": day, "month": month} {
+		if err := q.exec(ctx, `UPDATE quota_usage SET used = CASE WHEN used > ? THEN used - ? ELSE 0 END WHERE owner = ? AND period = ? AND starts_at = ?`,
+			n, n, owner, period, ms(start)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// quotaOwners are those whose quotas have the recipients of a submission.
+func quotaOwners(s domain.Submission) []string {
+	out := []string{mailboxOwner + s.MailboxID, connectionOwner + s.ConnectionID}
+	if s.Authorization != nil {
+		out = append(out, authorizationOwner+s.Authorization.AuthorizationID)
+	}
+	return out
 }
 
 // MailboxUsage implements domain.QuotaStore.

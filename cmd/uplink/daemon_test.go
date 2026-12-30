@@ -467,13 +467,14 @@ func TestMailboxes(t *testing.T) {
 			d.Errorf("%v", q)
 		}
 		d.as("nobody", "404 not_found", "GET", path+"/quota", nil)
+		d.as("nobody", "404 not_found", "GET", path+"/send-authorizations", nil)
 	})
 }
 
 func TestPolicy(t *testing.T) {
 	each(t, func(d *daemon) {
 		const base = "/v1/policy/shared"
-		if got := d.admin("200", "GET", base+"/capabilities", nil); len(got["capabilities"].([]any)) != 13 {
+		if got := d.admin("200", "GET", base+"/capabilities", nil); len(got["capabilities"].([]any)) != 14 {
 			d.Errorf("%v", got)
 		}
 		const rules = `{"rules": [{"principals": ["user:admin"], "grants": [{"permission": "uplink:policy:admin"}, {"permission": "uplink:policy:read"}]},

@@ -259,6 +259,8 @@ const (
 	FailureSender     FailureReason = "SENDER_UNVERIFIED"
 	FailureRejected   FailureReason = "PROVIDER_REJECTED"
 	FailureTimedOut   FailureReason = "RECONCILIATION_TIMED_OUT"
+	// FailureUnauthorized: the authorization of the agent was revoked or changed.
+	FailureUnauthorized FailureReason = "AUTHORIZATION_REVOKED"
 )
 
 // HeaderKind is the header that a recipient is in.
@@ -338,16 +340,21 @@ type Submission struct {
 	SenderIdentityID string
 	ConnectionID     string // the only one that it is ever sent through
 	SubmittedBy      Actor
-	ApprovedBy       *Actor
-	SnapshotHash     string
-	Recipients       []Recipient
-	State            SubmissionState
-	FailureReason    FailureReason
-	RetryAfter       time.Time
-	DeliveryID       string
-	// FirstAttemptAt is when the provider was first asked to take it, while its
-	// answer isn't known. Zero before that.
-	FirstAttemptAt    time.Time
+	// ApprovedBy is the person who approved the draft, and Authorization is there
+	// instead when an agent sent it without one. Never both.
+	ApprovedBy    *Actor
+	Authorization *SendProvenance
+	SnapshotHash  string
+	Recipients    []Recipient
+	State         SubmissionState
+	FailureReason FailureReason
+	RetryAfter    time.Time
+	DeliveryID    string
+	// FirstAttemptAt is when the provider was asked to take it, while its answer
+	// isn't known for everyone who is QUEUED. Zero before that, and after it.
+	FirstAttemptAt time.Time
+	// Called is whether the provider was ever asked, whatever it answered.
+	Called            bool
 	ProviderMessageID string // stays inside Uplink
 	Revision          int64
 	CreatedAt         time.Time

@@ -13,6 +13,7 @@ const (
 	PermMailboxDraft        = "uplink:mailbox:draft"
 	PermMailboxSend         = "uplink:mailbox:send"
 	PermMailboxApproveSend  = "uplink:mailbox:approve_send"
+	PermMailboxAuthorize    = "uplink:mailbox:authorize_send"
 	PermQuarantineManage    = "uplink:quarantine:manage"
 	PermStorageReadTotals   = "uplink:storage:read_totals"
 	PermStoragePrune        = "uplink:storage:prune"
@@ -60,6 +61,8 @@ var Capabilities = []Capability{
 		Description: "Confirm and send drafts from this mailbox.", Privileged: true, ExplicitOnly: true, ByMailbox: true},
 	{Name: PermMailboxApproveSend, Category: "Mailboxes", Label: "Approve agent mail",
 		Description: "Review and approve agent-written drafts before sending.", Privileged: true, ExplicitOnly: true, ByMailbox: true},
+	{Name: PermMailboxAuthorize, Category: "Mailboxes", Label: "Manage agent sending",
+		Description: "Decide whether an agent can send mail from this mailbox without per-message approval.", Privileged: true, ExplicitOnly: true, ByMailbox: true},
 	{Name: PermQuarantineManage, Category: "Quarantine", Label: "Manage quarantine",
 		Description: "Review quarantine metadata and reprocess or discard unrouted mail.", Privileged: true, ExplicitOnly: true},
 	{Name: PermStorageReadTotals, Category: "Storage", Label: "View Fort storage totals",

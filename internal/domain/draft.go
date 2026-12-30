@@ -227,6 +227,18 @@ func (d Draft) MaySubmit(by Caller, r Rights) error {
 	return nil
 }
 
+// MaySend says whether an agent with these rights to the mailbox may send the
+// draft, if it is authorized to. It is for the agent that created it.
+func (d Draft) MaySend(by Caller, r Rights) error {
+	if err := d.MayChange(by, r); err != nil {
+		return err
+	}
+	if by.Kind != KindAgent {
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
 // Allows says whether the limits let a message go to these recipients.
 func (l OutboundLimits) Allows(rs []Recipient) error {
 	if l.MaxPerMessage != nil && len(rs) > int(*l.MaxPerMessage) {
@@ -252,6 +264,8 @@ type SubmitRequest struct {
 	IdempotencyKey string
 	// RequestHash says whether a repeat is of the same request.
 	RequestHash string
+	// AuthorizationID is what an agent sends under, or "".
+	AuthorizationID string
 }
 
 // SubmitState is what a submission is checked against, read in the transaction
@@ -264,9 +278,22 @@ type SubmitState struct {
 	MailboxUsage    Usage
 	ConnectionUsage Usage
 	Suppressed      []string // of the recipients
+	// Authorization is the one that an agent names, and empty when there is none.
+	Authorization      SendAuthorization
+	AuthorizationUsage Usage
 }
 
-func over(used, n int64, limit *int64) bool { return limit != nil && used+n > *limit }
+// over says whether n more don't fit. The sum could be more than an int64 holds.
+func over(used, n int64, limit *int64) bool { return limit != nil && n > *limit-used }
+
+// someone returns who gets the draft: at least one.
+func (d Draft) someone() ([]Recipient, error) {
+	rs := d.Recipients()
+	if len(rs) == 0 {
+		return nil, fmt.Errorf("%w: the draft has no recipients", ErrStateConflict)
+	}
+	return rs, nil
+}
 
 // Submission checks everything after the caller's rights, in the order of the
 // contract, and returns what to queue.
@@ -283,12 +310,24 @@ func (s SubmitState) Submission(by Actor, revision int64, hash string) (Submissi
 	if d.NeedsApproval() && d.Status != DraftPendingReview {
 		return no("the draft needs a review first")
 	}
+	rs, err := d.someone()
+	if err != nil {
+		return Submission{}, err
+	}
+	out, err := s.queue(by, hash, rs)
+	if d.NeedsApproval() {
+		out.ApprovedBy = &by
+	}
+	return out, err
+}
+
+// queue checks what holds for all mail of the mailbox, whoever sends it.
+func (s SubmitState) queue(by Actor, hash string, rs []Recipient) (Submission, error) {
+	d, no := s.Draft, func(why string) (Submission, error) {
+		return Submission{}, fmt.Errorf("%w: %s", ErrStateConflict, why)
+	}
 	if !s.Sender.Verified || !s.Sender.Enabled || !s.Connection.Enabled {
 		return no("the sender can't be used now")
-	}
-	rs := d.Recipients()
-	if len(rs) == 0 {
-		return no("the draft has no recipients")
 	}
 	if err := s.Mailbox.Limits.Allows(rs); err != nil {
 		return Submission{}, err
@@ -301,12 +340,8 @@ func (s SubmitState) Submission(by Actor, revision int64, hash string) (Submissi
 		over(s.ConnectionUsage.Day, n, s.Connection.DailyCap) || over(s.ConnectionUsage.Month, n, s.Connection.MonthlyCap) {
 		return Submission{}, ErrQuotaExhausted
 	}
-	out := Submission{MailboxID: d.MailboxID, DraftID: d.ID, SenderIdentityID: d.SenderIdentityID, ConnectionID: s.Connection.ID,
-		SubmittedBy: by, SnapshotHash: hash, Recipients: rs, State: SubmissionQueued}
-	if d.NeedsApproval() {
-		out.ApprovedBy = &by
-	}
-	return out, nil
+	return Submission{MailboxID: d.MailboxID, DraftID: d.ID, SenderIdentityID: d.SenderIdentityID, ConnectionID: s.Connection.ID,
+		SubmittedBy: by, SnapshotHash: hash, Recipients: rs, State: SubmissionQueued}, nil
 }
 
 // DispatchState is a submission with what it is checked against again before the
@@ -351,40 +386,84 @@ func (s *Submission) Suppress(suppressed []string, now time.Time) (send []Recipi
 	return send
 }
 
-// Fail ends the submission for every recipient that is still waiting.
+// Fail ends the submission for every recipient that is still waiting. It is only
+// for what the provider surely doesn't have. A right that is gone is
+// REVOKED_BEFORE_DISPATCH only if the provider was never called.
 func (s *Submission) Fail(why FailureReason, now time.Time) {
+	revoked := why == FailureRevoked || why == FailureUnauthorized
 	s.Recipients = slices.Clone(s.Recipients)
 	for i := range s.Recipients {
-		if r := &s.Recipients[i]; r.State == RecipientQueued {
+		if r := &s.Recipients[i]; r.State == RecipientQueued || revoked && r.State == RecipientDeferred {
 			r.State, r.FailureReason, r.UpdatedAt = RecipientFailed, why, now
 		}
 	}
 	s.FailureReason, s.RetryAfter, s.FirstAttemptAt = why, time.Time{}, time.Time{}
-	if s.State = StateOf(s.Recipients); why == FailureRevoked {
+	if s.State = StateOf(s.Recipients); revoked && !s.Called {
 		s.State = SubmissionRevoked
 	}
 	s.Revision++
 }
 
-// Accept records the provider's answer for every recipient that was waiting.
+// Call records that the provider is asked now. Until it answers, it may have the
+// message.
+func (s *Submission) Call(now time.Time) {
+	s.State, s.FirstAttemptAt, s.Called, s.FailureReason, s.RetryAfter = SubmissionDispatching, now, true, "", time.Time{}
+	s.Revision++
+}
+
+// Unanswered says whether the provider may have the message for those who are
+// QUEUED.
+func (s Submission) Unanswered() bool { return !s.FirstAttemptAt.IsZero() }
+
+// Begun says whether something is known of a recipient from the provider.
+func (s Submission) Begun() bool {
+	return slices.ContainsFunc(s.Recipients, func(r Recipient) bool { return r.State != RecipientQueued && r.State != RecipientSuppressed })
+}
+
+// Waiting says whether a recipient is QUEUED.
+func (s Submission) Waiting() bool {
+	return slices.ContainsFunc(s.Recipients, func(r Recipient) bool { return r.State == RecipientQueued })
+}
+
+// follow sets the state that follows from the recipients.
+func (s *Submission) follow() {
+	if s.State = StateOf(s.Recipients); s.Waiting() && s.Unanswered() {
+		s.State = SubmissionReconciling
+	}
+}
+
+// Accept records the provider's answer for the recipients that were waiting. As
+// long as it is unknown for one, that one may have been sent to.
 func (s *Submission) Accept(r SubmitResult, now time.Time) {
+	before, unknown := *s, false
 	s.Recipients = slices.Clone(s.Recipients)
 	for i := range s.Recipients {
 		to := &s.Recipients[i]
-		if to.State != RecipientQueued {
+		if to.State != RecipientQueued || slices.Contains(r.NotTaken, to.Address) {
 			continue
 		}
-		to.State, to.UpdatedAt = RecipientAccepted, now
-		if news, ok := r.Recipients[to.Address]; ok && news != RecipientQueued {
-			to.State = news
+		news, ok := r.Recipients[to.Address]
+		if !ok {
+			news = RecipientAccepted
 		}
-		if to.State == RecipientFailed {
+		if news == RecipientQueued {
+			unknown = true
+			continue
+		}
+		if to.State, to.UpdatedAt = news, now; news == RecipientFailed {
 			to.FailureReason = FailureRejected
 		}
 	}
-	s.State, s.FailureReason, s.RetryAfter, s.FirstAttemptAt = StateOf(s.Recipients), "", time.Time{}, time.Time{}
-	s.ProviderMessageID = r.ProviderMessageID
-	s.Revision++
+	if !unknown {
+		s.FirstAttemptAt, s.RetryAfter, s.FailureReason = time.Time{}, time.Time{}, ""
+	}
+	s.follow()
+	if r.ProviderMessageID != "" {
+		s.ProviderMessageID = r.ProviderMessageID
+	}
+	if !slices.Equal(s.Recipients, before.Recipients) || s.State != before.State || s.FirstAttemptAt != before.FirstAttemptAt || s.ProviderMessageID != before.ProviderMessageID {
+		s.Revision++
+	}
 }
 
 // Observe applies news about the recipients that it names, and only those. It
@@ -394,7 +473,7 @@ func (s *Submission) Observe(e DeliveryEvent, now time.Time) (named []string) {
 	s.Recipients = slices.Clone(s.Recipients)
 	for i := range s.Recipients {
 		r := &s.Recipients[i]
-		if !slices.ContainsFunc(e.Recipients, func(a string) bool { return strings.EqualFold(a, r.Address) }) {
+		if !e.Names(r.Address) {
 			continue
 		}
 		named = append(named, r.Address)
@@ -403,7 +482,10 @@ func (s *Submission) Observe(e DeliveryEvent, now time.Time) (named []string) {
 		}
 	}
 	if changed {
-		s.State = StateOf(s.Recipients)
+		if !s.Waiting() {
+			s.FirstAttemptAt = time.Time{}
+		}
+		s.follow()
 		s.Revision++
 	}
 	return named

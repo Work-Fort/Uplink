@@ -184,6 +184,14 @@ func (s *server) mailRoutes() {
 			SnapshotHash: in.ExpectedSnapshotHash, Confirm: in.Confirm, IdempotencyKey: in.IdempotencyKey})
 		return answer{http.StatusAccepted, toSubmission(sub)}, err
 	})
+	s.handle("POST "+draft+"/submit-authorized", func(r *http.Request, by domain.Caller) (answer, error) {
+		var in uplinkv1.SubmitAuthorizedDraftRequest
+		if err := readBody(r, &in); err != nil {
+			return answer{}, err
+		}
+		sub, err := m.SubmitAuthorized(r.Context(), by, r.PathValue("id"), r.PathValue("draft"), authorizedSubmit(&in))
+		return answer{http.StatusAccepted, toSubmission(sub)}, err
+	})
 
 	// Submissions.
 	s.handle("GET "+box+"/submissions", func(r *http.Request, by domain.Caller) (answer, error) {
@@ -388,6 +396,9 @@ func toSubmission(s domain.Submission) *uplinkv1.Submission {
 		FailureReason: failure(s.FailureReason), RetryAfter: stamp(s.RetryAfter), DeliveryId: s.DeliveryID, Revision: s.Revision, CreatedAt: stamp(s.CreatedAt), UpdatedAt: stamp(s.UpdatedAt)}
 	if s.ApprovedBy != nil {
 		out.ApprovedBy = toActor(*s.ApprovedBy)
+	}
+	if p := s.Authorization; p != nil {
+		out.AgentAuthorization = &uplinkv1.AgentSendProvenance{AuthorizationId: p.AuthorizationID, AuthorizationRevision: p.Revision, AuthorizedBy: toActor(p.AuthorizedBy)}
 	}
 	for _, r := range s.Recipients {
 		out.Recipients = append(out.Recipients, &uplinkv1.SubmissionRecipientOutcome{Address: r.Address, UpdatedAt: stamp(r.UpdatedAt), FailureReason: failure(r.FailureReason),

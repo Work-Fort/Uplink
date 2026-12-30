@@ -538,12 +538,12 @@ type lost struct {
 	once sync.Once
 }
 
-func (l *lost) AcceptSubmission(ctx context.Context, id string, c domain.MessageContent, to domain.Delivery, next func(domain.Submission) (domain.Submission, error)) (domain.Submission, error) {
+func (l *lost) AcceptSubmission(ctx context.Context, id string, c domain.MessageContent, to domain.Delivery, retry time.Time, next func(domain.Submission) (domain.Submission, error)) (domain.Submission, error) {
 	err := error(nil)
 	if l.once.Do(func() { err = errors.New("the process ended") }); err != nil {
 		return domain.Submission{}, err
 	}
-	return l.SubmissionStore.AcceptSubmission(ctx, id, c, to, next)
+	return l.SubmissionStore.AcceptSubmission(ctx, id, c, to, retry, next)
 }
 
 func TestCrashBeforeTheAnswerIsStored(t *testing.T) {

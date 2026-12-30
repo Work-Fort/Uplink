@@ -444,6 +444,8 @@ type Rights struct {
 	Approve  bool // send any other draft
 	Manage   bool // configuration, which never gives content
 	Lookup   bool // the usable sender identities
+	// Authorize: decide what the agent of the mailbox may send without a review.
+	Authorize bool
 }
 
 // Rights works them out.
@@ -462,5 +464,6 @@ func (a Access) Rights(c Caller, m *Mailbox) Rights {
 	r.Send = r.SeeDraft && send
 	r.Approve = approve && send
 	r.Lookup = draft || send
+	r.Authorize = c.Kind == KindUser && a.Granted(c, PermMailboxAuthorize, m)
 	return r
 }

@@ -112,6 +112,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	api := &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy, Stopping: ctx.Done(),
 		Mail: app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store},
 			auth, objects, adapters, pages, time.Now, dispatcher.Wake),
+		Sending: app.NewSendAuthorizations(app.SendAuthorizationStores{Mailboxes: store, Authorizations: store}, auth, pages, time.Now),
 		Inbound: inbound, Webhooks: webhooks,
 		Events:  app.NewEvents(store, store, auth, pages),
 		Storage: app.NewStorage(store, store, auth, pages, time.Now),
