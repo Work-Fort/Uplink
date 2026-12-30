@@ -46,6 +46,14 @@ describe('the copy', () => {
         ...['One email address per line. Addresses are saved in lowercase.', 'Save rule', 'Revoke rule', 'Clear limit', 'Revoke agent sending'],
         ...['This agent will return to drafts only, and queued messages under this rule will not send.', 'Revoke', 'Revoked'],
         ...['Sent under agent rule', 'Approved by human', 'Rule changed or revoked', 'Sent this hour', 'Sent today'],
+        // Inbox import
+        ...['Inbox import', 'Importing into', 'Destination mailbox', 'Messages to import', 'New messages only', 'Existing and new messages'],
+        ...['Review import', 'Start import', 'Stop import', 'Source account', 'Folder', 'Who can read this mailbox', 'No current readers.', 'Show more'],
+        ...['Stop importing mail from this account? Already imported messages stay in the mailbox.'],
+        'All mail in this inbox — including forwards, aliases, and Bcc messages — goes to this mailbox only. Anyone who can read this mailbox now or later can see imported mail. Importing does not verify domains or grant sending permission.',
+        'Replacing an active import with new messages only skips mail not yet imported under the previous setting. Those messages stay untouched at your mail provider.',
+        ...['I understand who can read this mailbox and want to import this entire inbox into it', 'Refresh preview', 'Imported', 'Imported from'],
+        ...['Access or account details changed since this preview. Refresh to review the latest details.', 'Person', 'Group', 'Team', 'Everyone'],
       ].sort(),
     );
   });
@@ -64,6 +72,8 @@ describe('the copy', () => {
       [copy.CLASS, proto.MailboxClass],
       [copy.THROTTLE, proto.ThrottleState],
       [copy.AUTHORIZATION, proto.AgentSendAuthorizationState],
+      [copy.IMPORT_MODE, proto.InboxImportMode],
+      [copy.READER, proto.InboxImportReaderKind],
     ] as [Record<number, string>, object][]) {
       const values = Object.values(of).filter((v) => typeof v === 'number' && v !== 0);
       expect(Object.keys(names).map(Number)).toEqual(values);

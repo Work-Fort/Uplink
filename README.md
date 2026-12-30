@@ -220,6 +220,8 @@ mail: no header chooses another mailbox. It needs `uplink:provider:manage`, and
    has changed, and works once.
 3. `POST .../revoke` ends the import. What was imported stays in the mailbox.
 
+In the web UI that is Settings, Providers, Inbox import.
+
 - `NEW_ONLY` takes the mail that arrives after the `PUT`. Uplink reads where the inbox
   ends during the call, so the server must answer then. `INCLUDE_EXISTING` also takes
   all that is there.

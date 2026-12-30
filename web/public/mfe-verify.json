@@ -82,6 +82,10 @@
       "file": "provider-quota.json"
     },
     {
+      "path": "/v1/providers/con_inbox/inbox-import",
+      "file": "inbox-import.json"
+    },
+    {
       "path": "/v1/domains",
       "file": "domains.json"
     },
@@ -451,6 +455,62 @@
           "action": "expect_visible",
           "target": {
             "text": "Approved by human"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inbox-import",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/settings"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Importing into Support"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Inbox import: Team inbox"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "dialog",
+            "name": "Inbox import: Team inbox"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Review import"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Stop import"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "dialog",
+            "name": "Stop import"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Stop importing mail from this account? Already imported messages stay in the mailbox."
           }
         }
       ]
