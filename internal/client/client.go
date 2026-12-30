@@ -20,6 +20,7 @@ import (
 	"time"
 
 	commonv1 "github.com/Work-Fort/Proto/gen/go/workfort/common/v1"
+	policyv1 "github.com/Work-Fort/Proto/gen/go/workfort/policy/v1"
 	"github.com/Work-Fort/Proto/wire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -59,7 +60,9 @@ type APIError struct {
 	Status int
 	// Problem is nil when the answer wasn't one.
 	Problem *commonv1.Problem
-	token   string
+	// Report says why a policy was not saved, or is nil.
+	Report *policyv1.ValidationReport
+	token  string
 }
 
 func (e *APIError) Error() string {
@@ -84,6 +87,9 @@ func (e *APIError) Error() string {
 		if p.Code != "" {
 			code = p.Code + ", "
 		}
+	}
+	if e.Report != nil {
+		text = strings.Join(append([]string{"the policy is not valid, so it was not saved"}, Findings(e.Report)...), "; ")
 	}
 	out := fmt.Sprintf("%s (%sHTTP %d)", text, code, e.Status)
 	if e.token != "" { // a proxy could quote the request
@@ -221,6 +227,11 @@ func (c *Client) refusal(status int, body []byte) error {
 	var p commonv1.Problem
 	if wire.Unmarshal(body, &p) == nil && (p.Code != "" || p.Detail != "" || p.Title != "") {
 		out.Problem = &p
+	} else if status == http.StatusUnprocessableEntity { // a rollback answers alike
+		var saved policyv1.ReplacePolicyResponse
+		if wire.Unmarshal(body, &saved) == nil {
+			out.Report = saved.Report
+		}
 	}
 	return out
 }

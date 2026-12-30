@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	netmail "net/mail"
 	"os"
@@ -119,9 +118,6 @@ func addresses(flag string, values []string) (out []*uplinkv1.EmailAddress, err 
 	return out, nil
 }
 
-// maxBody is above what Uplink takes in any configuration.
-const maxBody = 8 << 20
-
 // onto writes what has a flag over in.
 func (t *content) onto(cmd *cobra.Command, in *uplinkv1.CreateDraftRequest) error {
 	set := cmd.Flags().Changed
@@ -145,23 +141,11 @@ func (t *content) onto(cmd *cobra.Command, in *uplinkv1.CreateDraftRequest) erro
 		}
 	}
 	if set("body-file") {
-		from := cmd.InOrStdin()
-		if t.bodyFile != "-" {
-			f, err := os.Open(t.bodyFile)
-			if err != nil {
-				return err
-			}
-			defer f.Close() //nolint:errcheck // only read
-			from = f
-		}
-		raw, err := io.ReadAll(io.LimitReader(from, maxBody+1))
+		text, err := readInput(cmd, "body-file", t.bodyFile)
 		if err != nil {
-			return fmt.Errorf("--body-file: %w", err)
+			return err
 		}
-		if len(raw) > maxBody {
-			return errors.New("--body-file: the text is too long")
-		}
-		in.BodyText = string(raw)
+		in.BodyText = text
 	}
 	return nil
 }
@@ -194,22 +178,14 @@ func ownReplyTo(ctx context.Context, api *client.Client, d *uplinkv1.Draft) ([]*
 	if len(d.ReplyTo) != 1 || d.ReplyTo[0].DisplayName != "" {
 		return d.ReplyTo, nil
 	}
-	q := &uplinkv1.ListSenderIdentitiesRequest{MailboxId: d.MailboxId}
-	for {
-		found, err := api.Senders(ctx, q)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range found.SenderIdentities {
-			if s.Id == d.SenderIdentityId && s.ReplyToAddress == d.ReplyTo[0].Address {
-				return nil, nil
-			}
-		}
-		if found.NextPageToken == "" || found.NextPageToken == q.PageToken {
-			return d.ReplyTo, nil
-		}
-		q.PageToken = found.NextPageToken
+	from, err := findSender(ctx, api, d.MailboxId, d.SenderIdentityId)
+	if err != nil {
+		return nil, err
 	}
+	if from != nil && from.ReplyToAddress == d.ReplyTo[0].Address {
+		return nil, nil
+	}
+	return d.ReplyTo, nil
 }
 
 func updateDraft(c *connection) *cobra.Command {
@@ -374,8 +350,10 @@ func requestReview(c *connection) *cobra.Command {
 func submit(c *connection) *cobra.Command {
 	var s shown
 	var confirm bool
-	var key string
-	cmd := &cobra.Command{Use: "submit <mailbox-id> <draft-id>", Short: "Send a draft", Long: `Sends a draft, which can't be undone. Look at it with "uplink drafts get" first.`, Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+	var key, authorization string
+	var authorized int64
+	cmd := &cobra.Command{Use: "submit <mailbox-id> <draft-id>", Short: "Send a draft", Long: `Sends a draft, which can't be undone. Look at it with "uplink drafts get" first.
+An agent sends its own drafts with --authorization, which "uplink sending list" names.`, Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		if !confirm {
 			return errors.New("nothing was sent: add --confirm to send this draft")
 		}
@@ -389,11 +367,26 @@ func submit(c *connection) *cobra.Command {
 		if key == "" {
 			key = uuid.NewString()
 		}
-		sent, err := api.Submit(cmd.Context(), args[0], args[1], &uplinkv1.SubmitDraftRequest{ExpectedRevision: s.revision, ExpectedSnapshotHash: s.hash, Confirm: true, IdempotencyKey: key})
+		var sent *uplinkv1.Submission
+		same := ""
+		if authorization != "" {
+			if !cmd.Flags().Changed("authorization-revision") {
+				rule, err := api.SendAuthorization(cmd.Context(), args[0], authorization)
+				if err != nil {
+					return err
+				}
+				authorized = rule.Revision
+			}
+			same = fmt.Sprintf(" --authorization-revision %d", authorized)
+			sent, err = api.SubmitAuthorized(cmd.Context(), args[0], args[1], &uplinkv1.SubmitAuthorizedDraftRequest{ExpectedRevision: s.revision, ExpectedSnapshotHash: s.hash,
+				AuthorizationId: authorization, ExpectedAuthorizationRevision: authorized, IdempotencyKey: key})
+		} else {
+			sent, err = api.Submit(cmd.Context(), args[0], args[1], &uplinkv1.SubmitDraftRequest{ExpectedRevision: s.revision, ExpectedSnapshotHash: s.hash, Confirm: true, IdempotencyKey: key})
+		}
 		if client.Unanswered(err) {
 			// Only the very same request can't send it twice.
-			return fmt.Errorf("%w\nIt is not known if the draft was sent. To try again without sending it twice, add --revision %d --snapshot-hash %s --idempotency-key %s",
-				err, s.revision, inLine(s.hash), inLine(key))
+			return fmt.Errorf("%w\nIt is not known if the draft was sent. To try again without sending it twice, add --revision %d --snapshot-hash %s --idempotency-key %s%s",
+				err, s.revision, inLine(s.hash), inLine(key), same)
 		}
 		if err != nil {
 			return err
@@ -403,5 +396,7 @@ func submit(c *connection) *cobra.Command {
 	s.addFlags(cmd)
 	cmd.Flags().BoolVar(&confirm, "confirm", false, "really send it")
 	cmd.Flags().StringVar(&key, "idempotency-key", "", "the same key sends the same draft only once (default a new one)")
+	cmd.Flags().StringVar(&authorization, "authorization", "", "for agents: ID of the sending rule to send under")
+	cmd.Flags().Int64Var(&authorized, "authorization-revision", 0, "the revision of the rule that you looked at (default the current one)")
 	return cmd
 }

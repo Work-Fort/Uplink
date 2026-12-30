@@ -93,13 +93,20 @@ func mailboxQuota(c *connection) *cobra.Command {
 }
 
 // limitFlags are caps: a number, or "none".
-type limitFlags struct{ daily, hourly, message string }
+type limitFlags struct {
+	daily, hourly, message string
+	recipients, domains    []string
+}
+
+var mailboxLimits = []string{"daily-limit", "hourly-limit", "max-recipients", "allowed-recipient", "allowed-domain"}
 
 func (l *limitFlags) addFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringVar(&l.daily, "daily-limit", "", "most recipients in a day: a number, or none")
 	f.StringVar(&l.hourly, "hourly-limit", "", "most recipients in an hour: a number, or none")
 	f.StringVar(&l.message, "max-recipients", "", "most recipients of one message: a number, or none")
+	f.StringArrayVar(&l.recipients, "allowed-recipient", nil, `an address that it may send to (repeatable); replaces all, and "" removes them`)
+	f.StringArrayVar(&l.domains, "allowed-domain", nil, `a domain that it may send to (repeatable); replaces all, and "" removes them`)
 }
 
 func limit[N int32 | int64](flag, s string, bits int, to **N) error {
@@ -121,8 +128,24 @@ func limit[N int32 | int64](flag, s string, bits int, to **N) error {
 
 // onto changes the limits that have a flag.
 func (l *limitFlags) onto(m *uplinkv1.OutboundLimits) error {
+	if l.recipients != nil {
+		m.AllowedRecipients = filled(l.recipients)
+	}
+	if l.domains != nil {
+		m.AllowedRecipientDomains = filled(l.domains)
+	}
 	return errors.Join(limit("daily-limit", l.daily, 64, &m.DailyRecipientCap), limit("hourly-limit", l.hourly, 64, &m.HourlyRecipientCap),
 		limit("max-recipients", l.message, 32, &m.MaxRecipientsPerMessage))
+}
+
+// filled is a list without empty values, so that one "" makes it empty.
+func filled(values []string) (out []string) {
+	for _, v := range values {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func createMailbox(c *connection) *cobra.Command {
@@ -173,7 +196,7 @@ func updateMailbox(c *connection) *cobra.Command {
 	var sensitive bool
 	var limits limitFlags
 	cmd := &cobra.Command{Use: "update <mailbox-id>", Short: "Change a mailbox", Long: "Changes what has a flag, and leaves the rest as it is.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if !changed(cmd, "name", "address", "sensitive", "daily-limit", "hourly-limit", "max-recipients") {
+		if !changed(cmd, append([]string{"name", "address", "sensitive"}, mailboxLimits...)...) {
 			return errNothing
 		}
 		if err := limits.onto(&uplinkv1.OutboundLimits{}); err != nil {
@@ -184,7 +207,7 @@ func updateMailbox(c *connection) *cobra.Command {
 			return err
 		}
 		in := &uplinkv1.UpdateMailboxRequest{ExpectedRevision: revision}
-		newLimits := changed(cmd, "daily-limit", "hourly-limit", "max-recipients")
+		newLimits := changed(cmd, mailboxLimits...)
 		if !cmd.Flags().Changed("revision") || newLimits {
 			now, err := api.Mailbox(cmd.Context(), args[0])
 			if err != nil {
@@ -209,12 +232,7 @@ func updateMailbox(c *connection) *cobra.Command {
 			in.Sensitive = &sensitive
 		}
 		if cmd.Flags().Changed("address") {
-			in.Addresses = &uplinkv1.StringListPatch{}
-			for _, a := range addresses {
-				if a != "" {
-					in.Addresses.Values = append(in.Addresses.Values, a)
-				}
-			}
+			in.Addresses = &uplinkv1.StringListPatch{Values: filled(addresses)}
 		}
 		m, err := api.UpdateMailbox(cmd.Context(), args[0], in)
 		if err != nil {

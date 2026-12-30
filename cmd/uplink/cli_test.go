@@ -245,8 +245,9 @@ func TestCLIDraftLifecycleAndDirectAttachments(t *testing.T) {
 		}
 		id := draft.Id
 		// What has no flag stays, but the Reply-To of the sender is not made the draft's own.
-		got := read[uplinkv1.Draft](writer, "drafts", "update", box, id, "--subject", "New plans", "--cc", "")
-		if got.Subject != "New plans" || len(got.To) != 3 || len(got.Cc) != 0 || got.BodyText != draft.BodyText || got.Revision != 2 {
+		title := "New plans " + box
+		got := read[uplinkv1.Draft](writer, "drafts", "update", box, id, "--subject", title, "--cc", "")
+		if got.Subject != title || len(got.To) != 3 || len(got.Cc) != 0 || got.BodyText != draft.BodyText || got.Revision != 2 {
 			d.Errorf("%v", got)
 		}
 		domains := d.admin("200", "GET", "/v1/domains", nil)["domains"].([]any)
@@ -304,9 +305,13 @@ func TestCLIDraftLifecycleAndDirectAttachments(t *testing.T) {
 		if got = read[uplinkv1.Draft](writer, "drafts", "request-review", box, id); got.Status != uplinkv1.DraftStatus_DRAFT_STATUS_PENDING_REVIEW {
 			d.Errorf("%v", got)
 		}
-		before := len(provider.Sent())
 		writer.fails("nothing was sent: add --confirm", "drafts", "submit", box, id)
-		if l := read[uplinkv1.ListSubmissionsResponse](writer, "submissions", "list", box); len(l.Submissions) != 0 || len(provider.Sent()) != before {
+		for _, m := range provider.Sent() { // also by the tests beside this one
+			if m.Body["subject"] == title {
+				d.Errorf("sent without --confirm: %v", m)
+			}
+		}
+		if l := read[uplinkv1.ListSubmissionsResponse](writer, "submissions", "list", box); len(l.Submissions) != 0 {
 			d.Errorf("sent without --confirm: %v", l)
 		}
 		writer.fails("snapshot_conflict, HTTP 409", "drafts", "submit", box, id, "--confirm", "--snapshot-hash", strings.Repeat("0", 64))
@@ -546,24 +551,32 @@ func TestCLIClientCertificate(t *testing.T) {
 		policy := d.admin("200", "GET", "/v1/policy/shared", nil)["snapshot"].(obj)["policy"].(obj)
 		policy["rules"] = append(policy["rules"].([]any), obj{"principals": []string{"agent:agt_1"}, "grants": []obj{{"permission": "uplink:mailbox:read", "scope": obj{"mailbox": mine}}}})
 		d.admin("200", "PUT", "/v1/policy/shared", obj{"draft": obj{"policy": policy}})
-		d.stop()
-		dir, ca := d.TempDir(), newAuthority(d.T)
-		caFile := filepath.Join(dir, "ca.crt")
-		must(d.T, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}), 0o600))
-		cert, key := ca.issue(d.T, dir, "uplink.example", x509.ExtKeyUsageServerAuth)
-		d.cfg.MTLS = config.MTLS{Addr: freeAddr(d.T), CertFile: cert, KeyFile: key, ClientCAFile: caFile, SANSuffix: "agents.example"}
-		d.start()
-		cert, key = ca.issue(d.T, dir, "agt_1.agents.example", x509.ExtKeyUsageClientAuth)
-		host, port, _ := strings.Cut(d.cfg.MTLS.Addr, ":")
-		agent := &person{T: d.T, flags: []string{"--host", host, "--port", port, "--ca-cert", caFile, "--client-cert", cert, "--client-key", key}}
-		// The directory of Hive arrives in the background.
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if _, errs, code := agent.run("", "mailboxes", "get", mine); code == 0 {
-				break
-			} else if time.Now().After(deadline) {
-				d.Fatal(errs)
-			}
-		}
+		agent := d.agent(mine)
 		agent.fails("no event within 300ms", "events", "watch", "--mailbox", mine, "--once", "--timeout", "300ms")
 	})
+}
+
+// agent restarts the daemon with a listener for agents, and returns the agent
+// "agt_1" once it can read its mailbox.
+func (d *daemon) agent(mine string) *person {
+	d.Helper()
+	d.stop()
+	dir, ca := d.TempDir(), newAuthority(d.T)
+	caFile := filepath.Join(dir, "ca.crt")
+	must(d.T, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}), 0o600))
+	cert, key := ca.issue(d.T, dir, "uplink.example", x509.ExtKeyUsageServerAuth)
+	d.cfg.MTLS = config.MTLS{Addr: freeAddr(d.T), CertFile: cert, KeyFile: key, ClientCAFile: caFile, SANSuffix: "agents.example"}
+	d.start()
+	cert, key = ca.issue(d.T, dir, "agt_1.agents.example", x509.ExtKeyUsageClientAuth)
+	host, port, _ := strings.Cut(d.cfg.MTLS.Addr, ":")
+	agent := &person{T: d.T, flags: []string{"--host", host, "--port", port, "--ca-cert", caFile, "--client-cert", cert, "--client-key", key}}
+	// The directory of Hive arrives in the background.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, errs, code := agent.run("", "mailboxes", "get", mine); code == 0 {
+			break
+		} else if time.Now().After(deadline) {
+			d.Fatal(errs)
+		}
+	}
+	return agent
 }
