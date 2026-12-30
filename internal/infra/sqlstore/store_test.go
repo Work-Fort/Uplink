@@ -679,3 +679,82 @@ func TestCancelledContext(t *testing.T) {
 		}
 	})
 }
+
+func TestPullLeases(t *testing.T) {
+	each(t, func(f *fixture) {
+		ctx, kinds, t0 := f.Context(), []domain.AdapterKind{domain.AdapterIMAPSMTP}, time.Now()
+		until := t0.Add(time.Minute)
+		c := must(f.CreateConnection(ctx, domain.ProviderConnection{Name: "Own", Adapter: domain.AdapterIMAPSMTP, CredentialRef: "own", Enabled: true}))(f)
+		none := func(kinds []domain.AdapterKind, at time.Time) {
+			f.Helper()
+			_, err := f.ClaimPull(ctx, kinds, at, until)
+			f.fails(err, domain.ErrNotFound)
+		}
+		none(kinds, t0) // no domain receives through it
+		d := f.domain("example.com", c.ID, c.ID)
+		none(nil, t0)
+		none([]domain.AdapterKind{domain.AdapterResend}, t0)
+
+		// Of many workers one gets it.
+		var won atomic.Int32
+		var workers sync.WaitGroup
+		for range 8 {
+			workers.Go(func() {
+				if _, err := f.ClaimPull(ctx, kinds, t0, until); err == nil {
+					won.Add(1)
+				} else {
+					f.fails(err, domain.ErrNotFound)
+				}
+			})
+		}
+		workers.Wait()
+		f.equal(won.Load(), int32(1))
+
+		// One that ran out is anybody's, and then the first can't store anything.
+		scope := domain.PullScope{AccountFingerprint: "a", Protocol: "imap", Folder: "INBOX", Epoch: "1"}
+		old := must(f.ClaimPull(ctx, kinds, until, until.Add(time.Minute)))(f)
+		l := must(f.ClaimPull(ctx, kinds, until.Add(time.Minute), until.Add(time.Hour)))(f)
+		f.equal([]int{old.Attempts, l.Attempts}, []int{2, 3})
+		f.fails(f.SaveCheckpoint(ctx, old, scope, "5"), domain.ErrStateConflict)
+		f.fails(f.ReleasePull(ctx, old, true, t0), nil)
+		none(kinds, until.Add(2*time.Minute))
+		f.fails(f.SaveCheckpoint(ctx, l, scope, "5"), nil)
+
+		read := func(l domain.PullLease, s domain.PullScope, want string) {
+			f.Helper()
+			got, found, err := f.Checkpoint(ctx, l, s)
+			f.fails(err, nil)
+			f.equal([]any{got, found}, []any{want, want != ""})
+		}
+		read(l, scope, "5")
+		for _, other := range []domain.PullScope{
+			{AccountFingerprint: "b", Protocol: "imap", Folder: "INBOX", Epoch: "1"}, {AccountFingerprint: "a", Protocol: "pop3", Folder: "INBOX", Epoch: "1"},
+			{AccountFingerprint: "a", Protocol: "imap", Folder: "Other", Epoch: "1"}, {AccountFingerprint: "a", Protocol: "imap", Folder: "INBOX", Epoch: "2"},
+		} {
+			read(l, other, "")
+		}
+		second := scope
+		second.Epoch = "2"
+		f.fails(f.SaveCheckpoint(ctx, l, second, "1"), nil)
+		read(l, second, "1")
+		read(l, scope, "") // there is no way back to it
+
+		f.fails(f.ReleasePull(ctx, l, true, until), nil)
+		l = must(f.ClaimPull(ctx, kinds, until, until.Add(time.Hour)))(f)
+		f.equal(l.Attempts, 1)
+
+		// Another credential is another binding.
+		must(f.UpdateConnection(ctx, c.ID, func(c domain.ProviderConnection) (domain.ProviderConnection, error) {
+			return c.Patched(domain.ConnectionPatch{ExpectedRevision: c.Revision, CredentialRef: ptr("other")})
+		}))(f)
+		f.fails(f.SaveCheckpoint(ctx, l, second, "2"), domain.ErrStateConflict)
+		f.fails(f.ReleasePull(ctx, l, true, until), nil)
+		l = must(f.ClaimPull(ctx, kinds, until, until.Add(time.Hour)))(f)
+		read(l, second, "")
+
+		d = must(f.Domain(ctx, d.ID))(f)
+		f.fails(f.DeleteDomain(ctx, d.ID, d.Revision), nil)
+		c = must(f.Connection(ctx, c.ID))(f)
+		f.fails(f.DeleteConnection(ctx, c.ID, c.Revision), nil)
+	})
+}

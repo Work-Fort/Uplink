@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/infra/cfworker"
 	"github.com/Work-Fort/Uplink/internal/infra/hive"
 	"github.com/Work-Fort/Uplink/internal/infra/httpapi"
+	"github.com/Work-Fort/Uplink/internal/infra/imapsmtp"
 	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 	"github.com/Work-Fort/Uplink/internal/infra/mtls"
 	"github.com/Work-Fort/Uplink/internal/infra/oidc"
@@ -33,11 +35,19 @@ import (
 
 const shutdownTimeout = 10 * time.Second
 
-// adapters are the providers of this build.
+// adapters are the providers of this build, besides the one that needs settings.
 var adapters = domain.ProviderRegistry{
 	domain.AdapterResend:     resend.New(resend.Config{}),
 	domain.AdapterSES:        ses.New(ses.Config{}),
 	domain.AdapterCloudflare: cfworker.New(cfworker.Config{}),
+}
+
+// providers are all adapters. Which private networks a mail server may be in comes
+// from the settings alone.
+func providers(cfg *config.Config) domain.ProviderRegistry {
+	all := domain.ProviderRegistry{domain.AdapterIMAPSMTP: imapsmtp.New(imapsmtp.Config{PrivateNetworks: cfg.PrivateMail})}
+	maps.Copy(all, adapters)
+	return all
 }
 
 // runDaemon serves until ctx ends or a listener fails.
@@ -94,7 +104,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	if err := policy.Bootstrap(ctx, cfg.BootstrapAdmins); err != nil {
 		return fmt.Errorf("save the first policy: %w", err)
 	}
-	secrets := secretfile.Resolver{Dir: cfg.SecretsDir}
+	secrets, adapters := secretfile.Resolver{Dir: cfg.SecretsDir}, providers(cfg)
 	objects, err := objectStore(ctx, cfg.S3, secrets)
 	if err != nil {
 		return err
@@ -104,7 +114,9 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	inbound := app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
 		auth, objects, mailhtml.Reader{}, pages, time.Now)
 	webhooks := app.NewWebhooks(store, store, store, adapters, secrets, inbound, dispatcher, time.Now)
+	puller := app.NewPuller(store, adapters, secrets, inbound, time.Now)
 	background.Go(func() { dispatcher.Run(ctx) })
+	background.Go(func() { puller.Run(ctx) })
 	background.Go(func() { webhooks.Run(ctx) })
 	background.Go(func() { sweeper.Run(ctx) })
 	admin := app.NewAdmin(app.AdminStores{Providers: store, Domains: store, Senders: store, Suppressions: store, Mailboxes: store, Quotas: store},

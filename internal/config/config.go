@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -94,6 +95,9 @@ type Config struct {
 	Hive            Hive
 	S3              S3
 	BootstrapAdmins []domain.Caller
+	// PrivateMail are the private networks where a connection's mail server may be.
+	// Only this setting widens them, and never the API.
+	PrivateMail []netip.Prefix
 }
 
 // AddFlags declares every setting on flags. Each is also read from the
@@ -129,6 +133,7 @@ func AddFlags(flags *pflag.FlagSet) {
 	flags.String("s3-secret-key-ref", "", "name of the secret in --secrets-dir that is the secret access key")
 	flags.Bool("s3-path-style", false, "put the bucket in the path of URLs instead of the host name")
 	flags.String("s3-ca-cert", "", "more authorities to trust for the endpoint's HTTPS (PEM)")
+	flags.StringSlice("allow-private-mail-cidrs", nil, "private networks where IMAP, POP3 and SMTP servers may be, such as 10.1.0.0/16; empty: none")
 	flags.StringSlice("bootstrap-admin", nil, "first policy admins, as user:<sub>; read once per database")
 }
 
@@ -205,6 +210,13 @@ func Load(flags *pflag.FlagSet) (*Config, error) {
 			return nil, fmt.Errorf("bootstrap-admin: %q must be user:<sub>", s)
 		}
 		cfg.BootstrapAdmins = append(cfg.BootstrapAdmins, p)
+	}
+	for _, s := range list(v, "allow-private-mail-cidrs") {
+		p, err := domain.ParsePrivateNetwork("allow-private-mail-cidrs", s)
+		if err != nil {
+			return nil, err
+		}
+		cfg.PrivateMail = append(cfg.PrivateMail, p)
 	}
 	if cfg.DB == "" {
 		dir, err := xdgDir("XDG_STATE_HOME", ".local/state")

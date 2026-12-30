@@ -124,6 +124,11 @@ func (s *Store) DeleteConnection(ctx context.Context, id string, expected int64)
 		if err := q.unused(ctx, "a domain uses the connection", `SELECT 1 FROM domains WHERE out_connection_id = ? OR in_connection_id = ?`, id, id); err != nil {
 			return err
 		}
+		for _, table := range []string{"pull_checkpoints", "pull_leases"} {
+			if err := q.exec(ctx, `DELETE FROM `+table+` WHERE connection_id = ?`, id); err != nil {
+				return err
+			}
+		}
 		return q.execOne(ctx, `DELETE FROM provider_connections WHERE id = ?`, id)
 	})
 }

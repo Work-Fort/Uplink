@@ -419,10 +419,46 @@ type DomainVerifier interface {
 	VerifyDomain(ctx context.Context, account Account, domain string, direction Direction) (DomainCheck, error)
 }
 
-// CheckpointPuller fetches new mail from a stored position.
+// PullScope is what a position in a mail account is good for. A position of one
+// scope says nothing in another.
+type PullScope struct {
+	// AccountFingerprint is a hash of the server and the user, so that another
+	// account behind the same credential_ref is noticed.
+	AccountFingerprint string
+	Protocol           string
+	Folder             string // "" when the protocol has none
+	// Epoch is IMAP's UIDVALIDITY, or "".
+	Epoch string
+}
+
+// PullResult is new mail, and the position after it.
+type PullResult struct {
+	Scope PullScope
+	Mail  []InboundMessage
+	// Checkpoint is for the store, once all of Mail is safe.
+	Checkpoint string
+	// More says that there is more mail now.
+	More bool
+}
+
+// CheckpointPuller fetches new mail from a stored position. It never changes
+// anything in the account.
 type CheckpointPuller interface {
 	EmailProvider
-	Pull(ctx context.Context, account Account, checkpoint string) (mail []InboundMessage, next string, err error)
+	// Pull asks saved for the position, once it knows the scope. Without one it
+	// returns no mail but the position after all that is there now: old mail is never
+	// brought in. Its errors quote neither the server nor the credential.
+	Pull(ctx context.Context, account Account, saved func(PullScope) (checkpoint string, found bool, err error)) (PullResult, error)
+}
+
+// PullLease is the right to pull a connection, which one worker has at a time.
+type PullLease struct {
+	Connection ProviderConnection
+	// Bindings identifies the domains that receive through the connection, each with
+	// the revision of its binding.
+	Bindings string
+	Token    string
+	Attempts int // since the last success
 }
 
 // ProviderRegistry has the adapters of this build.
