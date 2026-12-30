@@ -41,8 +41,9 @@ Clients upload and download files with signed links that go straight to the
 bucket, so set it up like this:
 
 - Nothing else uses it, and nothing in it is public.
-- CORS allows `GET` and `PUT` from the web UI's origin, with the headers
-  `content-type` and `x-amz-checksum-sha256`.
+- CORS allows `PUT` from every origin (`AllowedOrigins: ["*"]`), with the headers
+  `content-type` and `x-amz-checksum-sha256`. Desktop and Android apps have local
+  origins, and the signature is what protects the bucket.
 - Its responses have `X-Content-Type-Options: nosniff`, for example by a rule of
   the CDN in front of it. A signed link can't ask for that header. Links always
   download the file, and never with a type that a browser would run.
