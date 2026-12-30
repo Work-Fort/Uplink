@@ -634,7 +634,7 @@ describe('settings', () => {
     await open('/settings');
     expect([...el.querySelectorAll('void-tabs-trigger')].map((t) => t.textContent)).toEqual(['Providers', 'Domains', 'Senders', 'Mailboxes', 'Suppressions', 'Agent sending']);
     await press('Main');
-    expect(el.querySelector('void-field[helper]')!.getAttribute('helper')).toBe('Enter a secret reference name, never a raw key.');
+    expect(el.querySelector('void-field-helper')!.textContent).toBe('Enter a secret reference name, never a raw key.');
     await type('Daily limit', '');
     await submit();
     expect(sent('PATCH', '/providers/con_main')[0]!.body).toEqual({
@@ -754,7 +754,7 @@ describe('agent sending', () => {
     ]);
     expect((field('Reply-To') as any).value).toBe('helper@example.com');
     expect(dialog().textContent).not.toContain(ADVICE);
-    expect(el.querySelector('void-field[label="Approved addresses"]')!.getAttribute('helper')).toBe('One email address per line. Addresses are saved in lowercase.');
+    expect(el.querySelector('void-field[label="Approved addresses"] void-field-helper')!.textContent).toBe('One email address per line. Addresses are saved in lowercase.');
     expect(blocked()).toBe(true); // nobody is approved, and there is no limit
     await type('Approved addresses', 'Ann@Example.org\nBO@example.net\nann@example.org');
     expect(blocked()).toBe(true);
