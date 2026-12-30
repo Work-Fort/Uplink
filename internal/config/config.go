@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +62,18 @@ type Hive struct {
 	MaxAge time.Duration
 }
 
+// S3 configures where messages' files are, at Amazon S3, Cloudflare R2 or
+// another service with the same API. Without an endpoint there are no files.
+type S3 struct {
+	Endpoint   string
+	Region     string
+	Bucket     string
+	AccessKey  string // the names of the secrets
+	SecretKey  string
+	PathStyle  bool
+	CACertFile string
+}
+
 // The ceilings that no setting goes beyond.
 const (
 	maxDirectoryAge = 5 * time.Minute
@@ -79,6 +92,7 @@ type Config struct {
 	MTLS            MTLS
 	OIDC            OIDC
 	Hive            Hive
+	S3              S3
 	BootstrapAdmins []domain.Caller
 }
 
@@ -108,6 +122,13 @@ func AddFlags(flags *pflag.FlagSet) {
 	flags.String("hive-client-cert", "", "client certificate to sign in to Hive with (PEM)")
 	flags.String("hive-client-key", "", "key of --hive-client-cert (PEM)")
 	flags.Duration("hive-max-age", time.Minute, "how long the directories of Hive count as fresh; at most 5m")
+	flags.String("s3-endpoint", "", "https:// URL of the S3 or R2 API that keeps the files of messages; empty: no files")
+	flags.String("s3-region", "", "region of --s3-bucket; R2 has only auto")
+	flags.String("s3-bucket", "", "bucket for the files, which nothing else uses")
+	flags.String("s3-access-key-ref", "", "name of the secret in --secrets-dir that is the access key ID")
+	flags.String("s3-secret-key-ref", "", "name of the secret in --secrets-dir that is the secret access key")
+	flags.Bool("s3-path-style", false, "put the bucket in the path of URLs instead of the host name")
+	flags.String("s3-ca-cert", "", "more authorities to trust for the endpoint's HTTPS (PEM)")
 	flags.StringSlice("bootstrap-admin", nil, "first policy admins, as user:<sub>; read once per database")
 }
 
@@ -169,6 +190,15 @@ func Load(flags *pflag.FlagSet) (*Config, error) {
 			MaxAge:     v.GetDuration("hive-max-age"),
 		},
 	}
+	cfg.S3 = S3{
+		Endpoint:   v.GetString("s3-endpoint"),
+		Region:     v.GetString("s3-region"),
+		Bucket:     v.GetString("s3-bucket"),
+		AccessKey:  v.GetString("s3-access-key-ref"),
+		SecretKey:  v.GetString("s3-secret-key-ref"),
+		PathStyle:  v.GetBool("s3-path-style"),
+		CACertFile: v.GetString("s3-ca-cert"),
+	}
 	for _, s := range list(v, "bootstrap-admin") {
 		p, ok := domain.ParsePrincipal(s)
 		if !ok || p.Kind != domain.KindUser {
@@ -218,6 +248,9 @@ func (c *Config) validate() error {
 			return fmt.Errorf("hive-url: %w", err)
 		}
 	}
+	if err := c.S3.validate(); err != nil {
+		return err
+	}
 	o := c.OIDC
 	if o.Issuer == "" {
 		if o.JWKSURL != "" || len(o.Audiences) > 0 || o.CACertFile != "" {
@@ -235,6 +268,21 @@ func (c *Config) validate() error {
 		if err := CheckURL(o.JWKSURL); err != nil {
 			return fmt.Errorf("oidc-jwks-url: %w", err)
 		}
+	}
+	return nil
+}
+
+func (s S3) validate() error {
+	needed := []string{s.Endpoint, s.Region, s.Bucket, s.AccessKey, s.SecretKey}
+	if s == (S3{}) {
+		return nil
+	}
+	if slices.Contains(needed, "") {
+		return errors.New("s3-endpoint, s3-region, s3-bucket, s3-access-key-ref and s3-secret-key-ref must be set together")
+	}
+	// Browsers get these URLs, so loopback is no exception.
+	if u, err := url.Parse(s.Endpoint); err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("s3-endpoint must be an https:// URL")
 	}
 	return nil
 }

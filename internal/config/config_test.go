@@ -60,10 +60,22 @@ func TestRefusals(t *testing.T) {
 		"need hive-url":                    {"--hive-ca-cert", "x"},
 		"hive-max-age":                     {"--hive-max-age", "10m"},
 		"bootstrap-admin: \"agent:agt_1\"": {"--bootstrap-admin", "agent:agt_1"},
+		"s3-endpoint, s3-region":           {"--s3-endpoint", "https://s3.example"},
+		"s3-endpoint must be":              {"--s3-endpoint", "http://127.0.0.1", "--s3-region", "auto", "--s3-bucket", "b", "--s3-access-key-ref", "a", "--s3-secret-key-ref", "s"},
 		"read config":                      {"--config", "/none.yaml"},
 	} {
 		if _, err := load(t, args...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: %v", args, err)
 		}
+	}
+}
+
+func TestS3(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("UPLINK_S3_BUCKET", "mail")
+	cfg, err := load(t, "--s3-endpoint", "https://s3.example", "--s3-region", "auto", "--s3-access-key-ref", "s3-id", "--s3-secret-key-ref", "s3-key", "--s3-path-style")
+	if want := (S3{Endpoint: "https://s3.example", Region: "auto", Bucket: "mail", AccessKey: "s3-id", SecretKey: "s3-key", PathStyle: true}); err != nil || cfg.S3 != want {
+		t.Errorf("%+v, %v", cfg, err)
 	}
 }

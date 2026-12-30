@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"time"
 
@@ -33,8 +35,8 @@ type Config struct {
 	SecretKey domain.Secret
 	// PathStyle puts the bucket in the path instead of the host name.
 	PathStyle bool
-	// Transport is for tests; nil is the default.
-	Transport http.RoundTripper
+	// CACertFile has more authorities for the endpoint's HTTPS.
+	CACertFile string
 }
 
 // Store implements domain.ObjectStore. Objects never change because each has a
@@ -58,8 +60,26 @@ func New(c Config, now func() time.Time) (*Store, error) {
 	if c.PathStyle {
 		lookup = minio.BucketLookupPath
 	}
+	transport, err := minio.DefaultTransport(true)
+	if err != nil {
+		return nil, fmt.Errorf("S3 client: %w", err)
+	}
+	if c.CACertFile != "" {
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			pool = x509.NewCertPool()
+		}
+		pem, err := os.ReadFile(c.CACertFile)
+		if err != nil {
+			return nil, fmt.Errorf("read the CA of the S3 endpoint: %w", err)
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no certificates in %s", c.CACertFile)
+		}
+		transport.TLSClientConfig.RootCAs = pool
+	}
 	client, err := minio.New(u.Host, &minio.Options{Creds: credentials.NewStaticV4(c.AccessKey.Reveal(), c.SecretKey.Reveal(), ""),
-		Secure: true, Region: c.Region, BucketLookup: lookup, Transport: c.Transport})
+		Secure: true, Region: c.Region, BucketLookup: lookup, Transport: transport})
 	if err != nil {
 		return nil, fmt.Errorf("S3 client: %w", err)
 	}
