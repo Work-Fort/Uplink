@@ -5,6 +5,7 @@ import {
   DeliveryFolder,
   MailboxEventKind as Kind,
   MailDirection,
+  SubmissionFailureReason,
   SubmissionState,
   type Delivery,
   type DeliverySummary,
@@ -12,9 +13,9 @@ import {
 } from '@workfort/proto';
 import { Body } from './body';
 import { APIError } from './client';
-import { CHECK, COPY, named, NONE, RECIPIENT, SUBMISSION } from './copy';
+import { CHECK, COPY, FAILURE, named, NONE, RECIPIENT, SUBMISSION } from './copy';
 import { Files } from './files';
-import { inLine, showAddress, showAddresses, when } from './format';
+import { inLine, showActor, showAddress, showAddresses, when } from './format';
 import { Link, useDesk } from './nav';
 import { createQuery } from './query';
 import { NEW, place, type View } from './route';
@@ -38,6 +39,35 @@ const COLORS: Partial<Record<SubmissionState, Color>> = {
 
 function StateBadge(props: { state: SubmissionState }) {
   return <Badge color={COLORS[props.state] ?? 'info'}>{named(SUBMISSION, props.state)}</Badge>;
+}
+
+/**
+ * How a message was allowed to go out. What an agent sent by itself is never shown as
+ * approved. Without either there is nothing to say: people send their own drafts.
+ */
+function Provenance(props: { of: Submission }) {
+  return (
+    <Show when={props.of.agentAuthorization} fallback={<Show when={props.of.approvedBy?.kind === 'user'}>{<Badge>{COPY.approvedByHuman}</Badge>}</Show>}>
+      <Badge color="info">{COPY.underRule}</Badge>
+    </Show>
+  );
+}
+
+/** The state, how it was allowed, and why it failed. */
+function Badges(props: { of: Submission }) {
+  const why = () => {
+    const reasons = [props.of.failureReason, ...props.of.recipients.map((r) => r.failureReason)];
+    return FAILURE[reasons.find((r) => FAILURE[r]) ?? SubmissionFailureReason.UNSPECIFIED];
+  };
+  return (
+    <void-actions>
+      <StateBadge state={props.of.state} />
+      <Provenance of={props.of} />
+      <Show when={why()}>
+        <Badge color="error">{why()!}</Badge>
+      </Show>
+    </void-actions>
+  );
 }
 
 const STATES = Object.entries(SUBMISSION).map(([value, label]) => ({ value, label }));
@@ -71,7 +101,7 @@ function Submissions(props: { mailbox: string }) {
           <tr>
             <td>{recipients(s)}</td>
             <td>
-              <StateBadge state={s.state} />
+              <Badges of={s} />
             </td>
             <td>{when(s.createdAt)}</td>
           </tr>
@@ -142,11 +172,12 @@ function Outcome(props: { mailbox: string; submission: string }) {
   useLive([Kind.SUBMISSION_UPDATED], reload, () => props.submission);
   return (
     <Show when={answer().data}>
-      <div>
-        <StateBadge state={answer().data!.state} />
-      </div>
+      <Badges of={answer().data!} />
       <Facts
-        of={answer().data!.recipients.map((r) => [r.address, named(RECIPIENT, r.state)])}
+        of={[
+          ...(answer().data!.agentAuthorization ? [[COPY.authorizedBy, showActor(answer().data!.agentAuthorization!.authorizedBy)] as const] : []),
+          ...answer().data!.recipients.map((r) => [r.address, named(RECIPIENT, r.state)] as const),
+        ]}
       />
     </Show>
   );

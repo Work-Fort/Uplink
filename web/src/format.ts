@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Timestamp } from '@bufbuild/protobuf/wkt';
 import { timestampDate } from '@bufbuild/protobuf/wkt';
-import type { EmailAddress } from '@workfort/proto';
+import type { ActorRef, EmailAddress } from '@workfort/proto';
 import { NONE } from './copy';
 
 export function when(t: Timestamp | undefined): string {
@@ -22,6 +22,9 @@ export function size(bytes: bigint): string {
 
 /** Without the characters that make text run backwards over what is next to it. */
 export const inLine = (text: string): string => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+
+/** Who did something. The service has no more than an ID for most. */
+export const showActor = (a: ActorRef | undefined): string => inLine(a?.username || a?.subject || a?.id || '') || NONE;
 
 type Address = Pick<EmailAddress, 'address' | 'displayName'>;
 
@@ -72,3 +75,10 @@ export const readList = (text: string): string[] =>
   text
     .split(/[\s,;]+/)
     .filter(Boolean);
+
+/**
+ * Addresses as the service keeps them: lower case, each once. Only ASCII letters change,
+ * so that one which merely looks like another isn't turned into it.
+ */
+export const canonical = (text: string): string => text.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
+export const canonicalList = (text: string): string[] => [...new Set(readList(text).map(canonical))];

@@ -46,6 +46,30 @@
       "file": "submissions.json"
     },
     {
+      "path": "/v1/mailboxes/mbx_helper",
+      "file": "agent-mailbox.json"
+    },
+    {
+      "path": "/v1/sender-identities?mailbox_id=mbx_helper&page_size=100",
+      "file": "agent-senders.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_helper/deliveries",
+      "file": "agent-deliveries.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_helper/submissions",
+      "file": "agent-submissions.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_helper/send-authorizations",
+      "file": "send-authorizations.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_helper/send-authorizations/asa_now/usage",
+      "file": "send-authorization-usage.json"
+    },
+    {
       "path": "/v1/quarantine",
       "file": "quarantine.json"
     },
@@ -321,6 +345,112 @@
           "target": {
             "role": "button",
             "name": "Add suppression"
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-sending",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/settings?tab=sending"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "table",
+            "name": "Agent sending"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow agent sending"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "dialog",
+            "name": "Allow agent sending"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "One email address per line. Addresses are saved in lowercase."
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Save rule"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel"
+          }
+        },
+        {
+          "action": "expect_hidden",
+          "target": {
+            "role": "dialog",
+            "name": "Allow agent sending"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Revoke rule: helper@example.com"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "dialog",
+            "name": "Revoke agent sending"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Revoke"
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-sent",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/mailboxes/mbx_helper/sent"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "table",
+            "name": "Status"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Rule changed or revoked"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "text": "Approved by human"
           }
         }
       ]

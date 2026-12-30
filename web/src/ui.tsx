@@ -41,6 +41,8 @@ export function Text(props: {
   label: string;
   value: string;
   onInput: (value: string) => void;
+  /** Once the user is done with the field. */
+  onChange?: (value: string) => void;
   helper?: string;
   placeholder?: string;
   type?: 'text' | 'number' | 'date';
@@ -56,7 +58,10 @@ export function Text(props: {
         required={props.required}
         prop:disabled={props.disabled ?? false}
         prop:value={props.value}
-        ref={on<{ value: string }>('void-input', (d) => props.onInput(d.value))}
+        ref={(el: HTMLElement) => {
+          on<{ value: string }>('void-input', (d) => props.onInput(d.value))(el);
+          on<{ value: string }>('void-change', (d) => props.onChange?.(d.value))(el);
+        }}
       />
     </void-field>
   );
@@ -240,10 +245,11 @@ export function useLive(kinds: readonly MailboxEventKind[], reload: () => void, 
  */
 export function ActionDialog(props: {
   title: string;
-  action: string;
+  /** Without one there is nothing to do, only to read. */
+  action?: string;
   color?: Color;
   disabled?: boolean;
-  run: () => Promise<unknown>;
+  run?: () => Promise<unknown>;
   onClose: () => void;
   /** More buttons, before those that every dialog has. */
   more?: JSX.Element;
@@ -253,7 +259,7 @@ export function ActionDialog(props: {
   const submit = async (e: Event) => {
     e.preventDefault();
     e.stopPropagation(); // a dialog can be opened from inside the form of another
-    if (!props.disabled && (await action.run(props.run))) props.onClose();
+    if (props.run && !props.disabled && (await action.run(props.run))) props.onClose();
   };
   return (
     <void-dialog prop:open={true} ref={on('void-close', () => props.onClose())}>
@@ -270,9 +276,11 @@ export function ActionDialog(props: {
           <Button variant="ghost" onPress={() => props.onClose()}>
             {COPY.cancel}
           </Button>
-          <void-button type="submit" variant="filled" color={props.color ?? 'default'} prop:disabled={action.busy() || (props.disabled ?? false)}>
-            {props.action}
-          </void-button>
+          <Show when={props.action}>
+            <void-button type="submit" variant="filled" color={props.color ?? 'default'} prop:disabled={action.busy() || (props.disabled ?? false)}>
+              {props.action}
+            </void-button>
+          </Show>
         </void-dialog-actions>
       </form>
     </void-dialog>
