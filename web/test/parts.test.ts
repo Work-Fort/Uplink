@@ -30,6 +30,8 @@ describe('the copy', () => {
         ...['Sending is paused until quota resets.', 'Unable to load right now. Try again.', 'You do not have access to this action.', 'Reconnecting...'],
         // #uplink#200, #workfort-design#158
         ...['All', 'Close', 'Attach', 'Show more', 'Menu'],
+        // #workfort-design#238
+        ...['Others', 'Find a mailbox'],
         // #uplink#37
         ...['Name', 'Provider', 'Secret reference', 'Enabled', 'Daily limit', 'Monthly limit', 'Capabilities', 'Domain', 'Sending provider'],
         ...['Receiving provider', 'Sending status', 'Receiving status', 'Envelope check', 'DNS records', 'Type', 'Host', 'Value', 'Priority', 'Status'],

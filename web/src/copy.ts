@@ -43,6 +43,8 @@ export const COPY = {
   all: 'All',
   search: 'Search this mailbox',
   mailbox: 'Mailbox',
+  others: 'Others',
+  findMailbox: 'Find a mailbox',
   sensitive: 'Sensitive',
   agent: 'Agent',
 
