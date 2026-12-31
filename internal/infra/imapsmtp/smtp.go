@@ -110,6 +110,28 @@ func (a *Adapter) Submit(ctx context.Context, account domain.Account, m domain.O
 	return result, nil
 }
 
+// VerifyDomain implements domain.DomainVerifier. Outbound it signs in to the SMTP
+// server and sends nothing: what the account may send is up to that server. Inbound
+// there is nothing to check, as a login doesn't prove that mail for a domain comes here.
+func (a *Adapter) VerifyDomain(ctx context.Context, account domain.Account, _ string, dir domain.Direction) (domain.DomainCheck, error) {
+	if dir != domain.Outbound {
+		return domain.DomainCheck{}, domain.ErrUnsupported
+	}
+	failed := domain.DomainCheck{Status: domain.StatusFailed}
+	p, err := readProfile(account.Credential)
+	if err != nil || p.SMTP == nil {
+		return failed, nil //nolint:nilerr // settings that can't be used are the answer
+	}
+	c, under, err := a.signInSMTP(ctx, *p.SMTP)
+	if err != nil {
+		return failed, nil //nolint:nilerr // so is a server that doesn't let Uplink in
+	}
+	defer under.Close() //nolint:errcheck // the sign-in said all
+	under.wait = ioTimeout / 15
+	_ = c.Quit()
+	return domain.DomainCheck{Status: domain.StatusVerified}, nil
+}
+
 // data sends the message itself. From here on only a clear refusal means that the
 // server doesn't have it: after anything else it may.
 func (a *Adapter) data(c *smtp.Client, raw []byte) error {

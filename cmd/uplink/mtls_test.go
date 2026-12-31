@@ -62,12 +62,13 @@ func TestClientCertificates(t *testing.T) {
 	each(t, func(d *daemon) {
 		mine := d.admin("201", "POST", "/v1/mailboxes", obj{"name": "Mine", "mailbox_class": "MAILBOX_CLASS_AGENT", "assigned_agent_id": "agt_1"})["id"].(string)
 		theirs := d.admin("201", "POST", "/v1/mailboxes", obj{"name": "Other", "mailbox_class": "MAILBOX_CLASS_HUMAN"})["id"].(string)
-		// Agents get nothing of a person's mailbox, whatever the policy says.
+		closed := d.admin("201", "POST", "/v1/mailboxes", obj{"name": "Closed", "mailbox_class": "MAILBOX_CLASS_HUMAN"})["id"].(string)
+		// Agents get a person's mailbox only by a rule for that one, and never by a wider one.
 		policy := obj{"rules": []obj{
 			{"principals": []string{"user:admin"}, "grants": []obj{{"permission": "uplink:policy:admin"}, {"permission": "uplink:policy:read"}, {"permission": "uplink:provider:manage"}}},
 			{"principals": []string{"agent:agt_1"}, "grants": []obj{
 				{"permission": "uplink:mailbox:read", "scope": obj{"mailbox": mine}}, {"permission": "uplink:mailbox:read", "scope": obj{"mailbox": theirs}},
-				{"permission": "uplink:provider:manage"}}}}}
+				{"permission": "uplink:mailbox:read"}, {"permission": "uplink:provider:manage"}}}}}
 		d.admin("200", "PUT", "/v1/policy/shared", obj{"draft": obj{"policy": policy}})
 		d.stop()
 
@@ -107,7 +108,8 @@ func TestClientCertificates(t *testing.T) {
 			san, path string
 			want      int
 		}{
-			"a person's mailbox": {"agt_1.agents.example", "/v1/mailboxes/" + theirs, 404},
+			"a granted one":      {"agt_1.agents.example", "/v1/mailboxes/" + theirs, 200},
+			"a person's mailbox": {"agt_1.agents.example", "/v1/mailboxes/" + closed, 404},
 			"administration":     {"agt_1.agents.example", "/v1/providers", 403},
 			"an unknown agent":   {"agt_2.agents.example", "/v1/mailboxes/" + mine, 404},
 			"a deeper name":      {"x.agt_1.agents.example", "/v1/mailboxes/" + mine, 401},

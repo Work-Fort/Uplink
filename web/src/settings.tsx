@@ -553,7 +553,7 @@ const PANELS: Record<Tab, (sending: string) => JSX.Element> = {
 export function Settings(props: {
   tab: Tab | '';
   tabs: readonly Tab[];
-  /** A mailbox whose agent the caller may let send, for that tab to start with. */
+  /** A mailbox that the caller may let an agent send from, for that tab to start with. */
   sending: string;
   go: (tab: Tab) => void;
 }) {

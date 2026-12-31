@@ -615,7 +615,7 @@ func TestReadersOfASensitiveMailbox(t *testing.T) {
 		f.access.allow(dev, box.ID, domain.PermMailboxRead, domain.PermMailboxReadSens)
 		p, err := f.imports.Preview(ctx, ann, f.conn.ID, box.ID, domain.ImportNewOnly, app.PageRequest{})
 		f.ok(err)
-		if !slices.Equal(p.Readers, []domain.Reader{{Principal: "user:ben", Kind: domain.ReaderUser}}) || p.Total != 1 || p.Agents || p.Groups || p.Everyone {
+		if !slices.Equal(p.Readers, []domain.Reader{{Principal: "agent:agt_dev", Kind: domain.ReaderAgent}, {Principal: "user:ben", Kind: domain.ReaderUser}}) || p.Total != 2 || !p.Agents || p.Groups || p.Everyone {
 			f.Errorf("%+v", p)
 		}
 		r := f.consent(box, domain.ImportNewOnly)

@@ -155,12 +155,15 @@ const domainColumns = `d.id, d.name, d.out_connection_id, d.out_status, d.out_re
 	d.in_connection_id, d.in_status, d.in_records, d.in_checked_at, d.in_revision, d.in_proof_domain, d.in_proof_connection_id, d.in_proof_revision, d.in_proven_at, d.in_envelope_proven,
 	d.revision, d.created_at, d.updated_at`
 
-// usable is domain.MailDomain.Proven(Outbound) and enabled, so that lists can
-// leave out the others before they make pages.
+// verified is domain.MailDomain.Proven(Outbound), or a connection to a mail server of
+// the Fort's own (domain.AdapterIMAPSMTP): that server decides itself what the account
+// may send, so no provider has to verify the domain. usable is so that lists can leave
+// out the others before they make pages.
 const (
-	proven = `d.out_connection_id IS NOT NULL AND d.out_status = 'VERIFIED' AND d.out_proof_domain = d.name
+	verified = `(d.out_connection_id IN (SELECT own.id FROM provider_connections own WHERE own.adapter = 'IMAP_SMTP' AND own.enabled) OR ` + proven + `)`
+	proven   = `d.out_connection_id IS NOT NULL AND d.out_status = 'VERIFIED' AND d.out_proof_domain = d.name
 	AND d.out_proof_connection_id = d.out_connection_id AND d.out_proof_revision = d.out_revision`
-	usable = `s.enabled AND ` + proven
+	usable = `s.enabled AND ` + verified
 )
 
 // bindingRow is a direction as it is stored.
@@ -301,7 +304,7 @@ func (s *Store) DeleteDomain(ctx context.Context, id string, expected int64) err
 // ---- Sender identities
 
 const senderQuery = `SELECT s.id, s.domain_id, s.address, s.display_name, s.reply_to_address, s.mailbox_id, s.enabled, s.revision,
-	CASE WHEN ` + proven + ` THEN 1 ELSE 0 END FROM sender_identities s JOIN domains d ON d.id = s.domain_id `
+	CASE WHEN ` + verified + ` THEN 1 ELSE 0 END FROM sender_identities s JOIN domains d ON d.id = s.domain_id `
 
 func scanSender(scan scan) (s domain.SenderIdentity, err error) {
 	var verified int

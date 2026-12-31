@@ -154,6 +154,9 @@ func TestEffectiveReaders(t *testing.T) {
 		for _, r := range access.Readers(&m) {
 			got = append(got, r.Principal)
 		}
+		if slices.Contains(ownerGrants["effective_readers"], c.ID) { // the consent has to name the agent, too
+			c.Readers = slices.Sorted(slices.Values(append(c.Readers, "agent:agt_dev")))
+		}
 		if !slices.Equal(got, c.Readers) {
 			t.Errorf("%s:\n got %v\nwant %v", c.ID, got, c.Readers)
 		}
@@ -436,6 +439,9 @@ func TestImportRuns(t *testing.T) {
 		t.Error("runs are missing")
 	}
 	for _, c := range v.Runs.Cases {
+		if slices.Contains(ownerGrants["runs"], c.ID) { // its agent has a rule for the mailbox, and is the first of the readers
+			c.Steps[0].Readers = json.RawMessage(`["agent:agt_dev", "team:support"]`)
+		}
 		t.Run(c.ID, func(t *testing.T) {
 			t.Parallel()
 			dbtest.Each(t, func(t *testing.T, db string) {

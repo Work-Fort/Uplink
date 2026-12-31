@@ -9,9 +9,6 @@ import { Badge, Choice, createList, Pages, type List } from './ui';
 /** A list of mailboxes says this only of those that the caller may read. */
 export const readable = (m: Mailbox): boolean => m.unreadCount !== undefined;
 
-/** One whose agent can be allowed to send, by somebody who may read it too. */
-export const ofAgent = (m: Mailbox): boolean => m.mailboxClass === MailboxClass.AGENT && readable(m);
-
 export function MailboxBadges(props: { of: Mailbox }) {
   const badges = () => [
     ...(props.of.sensitive ? [COPY.sensitive] : []),

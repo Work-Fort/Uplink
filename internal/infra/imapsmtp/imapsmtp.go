@@ -37,16 +37,16 @@ type Config struct {
 	Now   func() time.Time
 }
 
-// Adapter implements the ports. It has no DomainVerifier: a login proves neither
-// that mail for a domain comes here nor that the account may send for it.
+// Adapter implements the ports.
 type Adapter struct {
 	dialer dialer
 	now    func() time.Time
 }
 
 var (
-	_ domain.Submitter   = (*Adapter)(nil)
-	_ domain.InboxReader = (*Adapter)(nil)
+	_ domain.Submitter      = (*Adapter)(nil)
+	_ domain.InboxReader    = (*Adapter)(nil)
+	_ domain.DomainVerifier = (*Adapter)(nil)
 )
 
 // New returns an Adapter.

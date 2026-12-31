@@ -724,7 +724,7 @@ describe('agent sending', () => {
     await show();
     expect(tabs()).toEqual(['Agent sending']);
     expect(sent('GET', RULES)[0]!.path).toBe(`${RULES}?page_size=1`);
-    expect(sent('GET', `${BOX}/send-authorizations`)).toHaveLength(0); // it has no agent
+    expect(sent('GET', `${BOX}/send-authorizations`)).toHaveLength(1); // a person's mailbox is asked about too
     unmount(el);
     answer({ [`GET ${RULES}`]: no });
     await show();
@@ -743,14 +743,54 @@ describe('agent sending', () => {
     expect(text()).toContain('No agent sending rules yet. Agents only write drafts by default.');
   });
 
-  it('lists the rules, and only mailboxes of agents', async () => {
+  it('lists the rules, and every mailbox that can be read', async () => {
     await show();
-    expect([...(field('Mailbox') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['Helper']);
+    expect([...(field('Mailbox') as HTMLSelectElement).options].map((o) => (o as HTMLOptionElement).value)).toEqual(['mbx_support', 'mbx_helper']);
     const rows = [...el.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map((d) => d.textContent));
     expect(rows).toEqual([
       ['helper@example.com', 'agt_helper', 'helper@example.com', 'ann@example.org, bo@example.net', 'Hourly limit: 10Daily limit: 50', 'Active', 'ann', 'Revoke rule'],
       ['helper@example.com', 'agt_helper', 'helper@example.com', 'Any recipient', 'No Uplink limit', 'Revoked', 'ann', ''],
     ]);
+  });
+
+  it("manages the rules of a person's mailbox, for an agent that is named", async () => {
+    const TEAM = `${BOX}/send-authorizations`;
+    let rules: object[] = [];
+    const its = (more: object = {}) => rule({ mailbox_id: 'mbx_support', agent_id: 'agt_writer', ...more });
+    answer({
+      [`GET ${TEAM}`]: () => ({ authorizations: rules }),
+      [`POST ${TEAM}`]: () => [201, (rules = [its()])[0]],
+      [`PUT ${TEAM}/asa_now`]: () => (rules = [its({ revision: '4' })])[0],
+      [`POST ${TEAM}/asa_now/revoke`]: () => (rules = [its({ revision: '5', state: 'AGENT_SEND_AUTHORIZATION_STATE_REVOKED' })])[0],
+      [`GET ${TEAM}/asa_now/usage`]: { hourly_used: '1', daily_used: '2' },
+      [`GET ${RULES}`]: problem(403, 'permission_denied'), // no agent's mailbox is theirs to decide about
+    });
+    await show();
+    const box = field('Mailbox') as HTMLSelectElement;
+    expect(box.value).toBe('mbx_support');
+    expect([...box.options].map((o) => o.value)).toContain('mbx_support');
+    await press('Allow agent sending');
+    await pick('Recipients', 'Any recipient');
+    await pick('Sending limits', 'No Uplink limit');
+    if (!(field('Sender') as HTMLSelectElement).value) await pick('Sender', (field('Sender') as HTMLSelectElement).options[1]!.textContent!);
+    expect(blocked()).toBe(true); // nobody is named yet
+    await type('Agent', ' agt_writer ');
+    expect(blocked()).toBe(false);
+    await submit();
+    expect(sent('POST', TEAM)[0]!.body).toMatchObject({ agent_id: 'agt_writer' });
+    expect(el.querySelector('tbody')!.textContent).toContain('agt_writer');
+
+    await send(el.querySelector('tbody void-button')!, 'void-click');
+    expect(has('Agent')).toBe(false); // it never changes
+    expect(dialog().textContent).toContain('agt_writer');
+    await type('Hourly limit', '7');
+    await submit();
+    expect(sent('PUT', `${TEAM}/asa_now`)[0]!.body).toMatchObject({ expected_revision: '3', limits: { hourly_recipient_limit: '7' } });
+
+    await press('Revoke rule', el.querySelector('tbody')!);
+    await submit();
+    expect(sent('POST', `${TEAM}/asa_now/revoke`)).toHaveLength(1);
+    expect(el.querySelector('tbody')!.textContent).toContain('Revoked');
   });
 
   it('starts with the safer choice, and saves addresses as they are shown', async () => {

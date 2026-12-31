@@ -193,10 +193,14 @@ This is for a mail server of your own, or an account at any other. The
 - Servers in a private network need `--allow-private-mail-cidrs`, for example
   `10.1.0.0/16`. Loopback, link-local and cloud metadata addresses are never allowed.
 
-Signing in proves neither that mail for a domain comes to the account nor that the
-account may send for it. So domains with such a connection are `UNSUPPORTED` and not
-verified: **Uplink doesn't send through it yet, and all mail from it goes to
-quarantine, unless a person has the whole inbox imported.**
+Senders of a domain that sends through such a connection can be used at once, while the
+connection is enabled: the mail server decides itself what the account may send, so no
+domain has to be verified. Checking the domain for sending signs in to the SMTP server,
+and says `VERIFIED` or `FAILED`.
+
+Signing in doesn't prove that mail for a domain comes to the account. So for receiving,
+such domains are `UNSUPPORTED`, and **all mail from it goes to quarantine, unless a
+person has the whole inbox imported.**
 
 Uplink reads an account about once a minute, while a domain receives through its
 connection. It starts with the mail that arrives after that, and never brings in older
@@ -244,9 +248,13 @@ send authorizations, quarantine, events (also as a WebSocket at
 `workfort.policy.v1` at `/v1/policy/shared`, and `GET /ui/health` is the
 service's manifest.
 
+A person's mailbox is closed to agents, unless a rule of the policy names the agent
+(`agent:<id>`) and exactly that mailbox. Teams, groups, bundles and wildcards never
+open it. A sensitive one needs `uplink:mailbox:read_sensitive` in that rule.
+
 An agent only drafts, and a person sends what it wrote, unless somebody with
 `uplink:mailbox:authorize_send` authorizes it at
-`/v1/mailboxes/{mailbox_id}/send-authorizations`. That is for one agent, its own
+`/v1/mailboxes/{mailbox_id}/send-authorizations`. That is for one agent, one
 mailbox and one sender, to any recipient or to a list of exact addresses, with
 limits or without. The agent then submits with `submit-authorized`. Revoking or
 changing the authorization stops what no provider was asked to send yet. In the web

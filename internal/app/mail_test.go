@@ -35,6 +35,7 @@ type access struct {
 	revision int64
 	grants   map[string][]domain.Grant // by principal
 	stale    bool
+	inactive bool // what the directory says of the agent
 }
 
 func (a *access) CurrentPolicy(context.Context) (domain.PolicyRevision, error) {
@@ -59,7 +60,7 @@ func (a *access) Directory() domain.Directory {
 		return domain.Directory{}
 	}
 	agent := domain.Member{Kind: domain.KindAgent, ID: "agt_dev"}
-	return domain.Directory{Principals: map[domain.Member]bool{agent: true}, Teams: map[string][]domain.Member{}}
+	return domain.Directory{Principals: map[domain.Member]bool{agent: !a.inactive}, Teams: map[string][]domain.Member{}}
 }
 
 // allow gives permissions on one mailbox, or on the Fort when it is "".
@@ -89,6 +90,12 @@ func (a *access) setStale(stale bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.stale = stale
+}
+
+func (a *access) suspend(inactive bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.inactive = inactive
 }
 
 // provider answers as a test wants, and remembers what it was asked.
