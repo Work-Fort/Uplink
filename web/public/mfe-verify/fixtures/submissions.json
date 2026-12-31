@@ -1,6 +1,55 @@
 {
   "submissions": [
     {
+      "id": "sub_invoice",
+      "mailbox_id": "mbx_support",
+      "draft_id": "drf_invoice",
+      "sender_identity_id": "snd_support",
+      "submitted_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "snapshot_hash": "snap-invoice",
+      "recipient_count": 1,
+      "state": "SUBMISSION_STATE_QUEUED",
+      "revision": "2",
+      "created_at": "2026-12-21T09:05:00Z",
+      "updated_at": "2026-12-21T09:05:00Z",
+      "recipients": [
+        {
+          "address": "sam@example.org",
+          "header_kind": "RECIPIENT_HEADER_KIND_TO",
+          "state": "SUBMISSION_RECIPIENT_STATE_QUEUED",
+          "updated_at": "2026-12-21T09:05:00Z"
+        }
+      ]
+    },
+    {
+      "id": "sub_reorder",
+      "mailbox_id": "mbx_support",
+      "draft_id": "drf_reorder",
+      "sender_identity_id": "snd_support",
+      "submitted_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "snapshot_hash": "snap-reorder",
+      "recipient_count": 1,
+      "state": "SUBMISSION_STATE_DEFERRED",
+      "delivery_id": "dlv_reorder",
+      "revision": "2",
+      "created_at": "2026-12-21T08:40:00Z",
+      "updated_at": "2026-12-21T08:41:00Z",
+      "recipients": [
+        {
+          "address": "stock@supplier.example",
+          "header_kind": "RECIPIENT_HEADER_KIND_TO",
+          "state": "SUBMISSION_RECIPIENT_STATE_DEFERRED",
+          "updated_at": "2026-12-21T08:41:00Z"
+        }
+      ]
+    },
+    {
       "id": "sub_1",
       "mailbox_id": "mbx_support",
       "draft_id": "drf_old",
@@ -27,6 +76,107 @@
           "header_kind": "RECIPIENT_HEADER_KIND_CC",
           "state": "SUBMISSION_RECIPIENT_STATE_DEFERRED",
           "updated_at": "2026-12-21T07:15:00Z"
+        }
+      ],
+      "delivery_id": "dlv_shipped"
+    },
+    {
+      "id": "sub_welcome",
+      "mailbox_id": "mbx_support",
+      "draft_id": "drf_welcome",
+      "sender_identity_id": "snd_support",
+      "submitted_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "snapshot_hash": "snap-welcome",
+      "recipient_count": 1,
+      "state": "SUBMISSION_STATE_DELIVERED",
+      "delivery_id": "dlv_welcome",
+      "revision": "2",
+      "created_at": "2026-12-20T15:30:00Z",
+      "updated_at": "2026-12-20T15:30:00Z",
+      "recipients": [
+        {
+          "address": "priya@example.net",
+          "header_kind": "RECIPIENT_HEADER_KIND_TO",
+          "state": "SUBMISSION_RECIPIENT_STATE_DELIVERED",
+          "updated_at": "2026-12-20T15:30:00Z"
+        }
+      ]
+    },
+    {
+      "id": "sub_return",
+      "mailbox_id": "mbx_support",
+      "draft_id": "drf_return",
+      "sender_identity_id": "snd_support",
+      "submitted_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "snapshot_hash": "snap-return",
+      "recipient_count": 1,
+      "state": "SUBMISSION_STATE_DELIVERED",
+      "delivery_id": "dlv_return",
+      "revision": "2",
+      "created_at": "2026-12-20T10:12:00Z",
+      "updated_at": "2026-12-20T10:12:00Z",
+      "recipients": [
+        {
+          "address": "alex@example.org",
+          "header_kind": "RECIPIENT_HEADER_KIND_TO",
+          "state": "SUBMISSION_RECIPIENT_STATE_DELIVERED",
+          "updated_at": "2026-12-20T10:12:00Z"
+        }
+      ]
+    },
+    {
+      "id": "sub_old",
+      "mailbox_id": "mbx_support",
+      "draft_id": "drf_old",
+      "sender_identity_id": "snd_support",
+      "submitted_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "snapshot_hash": "snap-old",
+      "recipient_count": 1,
+      "state": "SUBMISSION_STATE_FAILED_PERMANENT",
+      "delivery_id": "dlv_old",
+      "revision": "2",
+      "created_at": "2026-12-18T13:20:00Z",
+      "updated_at": "2026-12-18T13:20:00Z",
+      "recipients": [
+        {
+          "address": "bo@example.net",
+          "header_kind": "RECIPIENT_HEADER_KIND_TO",
+          "state": "SUBMISSION_RECIPIENT_STATE_BOUNCED",
+          "updated_at": "2026-12-18T13:20:00Z"
+        }
+      ]
+    },
+    {
+      "id": "sub_hours",
+      "mailbox_id": "mbx_support",
+      "draft_id": "drf_hours",
+      "sender_identity_id": "snd_support",
+      "submitted_by": {
+        "kind": "user",
+        "subject": "ann"
+      },
+      "snapshot_hash": "snap-hours",
+      "recipient_count": 1,
+      "state": "SUBMISSION_STATE_DELIVERED",
+      "delivery_id": "dlv_hours",
+      "revision": "2",
+      "created_at": "2026-12-17T09:00:00Z",
+      "updated_at": "2026-12-17T09:00:00Z",
+      "recipients": [
+        {
+          "address": "ann@example.org",
+          "header_kind": "RECIPIENT_HEADER_KIND_TO",
+          "state": "SUBMISSION_RECIPIENT_STATE_DELIVERED",
+          "updated_at": "2026-12-17T09:00:00Z"
         }
       ]
     }

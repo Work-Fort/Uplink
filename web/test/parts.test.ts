@@ -4,7 +4,7 @@ import * as proto from '@workfort/proto';
 import { validLink } from '../src/body';
 import * as copy from '../src/copy';
 import { COPY, named, SUBMISSION } from '../src/copy';
-import { canonicalList, readAddresses, showAddress, showAddresses } from '../src/format';
+import { canonicalList, count, readAddresses, showAddress, showAddresses } from '../src/format';
 import { parsePlace, place, placeHref } from '../src/route';
 
 const sources = import.meta.glob<string>('../src/**/*.{ts,tsx}', { eager: true, query: '?raw', import: 'default' });
@@ -56,6 +56,8 @@ describe('the copy', () => {
         'All mail in this inbox goes to the selected mailbox. Anyone who can read that mailbox can see it.',
         // Quarantine
         ...['View', 'Release to mailbox', 'Release quarantined message', 'Message released.'],
+        // #workfort-design#416
+        'Optional Uplink send cap. Leave blank for no Uplink limit.',
         // Rows of at most four controls
         ...['More actions', 'More views', 'More settings', 'All statuses', 'Back', 'Unread', 'Starred'],
       ].sort(),
@@ -129,6 +131,10 @@ describe('links', () => {
   ])('refuse %s', (href) => {
     expect(validLink(href)).toBe(false);
   });
+});
+
+it('usage numbers format with commas', () => {
+  expect([0n, 40n, 1000n, 2400n, 1234567n].map(count)).toEqual(['0', '40', '1,000', '2,400', '1,234,567']);
 });
 
 describe('addresses', () => {

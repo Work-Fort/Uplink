@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The folders of a mailbox, and one message.
-import { createSignal, Show } from 'solid-js';
+import { createSignal, Show, untrack } from 'solid-js';
 import {
   DeliveryFolder,
   InboundDeliveryProvenance,
@@ -19,14 +19,15 @@ import { APIError, type PageRequest } from './client';
 import { CHECK, COPY, FAILURE, named, NONE, RECIPIENT, SUBMISSION } from './copy';
 import { Answering } from './drafts';
 import { Files } from './files';
-import { inLine, showActor, showAddresses, showName, when } from './format';
+import { inLine, showActor, showAddresses, showName } from './format';
 import { Icon, type IconName } from './icons';
 import { Pane, Sheet } from './layout';
 import { useDesk } from './nav';
 import { createQuery } from './query';
 import { place, type View } from './route';
 import { Avatar, MailList, MailRow, Time } from './rows';
-import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Menu, Search, Segments, State, Trouble, useChanges, useLive, type Color, type MenuItem } from './ui';
+import { sentPage, type Sent } from './sent';
+import { Badge, Button, createAction, createList, Facts, Failure, Filter, Loading, Menu, Search, Segments, State, Trouble, useChanges, useLive, type Color, type MenuItem } from './ui';
 
 export const FOLDERS = {
   inbox: DeliveryFolder.INBOX,
@@ -69,19 +70,26 @@ function Provenance(props: { of: Submission }) {
   );
 }
 
-/** The state, how it was allowed, and why it failed. */
-function Badges(props: { of: Submission }) {
+/** Why it failed, where there are words for that. */
+function Reason(props: { of: Submission }) {
   const why = () => {
     const reasons = [props.of.failureReason, ...props.of.recipients.map((r) => r.failureReason)];
     return FAILURE[reasons.find((r) => FAILURE[r]) ?? SubmissionFailureReason.UNSPECIFIED];
   };
   return (
+    <Show when={why()}>
+      <Badge color="error">{why()!}</Badge>
+    </Show>
+  );
+}
+
+/** The state, how it was allowed, and why it failed. */
+function Badges(props: { of: Submission }) {
+  return (
     <void-cluster>
       <StateBadge state={props.of.state} />
       <Provenance of={props.of} />
-      <Show when={why()}>
-        <Badge color="error">{why()!}</Badge>
-      </Show>
+      <Reason of={props.of} />
     </void-cluster>
   );
 }
@@ -89,49 +97,8 @@ function Badges(props: { of: Submission }) {
 /** It came with a whole inbox: nothing proves that it was sent to this mailbox. */
 const imported = (d: Delivery | DeliverySummary): boolean => d.inboundProvenance === InboundDeliveryProvenance.INBOX_IMPORT;
 
-const STATES = Object.entries(SUBMISSION).map(([value, label]) => ({ value, label }));
+const STATES = [{ value: '0', label: COPY.allStatuses }, ...Object.entries(SUBMISSION).map(([value, label]) => ({ value, label }))];
 const MOST = 3;
-
-/** What was sent and what became of it, also of mail that no provider has taken yet. */
-function Submissions(props: { mailbox: string }) {
-  const desk = useDesk();
-  const [state, setState] = createSignal(SubmissionState.UNSPECIFIED);
-  const list = createList(
-    () => JSON.stringify([props.mailbox, state()]),
-    (page, signal) => desk.client.submissions(props.mailbox, state(), page, signal),
-    5,
-  );
-  useLive([Kind.SUBMISSION_CREATED, Kind.SUBMISSION_UPDATED], list.reload);
-  useChanges(list.reload);
-  const some = () => state() !== SubmissionState.UNSPECIFIED || (list.answer().data?.items.length ?? 0) > 0;
-  const recipients = (s: Submission) => {
-    const more = s.recipients.length - MOST;
-    return s.recipients.slice(0, MOST).map((r) => r.address).join(', ') + (more > 0 ? ` +${more}` : '');
-  };
-  return (
-    <Show when={some()}>
-      <section class="up-submissions" aria-label={COPY.status}>
-        <Choice
-          label={COPY.status}
-          value={String(state())}
-          options={[{ value: '0', label: COPY.allStatuses }, ...STATES]}
-          onChange={(v) => setState(Number(v) as SubmissionState)}
-        />
-        <ListTable list={list} label={COPY.status} empty={COPY.emptyFolder} columns={[COPY.recipients, COPY.status, COPY.date]}>
-          {(s) => (
-            <tr>
-              <td>{recipients(s)}</td>
-              <td>
-                <Badges of={s} />
-              </td>
-              <td>{when(s.createdAt)}</td>
-            </tr>
-          )}
-        </ListTable>
-      </section>
-    </Show>
-  );
-}
 
 const FILTERS = [
   { value: 'all', label: COPY.all },
@@ -141,7 +108,70 @@ const FILTERS = [
 const STARRED_PAGE = 100;
 const STARRED_PAGES = 5;
 
-export function Folder(props: { mailbox: string; view: FolderView }) {
+function SearchBox(props: { value: string; onSearch: (q: string) => void }) {
+  return (
+    <span class="up-search">
+      <Icon name="search" />
+      <Search label={COPY.search} placeholder={COPY.search} value={props.value} onSearch={props.onSearch} />
+    </span>
+  );
+}
+
+/** What was sent and what became of it, also of mail that no provider has taken yet. */
+export function SentFolder(props: { mailbox: string }) {
+  const desk = useDesk();
+  const [q, setQ] = createSignal('');
+  const [filter, setFilter] = createSignal('all');
+  const [state, setState] = createSignal(SubmissionState.UNSPECIFIED);
+  const list = createList(
+    () => JSON.stringify([props.mailbox, q(), filter(), state()]),
+    (page, signal) => untrack(() => sentPage(desk.client, props.mailbox, { q: q(), state: state(), starred: filter() === 'starred' }, page, signal)),
+  );
+  useLive([Kind.DELIVERY_CREATED, Kind.DELIVERY_UPDATED, Kind.SUBMISSION_CREATED, Kind.SUBMISSION_UPDATED], list.reload);
+  useChanges(list.reload);
+  const who = (s: Sent) => {
+    const more = s.to.length - MOST;
+    return (s.to.slice(0, MOST).map(showName).join(', ') || NONE) + (more > 0 ? ` +${more}` : '');
+  };
+  return (
+    <Pane
+      title={COPY.nav.sent}
+      search={() => <SearchBox value={q()} onSearch={setQ} />}
+      filters={() => (
+        <>
+          <Segments label={COPY.nav.sent} value={filter()} options={FILTERS.filter((f) => f.value !== 'unread')} onChange={setFilter} />
+          <Filter label={COPY.status} value={String(state())} options={STATES} onChange={(v) => setState(Number(v) as SubmissionState)} />
+        </>
+      )}
+    >
+      <MailList list={list} label={COPY.nav.sent} empty={q() ? COPY.emptySearch : COPY.emptyFolder}>
+        {(s) => (
+          <MailRow
+            to={s.delivery && place('sent', { mailbox: props.mailbox, item: s.delivery.id })}
+            open={s.delivery !== undefined && desk.isOpen('sent', s.delivery.id)}
+            who={who(s)}
+            address={s.to.map((a) => a.address).join(', ')}
+            subject={inLine(s.subject).trim() || NONE}
+            at={s.at}
+            starred={s.delivery && (s.delivery.isStarred ?? false)}
+            files={s.files}
+            badge={s.submission && <Provenance of={s.submission} />}
+            status={
+              s.submission && (
+                <>
+                  <Reason of={s.submission} />
+                  <StateBadge state={s.submission.state} />
+                </>
+              )
+            }
+          />
+        )}
+      </MailList>
+    </Pane>
+  );
+}
+
+export function Folder(props: { mailbox: string; view: Exclude<FolderView, 'sent'> }) {
   const desk = useDesk();
   const [q, setQ] = createSignal('');
   const [filter, setFilter] = createSignal('all');
@@ -164,22 +194,13 @@ export function Folder(props: { mailbox: string; view: FolderView }) {
   );
   useLive([Kind.DELIVERY_CREATED, Kind.DELIVERY_UPDATED], list.reload);
   useChanges(list.reload);
-  const sent = () => props.view === 'sent';
   const who = (d: DeliverySummary) => (d.direction === MailDirection.OUTBOUND ? d.to : d.from ? [d.from] : []);
   return (
     <Pane
       title={COPY.nav[props.view]}
-      search={() => (
-        <span class="up-search">
-          <Icon name="search" />
-          <Search label={COPY.search} placeholder={COPY.search} value={q()} onSearch={setQ} />
-        </span>
-      )}
+      search={() => <SearchBox value={q()} onSearch={setQ} />}
       filters={() => <Segments label={COPY.nav[props.view]} value={filter()} options={FILTERS} onChange={setFilter} />}
     >
-      <Show when={sent()}>
-        <Submissions mailbox={props.mailbox} />
-      </Show>
       <MailList list={list} label={COPY.nav[props.view]} empty={q() ? COPY.emptySearch : COPY.emptyFolder}>
         {(d) => (
           <MailRow
@@ -188,7 +209,7 @@ export function Folder(props: { mailbox: string; view: FolderView }) {
             who={who(d).map(showName).join(', ') || NONE}
             address={who(d).map((a) => a.address).join(', ')}
             subject={inLine(d.subject).trim() || NONE}
-            at={sent() ? (d.sentAt ?? d.receivedAt) : d.receivedAt}
+            at={d.receivedAt}
             unread={d.isRead === false}
             starred={d.isStarred ?? false}
             files={d.attachmentCount}

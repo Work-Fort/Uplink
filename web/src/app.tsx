@@ -8,14 +8,14 @@ import { Icon } from './icons';
 import { createRoom, Pane } from './layout';
 import { on } from './events';
 import { createLive } from './live';
-import { Folder, FOLDERS, Reader, type FolderView } from './mail';
+import { Folder, FOLDERS, Reader, SentFolder, type FolderView } from './mail';
 import { readable } from './mailboxes';
 import { DeskContext, type Desk } from './nav';
 import { Quarantine, Quarantined } from './quarantine';
 import { createQuery } from './query';
 import { NEW, parsePlace, place, placeHref, TABS, VIEWS, type Place, type Tab, type View } from './route';
 import { Settings } from './settings';
-import { createMailboxes, Navigation } from './sidebar';
+import { createMailboxes, Navigation, OthersSheet } from './sidebar';
 import { adoptStyle } from './style';
 import { Button, Empty, Loading, Notice, Trouble } from './ui';
 
@@ -54,8 +54,11 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
     now = { ...next, visit: ++visits, list, listVisit: stays ? now.listVisit : visits };
     setAt(now);
     setMenu(false);
+    setOthers(undefined);
   };
   const [menu, setMenu] = createSignal(false, { ownedWrite: true });
+  /** On a phone, the mailboxes that the navigation showed when the others were asked for. */
+  const [others, setOthers] = createSignal<readonly Mailbox[] | undefined>(undefined, { ownedWrite: true });
   const room = createRoom();
   onCleanup(adoptStyle());
   const listeners = new Set<() => void>();
@@ -203,6 +206,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
     }
     if (v === 'quarantine') return <Quarantine />;
     if (!box) return <Pane title={COPY.nav[v]} padded><Show when={none()}>{<Empty>{COPY.noMailboxes}</Empty>}</Show></Pane>;
+    if (v === 'sent') return <SentFolder mailbox={box} />;
     if (isFolder(v)) return <Folder mailbox={box} view={v} />;
     return <DraftList mailbox={box} view={v as 'drafts' | 'review'} />;
   };
@@ -224,6 +228,10 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
       view={at().list}
       waiting={waiting.answer().data}
       to={to}
+      others={(inline) => {
+        setMenu(false);
+        setOthers(inline);
+      }}
       compose={canDraft() ? compose : undefined}
     />
   );
@@ -272,6 +280,17 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
             <void-drawer-title>{COPY.app}</void-drawer-title>
             <void-drawer-body>{navigation()}</void-drawer-body>
           </void-drawer>
+        </Show>
+        <Show when={room.phone() && others()}>
+          {(inline) => (
+            <OthersSheet
+              mailboxes={mailboxes}
+              inline={inline()}
+              mailbox={fortWide(at().list) ? '' : mailbox()}
+              to={(id) => to(fortWide(at().list) ? 'inbox' : at().list, id)}
+              onClose={() => setOthers(undefined)}
+            />
+          )}
         </Show>
         <void-toast-container
           placement="bottom-right"

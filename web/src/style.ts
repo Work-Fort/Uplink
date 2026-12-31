@@ -21,29 +21,19 @@ const CSS = `
 .up-nav > .up-grow { flex: 1; }
 .up-nav > void-button { width: 100%; }
 .up-boxes { display: flex; flex-direction: column; gap: 2px; }
-.uplink .up-nav void-nav-links { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 2px; }
-.uplink .up-nav void-nav-links > a { display: flex; flex: none; align-items: center; gap: var(--void-space-3); height: 2.125rem; padding: 0 var(--void-space-2); border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); text-decoration: none; }
-.uplink .up-nav void-nav-links > a:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
-.uplink .up-nav void-nav-links > a[aria-current] { color: var(--void-color-text); font-weight: var(--void-weight-medium); }
+.uplink :is(.up-nav, .up-panel) void-nav-links { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 2px; }
+.uplink :is(.up-nav, .up-panel) void-nav-links > a { display: flex; flex: none; align-items: center; gap: var(--void-space-3); height: 2.125rem; padding: 0 var(--void-space-2); border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); text-decoration: none; }
+.uplink :is(.up-nav, .up-panel) void-nav-links > a:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
+.uplink :is(.up-nav, .up-panel) void-nav-links > a[aria-current] { color: var(--void-color-text); font-weight: var(--void-weight-medium); }
 .uplink .up-nav .up-folders > a[aria-current], .uplink .up-nav .up-utilities > a[aria-current] { background: var(--void-color-bg-active); }
-/* A row like those above it, which opens the others. */
+/* A row like those above it, which opens the others. Its name is under theirs, where they have an avatar. */
 .uplink .up-others, .uplink .up-others > void-popover-trigger { display: block; width: 100%; }
-.uplink .up-others > void-popover-trigger > void-button { display: flex; justify-content: flex-start; gap: var(--void-space-3); width: 100%; height: 2.125rem; margin: 0; padding: 0 var(--void-space-2); border: 0; border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); font-weight: var(--void-weight-normal); text-align: start; }
-.uplink .up-others > void-popover-trigger > void-button:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
-.uplink .up-others[open] > void-popover-trigger > void-button { background: var(--void-color-bg-active); color: var(--void-color-text); }
-.uplink .up-others > void-popover-trigger .up-icon:first-child { justify-content: center; width: 1.75rem; /* as an avatar */ }
+.uplink .up-others-row { display: flex; justify-content: flex-start; gap: var(--void-space-3); width: 100%; height: 2.125rem; margin: 0; padding: 0 var(--void-space-2) 0 calc(var(--void-space-2) + 1.75rem + var(--void-space-3)); border: 0; border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); font-weight: var(--void-weight-normal); text-align: start; }
+.uplink .up-others-row:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
+.uplink .up-others[open] .up-others-row { background: var(--void-color-bg-active); color: var(--void-color-text); }
 .uplink .up-others > void-popover-content { width: 18.75rem; padding: var(--void-space-2); }
 .uplink .up-others > void-popover-content:popover-open { display: flex; flex-direction: column; gap: var(--void-space-2); max-height: min(26rem, 100dvh - var(--void-space-8)); overflow: hidden; }
-/* In a drawer they unfold in the row's place, no wider than it. */
-.uplink void-collapsible.up-others { min-width: 0; border: 0; border-radius: 0; }
-.uplink .up-others > void-collapsible-trigger { gap: var(--void-space-3); min-height: 0; height: 2.125rem; padding: 0 var(--void-space-2); border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); font-size: inherit; font-weight: var(--void-weight-normal); }
-.uplink .up-others > void-collapsible-trigger:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
-.uplink .up-others[open] > void-collapsible-trigger { background: var(--void-color-bg-active); color: var(--void-color-text); }
-.uplink .up-others > void-collapsible-trigger::after { width: 14px; height: 14px; }
-.uplink .up-others > void-collapsible-trigger .up-icon:first-child { justify-content: center; width: 1.75rem; }
-.uplink .up-others > void-collapsible-content { min-width: 0; padding: 0; }
-.up-unfolded { display: flex; flex-direction: column; gap: var(--void-space-2); max-height: 22rem; padding-top: var(--void-space-2); }
-.up-others .up-search { flex: none; }
+:is(.up-others, .up-panel) .up-search { flex: none; }
 .up-found { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--void-space-2); }
 .up-found > * { flex: none; }
 .up-found > void-button { align-self: flex-start; margin: 0 0 var(--void-space-1) var(--void-space-2); }
@@ -66,6 +56,7 @@ const CSS = `
 .up-head h1 { white-space: nowrap; }
 .up-filters { flex: none; }
 .uplink .up-filters void-segmented-control-item { white-space: nowrap; }
+.uplink .up-filter { flex: none; width: auto; }
 .up-search { position: relative; display: block; flex: 1; min-width: 0; }
 .up-search > .up-icon { position: absolute; z-index: 1; inset-inline-start: var(--void-space-3); top: 50%; translate: 0 -50%; color: var(--void-color-text-muted); pointer-events: none; }
 .uplink .up-search input { padding-inline-start: var(--void-space-9); }
@@ -73,11 +64,14 @@ const CSS = `
   .up-head:not(.up-top, .up-sub) { flex-wrap: wrap; justify-content: space-between; }
   .up-head:not(.up-top, .up-sub) .up-search { flex: 1 0 100%; }
 }
+/* With one more filter there is less room for the search. */
+@container (max-width: 34rem) {
+  .up-head:not(.up-top, .up-sub):has(.up-filter) { flex-wrap: wrap; }
+  .up-head:not(.up-top, .up-sub):has(.up-filter) .up-search { flex: 1 0 100%; }
+}
 .up-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .up-padded { padding: var(--void-space-5); }
 .up-pages:not(:empty) { padding: var(--void-space-4) var(--void-space-5); }
-.up-submissions { display: flex; flex-direction: column; gap: var(--void-space-3); padding: var(--void-space-4) var(--void-space-5); border-bottom: 1px solid var(--void-color-border); }
-.up-submissions > void-field { max-width: 16rem; }
 
 /* How much of a limit is used */
 .up-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--void-space-1h) 0; max-width: 20rem; white-space: pre; font-variant-numeric: tabular-nums; }
@@ -110,6 +104,7 @@ const CSS = `
 .uplink .up-what:focus-visible { outline: none; }
 .up-what:focus-visible::after { outline: var(--void-focus-ring-width) solid var(--void-focus-ring-color); outline-offset: calc(-1 * var(--void-focus-ring-width)); }
 .up-preview { flex: 1; min-width: 0; color: var(--void-color-text-muted); font-size: var(--void-text-sm); }
+.up-status { flex: none; display: inline-flex; align-items: center; gap: var(--void-space-2); margin-inline-start: auto; font-size: var(--void-text-sm); }
 .up-marks { flex: none; display: inline-flex; align-items: center; gap: var(--void-space-2); margin-inline-start: auto; color: var(--void-color-text-muted); }
 .up-marks span { display: inline-flex; }
 .up-star { opacity: .45; }
@@ -193,6 +188,15 @@ const CSS = `
 /* Smaller text makes a phone zoom in on the field. */
 .uplink[data-size="phone"] :is(input, select, textarea) { font-size: 1rem; }
 .up-drawer .up-nav { min-height: 100%; }
+/* Why a message failed needs a line of its own here, or it leaves no room for the subject. */
+.uplink[data-size="phone"] .up-mail:has(.up-status > void-badge) { height: auto; min-height: 4.375rem; }
+.uplink[data-size="phone"] .up-line:has(> .up-status > void-badge) { flex-wrap: wrap; }
+.uplink[data-size="phone"] .up-status:has(> void-badge) { flex: 0 0 100%; justify-content: space-between; }
+/* Rows that a thumb can hit. */
+.uplink[data-size="phone"] :is(.up-nav, .up-panel) void-nav-links > a, .uplink[data-size="phone"] .up-others-row { height: auto; min-height: 2.75rem; }
+/* The other mailboxes, in a sheet that floats over the bottom of the page. */
+.uplink .up-panel::part(surface) { inset: auto var(--void-space-2) var(--void-space-2); width: auto; height: auto; max-height: min(34rem, 80dvh); overflow: hidden; border: 1px solid var(--void-color-border-strong); border-radius: var(--void-radius-xl); }
+.uplink .up-panel > void-drawer-body { display: flex; flex-direction: column; gap: var(--void-space-2); min-height: 0; padding: var(--void-space-3); overflow: hidden; }
 `;
 
 let users = 0;

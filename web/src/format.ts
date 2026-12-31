@@ -34,6 +34,9 @@ export function size(bytes: bigint): string {
   return new Intl.NumberFormat(undefined, { style: 'unit', unit: UNITS[unit], unitDisplay: 'short', maximumFractionDigits: 1 }).format(n);
 }
 
+/** How many, with a comma at every thousand. */
+export const count = (n: bigint): string => n.toLocaleString('en-US');
+
 /** Without the characters that make text run backwards over what is next to it. */
 export const inLine = (text: string): string => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
 

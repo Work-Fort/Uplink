@@ -6,6 +6,7 @@ import type { MailboxEventKind } from '@workfort/proto';
 import { APIError, type Page, type PageRequest } from './client';
 import { COPY, FIELDS, NONE } from './copy';
 import { on } from './events';
+import { count } from './format';
 import { Icon } from './icons';
 import { useDesk } from './nav';
 import { createQuery, type Answer } from './query';
@@ -162,6 +163,23 @@ export function Choice(props: { label: string; value: string; options: readonly 
         </select>
       </void-select>
     </void-field>
+  );
+}
+
+/** A choice that filters the list below it. It is in one row with others, so its name isn't shown. */
+export function Filter(props: { label: string; value: string; options: readonly Option[]; onChange: (value: string) => void }) {
+  return (
+    <void-select class="up-filter" aria-label={props.label}>
+      <select onChange={(e: Event) => props.onChange((e.currentTarget as HTMLSelectElement).value)}>
+        <For each={props.options}>
+          {(o) => (
+            <option value={o.value} selected={o.value === props.value}>
+              {o.label}
+            </option>
+          )}
+        </For>
+      </select>
+    </void-select>
   );
 }
 
@@ -451,9 +469,9 @@ export function State(props: { color?: Color; children: string }) {
 function Usage(props: { label: string; used: bigint; limit?: bigint }) {
   return (
     <div class="up-usage">
-      <span class="up-used">{String(props.used)}</span>
+      <span class="up-used">{count(props.used)}</span>
       <Show when={props.limit !== undefined}>
-        <span class="up-limit">{` / ${props.limit}`}</span>
+        <span class="up-limit">{` / ${count(props.limit!)}`}</span>
         <void-progress
           size="sm"
           aria-label={props.label}

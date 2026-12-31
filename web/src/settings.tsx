@@ -157,8 +157,8 @@ function ProviderDialog(props: { item?: ProviderConnection; close: () => void })
         onChange={(v) => form.set('kind')(Number(v))}
       />
       <Text label={COPY.secretRef} required helper={COPY.secretHelp} value={f().ref} onInput={form.set('ref')} />
-      <Text label={COPY.dailyLimit} type="number" placeholder={COPY.unlimited} value={f().daily} onInput={form.set('daily')} />
-      <Text label={COPY.monthlyLimit} type="number" placeholder={COPY.unlimited} value={f().monthly} onInput={form.set('monthly')} />
+      <Text label={COPY.dailyLimit} type="number" helper={COPY.capHelp} placeholder={COPY.unlimited} value={f().daily} onInput={form.set('daily')} />
+      <Text label={COPY.monthlyLimit} type="number" helper={COPY.capHelp} placeholder={COPY.unlimited} value={f().monthly} onInput={form.set('monthly')} />
       <Switch label={COPY.enabled} checked={f().enabled} onChange={form.set('enabled')} />
       <Show when={quota.answer().data}>
         {(q) => (

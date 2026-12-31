@@ -1,0 +1,50 @@
+{
+  "deliveries": [
+    {
+      "id": "dlv_rule",
+      "mailbox_id": "mbx_helper",
+      "thread_key": "thr_rule",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": false,
+      "received_at": "2026-12-21T06:15:00Z",
+      "sent_at": "2026-12-21T06:15:00Z",
+      "revision": "1",
+      "from": {
+        "address": "helper@example.com",
+        "display_name": "Helper"
+      },
+      "to": [
+        {
+          "address": "ann@example.org",
+          "display_name": "Ann Example"
+        }
+      ],
+      "subject": "Your order is on its way"
+    },
+    {
+      "id": "dlv_approved",
+      "mailbox_id": "mbx_helper",
+      "thread_key": "thr_approved",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": false,
+      "received_at": "2026-12-21T06:15:00Z",
+      "sent_at": "2026-12-21T06:15:00Z",
+      "revision": "1",
+      "from": {
+        "address": "helper@example.com",
+        "display_name": "Helper"
+      },
+      "to": [
+        {
+          "address": "ann@example.org",
+          "display_name": "Ann Example"
+        }
+      ],
+      "subject": "About your refund"
+    }
+  ]
+}

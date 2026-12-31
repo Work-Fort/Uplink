@@ -224,11 +224,95 @@ describe('a folder', () => {
   it('shows what became of sent mail', async () => {
     await open(`${BOX}/sent`);
     expect(text()).toContain('Partially delivered');
-    const [state] = [...el.querySelectorAll('select')].slice(-1);
-    state!.value = '10';
-    state!.dispatchEvent(new Event('change', { bubbles: true }));
-    await settle();
-    expect(calls.at(-1)!.path).toContain('state=SUBMISSION_STATE_FAILED_PERMANENT');
+    await status('10');
+    expect(calls.some((c) => c.path.includes('/submissions?state=SUBMISSION_STATE_FAILED_PERMANENT'))).toBe(true);
+  });
+});
+
+/** Chooses what sent mail is listed. */
+const status = (value: string) => {
+  const select = el.querySelector<HTMLSelectElement>('.up-filter select')!;
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  return settle();
+};
+const subjects = () => [...el.querySelectorAll('.up-what')].map((s) => s.textContent);
+
+it('sent view renders one unified list with inline status filter and omits unread', async () => {
+  await open(`${BOX}/sent`);
+  expect(el.querySelectorAll('.up-pane void-list')).toHaveLength(1);
+  expect(el.querySelectorAll('.up-pane :is(table, void-table)')).toHaveLength(0);
+  // Every submission is one row, also the first, which no provider has taken yet.
+  const rows = [...el.querySelectorAll('.up-mail')].map((r) => ['.up-who', '.up-what', 'void-state'].map((of) => r.querySelector(of)!.textContent));
+  expect(rows).toEqual([
+    ['Sam Rivera', 'Invoice 4082 for December', 'Queued'],
+    ['Supplier Stock', 'Reorder of A5 notebooks', 'Delayed'],
+    ['Ann Example', 'Your order has shipped', 'Partially delivered'],
+    ['Priya Patel', 'Welcome to Example Support', 'Delivered'],
+    ['Alex Chen', 'Your return label', 'Delivered'],
+    ['Bo Example', 'Refund for order 3977', 'Failed'],
+    ['Ann Example', 'Opening hours over the holidays', 'Delivered'],
+  ]);
+  expect(el.querySelectorAll('.up-mail time')).toHaveLength(rows.length);
+  expect(el.querySelectorAll('.up-unread')).toHaveLength(0);
+  expect([...el.querySelectorAll('.up-mail')].map((r) => r.querySelector('a') !== null)).toEqual([false, true, true, true, true, true, true]);
+
+  const head = el.querySelector('.up-pane header')!;
+  expect([...head.querySelectorAll('void-segmented-control-item')].map((c) => c.textContent)).toEqual(['All', 'Starred']);
+  expect(head.querySelector('.up-filter')!.getAttribute('aria-label')).toBe('Status');
+  expect(head.querySelector<HTMLSelectElement>('.up-filter select')!.selectedOptions[0]!.textContent).toBe('All statuses');
+  expect(head.querySelector('void-field')).toBeNull(); // no label above it
+  expect(head.querySelectorAll('void-segmented-control, select, void-input, void-button, a').length).toBeLessThanOrEqual(4);
+
+  el.querySelector<HTMLElement>('.up-mail a')!.click();
+  await settle();
+  expect(window.location.pathname).toMatch(/\/sent\/dlv_reorder$/);
+  expect(el.querySelector('.up-reading')).not.toBeNull();
+});
+
+describe('sent mail', () => {
+  it('is only what has the star, the words or the status that was asked for', async () => {
+    const all = fixture('sent-deliveries').deliveries;
+    const subs = fixture('submissions').submissions;
+    answer({
+      [`GET ${BOX}/deliveries`]: (c: Call) => {
+        const q = new URLSearchParams(c.path.split('?')[1]).get('q')?.toLowerCase() ?? '';
+        return { deliveries: all.filter((d: any) => d.subject.toLowerCase().includes(q)) };
+      },
+      [`GET ${BOX}/submissions`]: (c: Call) => {
+        const state = new URLSearchParams(c.path.split('?')[1]).get('state');
+        return { submissions: subs.filter((s: any) => !state || s.state === state) };
+      },
+    });
+    await open(`${BOX}/sent`);
+    const search = (value: string) => send(el.querySelector('void-input[type="search"]')!, 'void-input', { value });
+    await search('order');
+    expect(subjects()).toEqual(['Reorder of A5 notebooks', 'Your order has shipped', 'Refund for order 3977']);
+    await status('10');
+    expect(subjects()).toEqual(['Refund for order 3977']);
+    await status('0');
+    await search('december'); // no provider has it, so the service doesn't find it
+    expect(subjects()).toEqual(['Invoice 4082 for December']);
+    await search('');
+    await send(el.querySelector('void-segmented-control')!, 'void-change', { value: 'starred' });
+    expect(subjects()).toEqual(['Welcome to Example Support', 'Opening hours over the holidays']);
+    expect(el.querySelectorAll('.up-mail void-state')).toHaveLength(2);
+  });
+
+  it('has its status also when it is older than the submissions at hand, and leaves out what was moved', async () => {
+    const [, reorder, shipped] = fixture('submissions').submissions;
+    const [, copy] = fixture('sent-deliveries').deliveries;
+    const copies: Record<string, unknown> = {
+      [`GET ${BOX}/deliveries/${copy.id}`]: { ...copy, submission_id: shipped.id },
+      [`GET ${BOX}/deliveries/${reorder.delivery_id}`]: { ...copy, id: reorder.delivery_id, folder: 'DELIVERY_FOLDER_ARCHIVE' },
+      [`GET ${BOX}/submissions/${shipped.id}`]: shipped,
+    };
+    answer({ ...copies, [`GET ${BOX}/deliveries`]: {}, [`GET ${BOX}/submissions`]: { submissions: [reorder, shipped] } });
+    await open(`${BOX}/sent`);
+    expect(subjects()).toEqual(['Your order has shipped']);
+    answer({ [`GET ${BOX}/deliveries`]: { deliveries: [copy] }, [`GET ${BOX}/submissions`]: {} });
+    await send(el.querySelector('void-input[type="search"]')!, 'void-input', { value: 'shipped' });
+    expect([...el.querySelectorAll('.up-mail void-state')].map((s) => s.textContent)).toEqual(['Partially delivered']);
   });
 });
 
@@ -244,9 +328,9 @@ it('renders submission states with void-state and uses full page width', async (
   ] as const;
   answer({ [`GET ${BOX}/submissions`]: { submissions: states.map(([state], i) => ({ ...one, id: `sub_${i}`, state: `SUBMISSION_STATE_${state}` })) } });
   await open(`${BOX}/sent`);
-  const table = el.querySelector('void-table[aria-label="Status"]')!;
-  expect([...table.querySelectorAll('void-state')].map((s) => [s.textContent, s.getAttribute('color')])).toEqual(states.map(([, word, color]) => [word, color]));
-  expect([...table.querySelectorAll('void-badge')].map((b) => b.textContent)).not.toContain('Delivered');
+  const list = el.querySelector('.up-pane void-list')!;
+  expect([...list.querySelectorAll('void-state')].map((s) => [s.textContent, s.getAttribute('color')])).toEqual(states.map(([, word, color]) => [word, color]));
+  expect(list.querySelectorAll('void-badge')).toHaveLength(0);
 
   // No view, shown here or not, asks for less than the whole width.
   const sources = Object.values(import.meta.glob<string>('../src/**/*.tsx', { eager: true, query: '?raw', import: 'default' }));
@@ -844,6 +928,14 @@ describe('settings', () => {
       expect(dialog().querySelectorAll('void-progress')).toHaveLength(bars);
       unmount(el);
     }
+
+    quota({ fort_daily_used: '1000', fort_daily_cap: '2400', fort_monthly_used: '12000' });
+    await open('/settings');
+    await press('Main');
+    expect(shown('Sent today')!.textContent).toBe('1,000 / 2,400');
+    expect(bar('Sent today')!.slice(0, 2)).toEqual(['1000', '2400']);
+    expect(shown('Sent this month')!.textContent).toBe('12,000');
+    for (const label of ['Daily limit', 'Monthly limit']) expect(el.querySelector(`void-field[label="${label}"] void-field-helper`)!.textContent).toBe('Optional Uplink send cap. Leave blank for no Uplink limit.');
   });
 
   it('verify one direction at a time', async () => {
@@ -1184,11 +1276,11 @@ describe('agent sending', () => {
 
   it('is never shown as approved by a person', async () => {
     await open(`${HELPER}/sent`);
-    const rows = [...el.querySelectorAll('void-table[aria-label="Status"] tbody tr')].map((r) => [...r.querySelectorAll('void-state, void-badge')].map((b) => b.textContent));
+    const rows = [...el.querySelectorAll('.up-mail')].map((r) => [...r.querySelectorAll('void-state, void-badge')].map((b) => b.textContent));
     expect(rows).toEqual([
-      ['Delivered', 'Sent under agent rule'],
-      ['Canceled before send', 'Sent under agent rule', 'Rule changed or revoked'],
-      ['Delivered', 'Approved by human'],
+      ['Sent under agent rule', 'Delivered'],
+      ['Sent under agent rule', 'Rule changed or revoked', 'Canceled before send'],
+      ['Approved by human', 'Delivered'],
     ]);
   });
 

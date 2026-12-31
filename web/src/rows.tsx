@@ -34,7 +34,8 @@ export function Time(props: { at: Timestamp | undefined; full?: boolean }) {
 }
 
 export function MailRow(props: {
-  to: Place;
+  /** Undefined where there is nothing to open yet. */
+  to: Place | undefined;
   open: boolean;
   who: string;
   /** The address behind it. */
@@ -48,6 +49,10 @@ export function MailRow(props: {
   files: number;
   imported?: boolean;
   byAgent?: boolean;
+  /** After who it is about. */
+  badge?: JSX.Element;
+  /** What became of it, at the end of the second line. */
+  status?: JSX.Element;
 }) {
   return (
     <void-list-item prop:selected={props.open} class={props.unread ? 'up-mail up-unread' : 'up-mail'}>
@@ -66,6 +71,7 @@ export function MailRow(props: {
           <Show when={props.imported}>
             <Badge>{COPY.importedBadge}</Badge>
           </Show>
+          {props.badge}
           <span class="up-marks">
             <Show when={props.files > 0}>
               <span role="img" aria-label={`${COPY.attachments} ${props.files}`}>
@@ -81,11 +87,18 @@ export function MailRow(props: {
           <Time at={props.at} />
         </div>
         <div class="up-line">
-          <Link class="up-what" to={props.to}>
-            {props.subject}
-          </Link>
+          <Show when={props.to} fallback={<span class="up-what">{props.subject}</span>}>
+            {(to) => (
+              <Link class="up-what" to={to()}>
+                {props.subject}
+              </Link>
+            )}
+          </Show>
           <Show when={props.preview}>
             <span class="up-preview">{props.preview}</span>
+          </Show>
+          <Show when={props.status}>
+            <span class="up-status">{props.status}</span>
           </Show>
         </div>
       </div>
