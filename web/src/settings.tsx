@@ -165,8 +165,8 @@ function ProviderDialog(props: { item?: ProviderConnection; close: () => void })
           <Facts
             of={[
               [COPY.status, q().throttleState ? () => <State color={q().throttleState === ThrottleState.OK ? 'success' : 'warning'}>{named(THROTTLE, q().throttleState)}</State> : ''],
-              usage(COPY.dailyLimit, q().fortDailyUsed, q().fortDailyCap),
-              usage(COPY.monthlyLimit, q().fortMonthlyUsed, q().fortMonthlyCap),
+              usage(COPY.sentToday, q().fortDailyUsed, q().fortDailyCap),
+              usage(COPY.sentThisMonth, q().fortMonthlyUsed, q().fortMonthlyCap),
             ]}
           />
         )}

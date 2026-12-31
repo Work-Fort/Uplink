@@ -181,6 +181,7 @@ export const COPY = {
   revoke: 'Revoke',
   sentThisHour: 'Sent this hour',
   sentToday: 'Sent today',
+  sentThisMonth: 'Sent this month',
   underRule: 'Sent under agent rule',
   approvedByHuman: 'Approved by human',
 

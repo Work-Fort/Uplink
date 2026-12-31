@@ -746,19 +746,19 @@ describe('settings', () => {
     quota({ fort_daily_used: '40', fort_daily_cap: '100', fort_monthly_used: '40' });
     await open('/settings');
     await press('Main');
-    expect(shown('Daily limit')!.textContent).toBe('40 / 100');
-    expect(shown('Daily limit')!.querySelector('.up-used')!.textContent).toBe('40');
-    expect(bar('Daily limit')).toEqual(['40', '100', 'Daily limit']);
-    expect(shown('Monthly limit')!.textContent).toBe('40'); // and no "Unlimited"
-    expect(bar('Monthly limit')).toBeNull();
+    expect(shown('Sent today')!.textContent).toBe('40 / 100');
+    expect(shown('Sent today')!.querySelector('.up-used')!.textContent).toBe('40');
+    expect(bar('Sent today')).toEqual(['40', '100', 'Sent today']);
+    expect(shown('Sent this month')!.textContent).toBe('40'); // and no "Unlimited"
+    expect(bar('Sent this month')).toBeNull();
     await press('Cancel');
 
     // Nothing may be sent at all, and nothing is known.
     quota({ fort_daily_used: '0', fort_daily_cap: '0', fort_monthly_used: undefined });
     await press('Main');
-    expect(shown('Daily limit')!.textContent).toBe('0 / 0');
-    expect(bar('Daily limit')!.slice(0, 2)).toEqual(['1', '1']);
-    expect(shown('Monthly limit')).toBeUndefined();
+    expect(shown('Sent today')!.textContent).toBe('0 / 0');
+    expect(bar('Sent today')!.slice(0, 2)).toEqual(['1', '1']);
+    expect(shown('Sent this month')).toBeUndefined();
     unmount(el);
 
     // A rule of an agent, with limits and without.
