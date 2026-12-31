@@ -63,7 +63,16 @@ async function open(route: string, ready: string, navigation = true) {
   });
   await settle();
 }
-const settle = () => new Promise((done) => setTimeout(done, 50));
+/** Waits until a frame passes in which nothing on the page changes: answers and what a closed menu runs come before it. */
+const settle = () =>
+  vi.waitFor(
+    async () => {
+      const before = el.innerHTML;
+      await new Promise((done) => requestAnimationFrame(done));
+      expect(el.innerHTML === before, 'the page is still changing').toBe(true);
+    },
+    { timeout: 5_000, interval: 5 },
+  );
 
 const name = (e: Element) => e.getAttribute('aria-label') ?? e.textContent!.trim();
 const trigger = (label: string) =>
@@ -244,9 +253,12 @@ it('composer rich text formatting bar stays at most four controls and sends body
   const toolbar = () => el.querySelector('void-toolbar')!;
   const press = (label: string) => [...toolbar().querySelectorAll<HTMLElement>('void-toggle, void-button')].find((b) => name(b) === label)!.click();
   const save = async () => {
+    const sent = () => calls.filter((c) => c.method === 'POST');
+    const before = sent().length;
     [...el.querySelectorAll<HTMLElement>('.up-foot void-button')].find((b) => name(b) === 'Save draft')!.click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(before + 1));
     await settle();
-    return calls.filter((c) => c.method === 'POST').at(-1)!.body;
+    return sent().at(-1)!.body;
   };
   instead[`POST ${BOX}/drafts`] = fixture('draft-editing');
   const drawer = () => open(`${BOX}/drafts/new`, '.up-composer .up-editor', false);
@@ -267,7 +279,7 @@ it('composer rich text formatting bar stays at most four controls and sends body
 
         write('Hello Ann\n<b>not markup</b>');
         press('Bold');
-        await settle();
+        await vi.waitFor(() => expect(el.querySelectorAll('.up-editor b')).toHaveLength(2));
         expect(await save()).toMatchObject({
           body_text: 'Hello Ann\n<b>not markup</b>',
           body_html: '<div><b>Hello Ann</b></div><div><b>&lt;b&gt;not markup&lt;/b&gt;</b></div>',
@@ -277,10 +289,15 @@ it('composer rich text formatting bar stays at most four controls and sends body
     await reply();
     write('One');
     done.length = 0;
-    await click('Formatting', 'Bulleted list');
-    await click('Formatting', 'Numbered list');
-    await click('Formatting', 'Clear formatting');
-    await click('Formatting', 'Underline');
+    for (const [item, last] of [
+      ['Bulleted list', 'insertUnorderedList'],
+      ['Numbered list', 'insertOrderedList'],
+      ['Clear formatting', 'unlink'],
+      ['Underline', 'underline'],
+    ] as const) {
+      await click('Formatting', item);
+      await vi.waitFor(() => expect(done.at(-1)).toBe(last));
+    }
     expect(done.filter((c) => !/^(styleWithCSS|defaultParagraphSeparator) /.test(c))).toEqual(['insertUnorderedList', 'insertOrderedList', 'removeFormat', 'unlink', 'underline']);
     expect(await save()).toMatchObject({ body_text: 'One', body_html: '<div><u>One</u></div>' });
 
@@ -291,8 +308,8 @@ it('composer rich text formatting bar stays at most four controls and sends body
     document.getSelection()!.selectAllChildren(area);
     document.dispatchEvent(new Event('selectionchange'));
     press('Insert link');
-    await settle();
     const dialog = () => el.querySelector('.up-text void-dialog');
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
     const address = async (value: string) => {
       dialog()!.querySelector('void-field[label="Link address"] void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
       await settle();
@@ -308,7 +325,7 @@ it('composer rich text formatting bar stays at most four controls and sends body
     }
     await address('https://example.org/plans');
     await submit();
-    expect(dialog()).toBeNull();
+    await vi.waitFor(() => expect([dialog(), area.querySelector('a')?.getAttribute('href')]).toEqual([null, 'https://example.org/plans']));
     expect(await save()).toMatchObject({ body_text: 'our plans (https://example.org/plans)', body_html: '<div><a href="https://example.org/plans">our plans</a></div>' });
 
     // Plain text stays that, line for line.
@@ -321,7 +338,7 @@ it('composer rich text formatting bar stays at most four controls and sends body
     Reflect.deleteProperty(document, 'execCommand');
     Reflect.deleteProperty(document, 'queryCommandState');
   }
-});
+}, 20_000); // both editors at both sizes, one after the other
 
 describe('draft editor overflow menu actions remain reachable', () => {
   const show = (more: object = {}) => {
@@ -411,7 +428,7 @@ describe('every view is reachable from the sidebar, and every settings tab', () 
     expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')!.textContent).toBe('Domains');
     expect(texts([...el.querySelectorAll('void-tabs-content void-button')])).toContain('Add domain');
     expect(name(trigger('More settings')!)).toBe('More settings');
-  });
+  }, 20_000); // it opens every view, one after the other
 
   it('only for those who may use them', async () => {
     instead = { 'GET /providers': 403, 'GET /quarantine': 403, 'GET /mailboxes/mbx_helper/send-authorizations': 403 };
@@ -567,5 +584,5 @@ describe('the mailboxes in the sidebar', () => {
     vi.stubGlobal('innerWidth', 1024);
     await open(`${BOX}/inbox`, '.up-mail');
     expect(others()).not.toBeNull();
-  });
+  }, 20_000); // two numbers of mailboxes at both sizes
 });
