@@ -252,7 +252,7 @@ it('composer rich text formatting bar stays at most four controls and sends body
   const drawer = () => open(`${BOX}/drafts/new`, '.up-composer .up-editor', false);
   const reply = async () => {
     await open(`${BOX}/inbox/dlv_order`, 'h2', false);
-    el.querySelector<HTMLElement>('.up-sheet header void-button')!.click();
+    [...el.querySelectorAll<HTMLElement>('.up-sheet header void-button')].find((b) => name(b) === 'Reply')!.click();
     await vi.waitFor(() => expect(el.querySelector('.up-reply .up-editor')).not.toBeNull());
     await settle();
   };
@@ -281,7 +281,7 @@ it('composer rich text formatting bar stays at most four controls and sends body
     await click('Formatting', 'Numbered list');
     await click('Formatting', 'Clear formatting');
     await click('Formatting', 'Underline');
-    expect(done.filter((c) => !/^(styleWithCSS|defaultParagraphSeparator) /.test(c))).toEqual(['insertUnorderedList', 'insertOrderedList', 'removeFormat', 'unlink', 'formatBlock div', 'underline']);
+    expect(done.filter((c) => !/^(styleWithCSS|defaultParagraphSeparator) /.test(c))).toEqual(['insertUnorderedList', 'insertOrderedList', 'removeFormat', 'unlink', 'underline']);
     expect(await save()).toMatchObject({ body_text: 'One', body_html: '<div><u>One</u></div>' });
 
     // A link goes only where a message may link to.
@@ -293,17 +293,20 @@ it('composer rich text formatting bar stays at most four controls and sends body
     press('Insert link');
     await settle();
     const dialog = () => el.querySelector('.up-text void-dialog');
-    const address = (value: string) => dialog()!.querySelector('void-field[label="Link address"] void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
+    const address = async (value: string) => {
+      dialog()!.querySelector('void-field[label="Link address"] void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
+      await settle();
+    };
     const submit = async () => {
       dialog()!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await settle();
     };
     for (const bad of ['', 'javascript:alert(1)', 'data:text/html,x', 'plans']) {
-      address(bad);
+      await address(bad);
       await submit();
       expect(dialog(), bad).not.toBeNull();
     }
-    address('https://example.org/plans');
+    await address('https://example.org/plans');
     await submit();
     expect(dialog()).toBeNull();
     expect(await save()).toMatchObject({ body_text: 'our plans (https://example.org/plans)', body_html: '<div><a href="https://example.org/plans">our plans</a></div>' });

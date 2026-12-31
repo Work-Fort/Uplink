@@ -147,11 +147,11 @@ const CSS = `
 .up-fields > * { flex: none; }
 .up-fields > :is(void-alert, void-skeleton, void-actions) { margin-top: var(--void-space-4); }
 .up-by { padding-top: var(--void-space-4); }
-.uplink .up-fields void-field { flex-direction: row; align-items: center; gap: var(--void-space-2); min-height: 3rem; border-bottom: 1px solid var(--void-color-border); }
-.uplink .up-fields void-field:focus-within { border-color: var(--void-color-border-focus); box-shadow: 0 1px 0 var(--void-color-border-focus); }
-.uplink .up-fields .void-field-label { flex: none; width: 4.5rem; color: var(--void-color-text-muted); font-size: var(--void-text-base); font-weight: var(--void-weight-normal); }
-.uplink .up-fields .void-field-control { flex: 1; min-width: 0; }
-.uplink .up-fields :is(input, select, textarea), .uplink .up-fields :is(input, select, textarea):is(:hover, :focus) { border-color: transparent; background: transparent; box-shadow: none; padding-inline-start: 0; }
+.uplink .up-fields void-field:not(void-dialog *) { flex-direction: row; align-items: center; gap: var(--void-space-2); min-height: 3rem; border-bottom: 1px solid var(--void-color-border); }
+.uplink .up-fields void-field:not(void-dialog *):focus-within { border-color: var(--void-color-border-focus); box-shadow: 0 1px 0 var(--void-color-border-focus); }
+.uplink .up-fields .void-field-label:not(void-dialog *) { flex: none; width: 4.5rem; color: var(--void-color-text-muted); font-size: var(--void-text-base); font-weight: var(--void-weight-normal); }
+.uplink .up-fields .void-field-control:not(void-dialog *) { flex: 1; min-width: 0; }
+.uplink .up-fields :is(input, select, textarea):not(void-dialog *), .uplink .up-fields :is(input, select, textarea):not(void-dialog *):is(:hover, :focus) { border-color: transparent; background: transparent; box-shadow: none; padding-inline-start: 0; }
 .uplink .up-fields void-select::after { inset-inline-end: 2px; }
 .uplink .up-fields select option { background: var(--void-color-bg-elevated); color: var(--void-color-text); }
 .uplink .up-rare { border: 0; border-radius: 0; background: none; }

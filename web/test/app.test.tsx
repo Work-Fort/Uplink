@@ -513,6 +513,20 @@ describe('a draft', () => {
     });
   });
 
+  it('is reviewed with its formatting, and never as markup', async () => {
+    const html = '<p>Hello <b>Ann</b><img src=x onerror=alert(1)></p><p><a href="https://example.org/t">Track it</a> <a href="javascript:x()">not this</a></p>';
+    const show = async (body_text: string) => {
+      unmount(el);
+      answer({ [`GET ${BOX}/drafts/drf_answer`]: { ...fixture('draft-review'), body_html: html, body_text } });
+      await open(`${BOX}/review/drf_answer`);
+      return [...el.querySelectorAll('.up-message void-prose')].map((e) => e.innerHTML);
+    };
+    const formatted = '<p>Hello <b>Ann</b></p><p><a href="https://example.org/t" target="_blank" rel="noopener noreferrer">Track it</a> (https://example.org/t) not this</p>';
+    expect(await show('Hello Ann\n\nTrack it (https://example.org/t) not this')).toEqual([formatted]);
+    // The plain part goes out too, so what only it says is shown.
+    expect(await show('Hello Ann, pay 100')).toEqual([formatted, 'Hello Ann, pay 100']);
+  });
+
   it('gets files one after the other, straight to the storage', async () => {
     let revision = 2;
     const headers = { 'content-type': 'text/plain', 'x-amz-checksum-sha256': 'c3Vt', 'if-none-match': '*' };

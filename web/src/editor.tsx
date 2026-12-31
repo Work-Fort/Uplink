@@ -63,13 +63,14 @@ export function Editor(props: { label: string; start: Written; onInput: (now: Wr
   // A menu and a dialog give the focus back to their button when they close.
   const after = (what: () => void) => requestAnimationFrame(() => !gone && what());
   const fromMenu = (...names: string[]) => () => after(() => change(() => names.forEach((name) => command(name))));
+  const selected = (what: string) => [...area.querySelectorAll(what)].some((el) => document.getSelection()?.containsNode(el, true));
   const clear = () =>
     after(() =>
       change(() => {
         command('removeFormat');
         command('unlink');
-        for (const list of ['insertUnorderedList', 'insertOrderedList']) if (active(list)) command(list);
-        command('formatBlock', 'div');
+        for (let depth = 0; depth < 8 && selected('li, blockquote'); depth++) command('outdent');
+        if (selected('h1, h2, h3, pre')) command('formatBlock', 'div');
       }),
     );
 
@@ -105,7 +106,7 @@ export function Editor(props: { label: string; start: Written; onInput: (now: Wr
 
   const mark = (label: string, icon: IconName, name: string, pressed: () => boolean) => (
     <void-toggle size="sm" value={name} aria-label={label} title={label} prop:pressed={pressed()} ref={on('void-change', () => change(() => command(name)))}>
-      <Icon name={icon} />
+      <Icon name={icon} size={18} />
     </void-toggle>
   );
   return (
@@ -177,19 +178,27 @@ export function Editor(props: { label: string; start: Written; onInput: (now: Wr
   );
 }
 
+function Formatted(props: { html: string }) {
+  let el!: HTMLElement;
+  createEffect(
+    () => props.html,
+    (html) => el.replaceChildren(make(readHTML(html), true)),
+  );
+  return (
+    <void-prose
+      ref={(prose: HTMLElement) => {
+        el = prose;
+      }}
+    />
+  );
+}
+
 /** What a draft says, read-only and with its formatting. */
 export function DraftBody(props: { text: string; html: string }) {
   return (
     <>
       <Show when={props.html}>
-        <void-prose
-          ref={(el: HTMLElement) => {
-            createEffect(
-              () => props.html,
-              (html) => el.replaceChildren(make(readHTML(html), true)),
-            );
-          }}
-        />
+        <Formatted html={props.html} />
       </Show>
       <Show when={!props.html || saysMore(props.text, props.html)}>
         <PlainText text={props.text} />
