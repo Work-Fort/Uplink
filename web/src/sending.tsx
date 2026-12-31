@@ -2,7 +2,7 @@
 // What people let the agents of a mailbox send without a review of each message.
 import { createSignal, For, Show } from 'solid-js';
 import {
-  AgentSendAuthorizationState as State,
+  AgentSendAuthorizationState as RuleState,
   AgentSendLimitMode as LimitMode,
   AgentSendRecipientMode as SendTo,
   type AgentSendAuthorization,
@@ -18,14 +18,18 @@ import { canonical, canonicalList, showActor, when } from './format';
 import { MailboxPicker, readable } from './mailboxes';
 import { useDesk } from './nav';
 import { createQuery } from './query';
-import { ActionDialog, Badge, Button, Choice, createList, Facts, ListTable, Notice, Text, Trouble, type Option } from './ui';
+import { ActionDialog, Button, Choice, createList, Facts, ListTable, Notice, State, Text, Trouble, usage, type Option } from './ui';
 
 /** The safer choice is first, and is the one that a new rule starts with. */
 const RECIPIENTS: Option[] = [SendTo.ALLOWLIST, SendTo.ANY].map((v) => ({ value: String(v), label: named(SEND_TO, v) }));
 const LIMITS: Option[] = [LimitMode.LIMITED, LimitMode.UNLIMITED].map((v) => ({ value: String(v), label: named(SEND_LIMIT, v) }));
 const MOST = 3;
 
-const active = (a: AgentSendAuthorization): boolean => a.state === State.ACTIVE;
+const active = (a: AgentSendAuthorization): boolean => a.state === RuleState.ACTIVE;
+
+function Standing(props: { of: AgentSendAuthorization }) {
+  return <State color={active(props.of) ? 'success' : 'default'}>{named(AUTHORIZATION, props.of.state)}</State>;
+}
 
 /** What the contract's numbers can hold. */
 const INT64 = 2n ** 63n - 1n;
@@ -110,7 +114,8 @@ function Usage(props: { of: AgentSendAuthorization }) {
     () => props.of.id,
     (_, signal) => client.authorizationUsage(props.of, signal),
   );
-  const used = (n: bigint | undefined, limit: bigint | undefined) => (n === undefined ? NONE : limit === undefined ? String(n) : `${n} / ${limit}`);
+  // Numbers that are left from before don't count without limits.
+  const limits = () => (props.of.limits?.mode === LimitMode.LIMITED ? props.of.limits : undefined);
   return (
     <>
       <Trouble answer={answer()} reload={reload} />
@@ -122,8 +127,8 @@ function Usage(props: { of: AgentSendAuthorization }) {
             </Show>
             <Facts
               of={[
-                [COPY.sentThisHour, used(u().hourlyUsed, props.of.limits?.hourlyRecipientLimit)],
-                [COPY.sentToday, used(u().dailyUsed, props.of.limits?.dailyRecipientLimit)],
+                usage(COPY.sentThisHour, u().hourlyUsed, limits()?.hourlyRecipientLimit),
+                usage(COPY.sentToday, u().dailyUsed, limits()?.dailyRecipientLimit),
               ]}
             />
           </>
@@ -219,7 +224,7 @@ function RuleDialog(props: { item?: AgentSendAuthorization; mailbox: Mailbox; se
         <Facts
           of={[
             ...facts(),
-            [COPY.status, named(AUTHORIZATION, it.state)],
+            [COPY.status, () => <Standing of={it} />],
             [COPY.revokedBy, showActor(it.revokedBy)],
             [COPY.updated, when(it.updatedAt)],
             [COPY.replyTo, it.replyToAddress],
@@ -360,7 +365,7 @@ function Rules(props: { mailbox: Mailbox }) {
               <For each={limitTexts(a)}>{(text) => <div>{text}</div>}</For>
             </td>
             <td>
-              <Badge color={active(a) ? 'success' : 'default'}>{named(AUTHORIZATION, a.state)}</Badge>
+              <Standing of={a} />
             </td>
             <td>{showActor(a.authorizedBy)}</td>
             <td>

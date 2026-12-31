@@ -233,6 +233,29 @@ describe('a folder', () => {
   });
 });
 
+it('renders submission states with void-state and uses full page width', async () => {
+  const [one] = fixture('submissions').submissions;
+  const states = [
+    ['QUEUED', 'Queued', 'info'],
+    ['DISPATCHING', 'Sending', 'info'],
+    ['ACCEPTED', 'Accepted', 'info'],
+    ['DEFERRED', 'Delayed', 'warning'],
+    ['DELIVERED', 'Delivered', 'success'],
+    ['FAILED_PERMANENT', 'Failed', 'error'],
+  ] as const;
+  answer({ [`GET ${BOX}/submissions`]: { submissions: states.map(([state], i) => ({ ...one, id: `sub_${i}`, state: `SUBMISSION_STATE_${state}` })) } });
+  await open(`${BOX}/sent`);
+  const table = el.querySelector('void-table[aria-label="Status"]')!;
+  expect([...table.querySelectorAll('void-state')].map((s) => [s.textContent, s.getAttribute('color')])).toEqual(states.map(([, word, color]) => [word, color]));
+  expect([...table.querySelectorAll('void-badge')].map((b) => b.textContent)).not.toContain('Delivered');
+
+  // No view, shown here or not, asks for less than the whole width.
+  const sources = Object.values(import.meta.glob<string>('../src/**/*.tsx', { eager: true, query: '?raw', import: 'default' }));
+  expect(sources.length).toBeGreaterThan(0);
+  const pages = sources.flatMap((s) => s.match(/<void-page(?=[\s>])[^>]*>/g) ?? []);
+  expect(pages.filter((p) => !p.includes('width="full"'))).toEqual([]);
+});
+
 describe('a message', () => {
   const EVIL = [
     '<script>window.pwned = 1</script>',
@@ -713,6 +736,49 @@ describe('settings', () => {
     expect(buttons('Main')).toHaveLength(0);
   });
 
+  it('renders usage bar when limit is set and plain count when unlimited', async () => {
+    const quota = (more: object) => answer({ 'GET /providers/con_main/quota': { ...fixture('provider-quota'), ...more } });
+    const shown = (label: string) => [...dialog().querySelectorAll('dl > div')].find((d) => d.querySelector('dt')!.textContent === label)?.querySelector('dd');
+    const bar = (label: string) => {
+      const found = shown(label)!.querySelector('void-progress');
+      return found && ['value', 'max', 'aria-label'].map((name) => found.getAttribute(name) ?? String((found as any)[name]));
+    };
+    quota({ fort_daily_used: '40', fort_daily_cap: '100', fort_monthly_used: '40' });
+    await open('/settings');
+    await press('Main');
+    expect(shown('Daily limit')!.textContent).toBe('40 / 100');
+    expect(shown('Daily limit')!.querySelector('.up-used')!.textContent).toBe('40');
+    expect(bar('Daily limit')).toEqual(['40', '100', 'Daily limit']);
+    expect(shown('Monthly limit')!.textContent).toBe('40'); // and no "Unlimited"
+    expect(bar('Monthly limit')).toBeNull();
+    await press('Cancel');
+
+    // Nothing may be sent at all, and nothing is known.
+    quota({ fort_daily_used: '0', fort_daily_cap: '0', fort_monthly_used: undefined });
+    await press('Main');
+    expect(shown('Daily limit')!.textContent).toBe('0 / 0');
+    expect(bar('Daily limit')!.slice(0, 2)).toEqual(['1', '1']);
+    expect(shown('Monthly limit')).toBeUndefined();
+    unmount(el);
+
+    // A rule of an agent, with limits and without.
+    const RULES = '/mailboxes/mbx_helper/send-authorizations';
+    const [rule] = fixture('send-authorizations').authorizations;
+    answer({ [`GET ${RULES}/asa_now/usage`]: { authorization_id: 'asa_now', hourly_used: '40', daily_used: '40' } });
+    for (const [limits, hour, bars] of [
+      [{ mode: 'AGENT_SEND_LIMIT_MODE_LIMITED', hourly_recipient_limit: '100' }, '40 / 100', 1],
+      [{ mode: 'AGENT_SEND_LIMIT_MODE_UNLIMITED' }, '40', 0],
+    ] as const) {
+      answer({ [`GET ${RULES}`]: { authorizations: [{ ...rule, limits }] } });
+      await open('/settings?tab=sending');
+      await press('helper@example.com');
+      expect(shown('Sent this hour')!.textContent).toBe(hour);
+      expect(shown('Sent today')!.textContent).toBe('40');
+      expect(dialog().querySelectorAll('void-progress')).toHaveLength(bars);
+      unmount(el);
+    }
+  });
+
   it('verify one direction at a time', async () => {
     const [domain] = fixture('domains').domains;
     answer({ 'POST /domains/dom_example/verify': { ...domain, revision: '3' } });
@@ -1051,7 +1117,7 @@ describe('agent sending', () => {
 
   it('is never shown as approved by a person', async () => {
     await open(`${HELPER}/sent`);
-    const rows = [...el.querySelectorAll('void-table[aria-label="Status"] tbody tr')].map((r) => [...r.querySelectorAll('void-badge')].map((b) => b.textContent));
+    const rows = [...el.querySelectorAll('void-table[aria-label="Status"] tbody tr')].map((r) => [...r.querySelectorAll('void-state, void-badge')].map((b) => b.textContent));
     expect(rows).toEqual([
       ['Delivered', 'Sent under agent rule'],
       ['Canceled before send', 'Sent under agent rule', 'Rule changed or revoked'],

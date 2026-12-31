@@ -442,8 +442,40 @@ export function Badge(props: { color?: Color; filled?: boolean; children: string
   );
 }
 
+/** What state something is in: a dot, and the word for it. */
+export function State(props: { color?: Color; children: string }) {
+  return <void-state color={props.color ?? 'default'}>{props.children}</void-state>;
+}
+
+/** How much was used and, with a limit, how much of it that is. A limit of 0 is used up from the start. */
+function Usage(props: { label: string; used: bigint; limit?: bigint }) {
+  return (
+    <div class="up-usage">
+      <span class="up-used">{String(props.used)}</span>
+      <Show when={props.limit !== undefined}>
+        <span class="up-limit">{` / ${props.limit}`}</span>
+        <void-progress
+          size="sm"
+          aria-label={props.label}
+          color={props.used >= props.limit! ? 'warning' : 'default'}
+          value={props.limit! > 0n ? Number(props.used) : 1}
+          max={Number(props.limit) || 1}
+        />
+      </Show>
+    </div>
+  );
+}
+
+export type Fact = readonly [label: string, value: string | (() => JSX.Element)];
+
+/** How much was used, as one of the facts. What isn't known is left out. */
+export const usage = (label: string, used: bigint | undefined, limit: bigint | undefined): Fact => [
+  label,
+  used === undefined ? '' : () => <Usage label={label} used={used} limit={limit} />,
+];
+
 /** Labels and values. A pair without a value is left out. */
-export function Facts(props: { of: readonly (readonly [label: string, value: string])[] }) {
+export function Facts(props: { of: readonly Fact[] }) {
   const known = () => props.of.filter(([, value]) => value !== '' && value !== NONE);
   return (
     <Show when={known().length > 0}>
@@ -453,7 +485,7 @@ export function Facts(props: { of: readonly (readonly [label: string, value: str
             {([label, value]) => (
               <div>
                 <dt>{label}</dt>
-                <dd>{value}</dd>
+                <dd>{typeof value === 'function' ? value() : value}</dd>
               </div>
             )}
           </For>

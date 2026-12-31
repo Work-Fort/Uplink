@@ -8,6 +8,7 @@ import {
   MailboxEventKind as Kind,
   MailDirection,
   SubmissionFailureReason,
+  SubmissionRecipientState,
   SubmissionState,
   type Delivery,
   type DeliverySummary,
@@ -25,7 +26,7 @@ import { useDesk } from './nav';
 import { createQuery } from './query';
 import { place, type View } from './route';
 import { Avatar, MailList, MailRow, Time } from './rows';
-import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Menu, Search, Segments, Trouble, useChanges, useLive, type Color, type MenuItem } from './ui';
+import { Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Menu, Search, Segments, State, Trouble, useChanges, useLive, type Color, type MenuItem } from './ui';
 
 export const FOLDERS = {
   inbox: DeliveryFolder.INBOX,
@@ -43,8 +44,17 @@ const COLORS: Partial<Record<SubmissionState, Color>> = {
   [SubmissionState.FAILED_PERMANENT]: 'error',
 };
 
+const RECIPIENT_COLORS: Partial<Record<SubmissionRecipientState, Color>> = {
+  [SubmissionRecipientState.DELIVERED]: 'success',
+  [SubmissionRecipientState.DEFERRED]: 'warning',
+  [SubmissionRecipientState.BOUNCED]: 'error',
+  [SubmissionRecipientState.COMPLAINED]: 'error',
+  [SubmissionRecipientState.SUPPRESSED]: 'error',
+  [SubmissionRecipientState.FAILED_PERMANENT]: 'error',
+};
+
 function StateBadge(props: { state: SubmissionState }) {
-  return <Badge color={COLORS[props.state] ?? 'info'}>{named(SUBMISSION, props.state)}</Badge>;
+  return <State color={COLORS[props.state] ?? 'info'}>{named(SUBMISSION, props.state)}</State>;
 }
 
 /**
@@ -204,7 +214,7 @@ function Outcome(props: { mailbox: string; submission: string }) {
       <Facts
         of={[
           ...(answer().data!.agentAuthorization ? [[COPY.authorizedBy, showActor(answer().data!.agentAuthorization!.authorizedBy)] as const] : []),
-          ...answer().data!.recipients.map((r) => [r.address, named(RECIPIENT, r.state)] as const),
+          ...answer().data!.recipients.map((r) => [r.address, () => <State color={RECIPIENT_COLORS[r.state] ?? 'info'}>{named(RECIPIENT, r.state)}</State>] as const),
         ]}
       />
     </Show>
