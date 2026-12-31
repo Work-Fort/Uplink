@@ -138,7 +138,7 @@ it('max four controls per action row across views', async () => {
     await open(route, ready, false);
     narrow();
   }
-});
+}, 30_000); // it opens every view, one after the other
 
 describe('reader overflow menu actions remain reachable', () => {
   const show = (more: object = {}) => {
