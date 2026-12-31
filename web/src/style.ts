@@ -60,6 +60,14 @@ const CSS = `
 .up-submissions { display: flex; flex-direction: column; gap: var(--void-space-3); padding: var(--void-space-4) var(--void-space-5); border-bottom: 1px solid var(--void-color-border); }
 .up-submissions > void-field { max-width: 16rem; }
 
+/* How much of a limit is used */
+.up-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--void-space-1h) 0; max-width: 20rem; white-space: pre; font-variant-numeric: tabular-nums; }
+.up-used { color: var(--void-color-text); font-size: var(--void-text-lg); font-weight: var(--void-weight-semibold); line-height: 1.2; }
+.up-limit { color: var(--void-color-text-muted); font-size: var(--void-text-sm); }
+.up-usage > void-progress { flex: 0 0 100%; }
+/* On a dialog the track is else too faint to show what is left. */
+.uplink .up-usage .void-progress-track { background: var(--void-color-border-strong); }
+
 /* Rows of mail */
 .uplink void-list { display: block; }
 .uplink .up-mail { position: relative; display: flex; align-items: center; gap: var(--void-space-3); height: 4.375rem; padding: var(--void-space-3) var(--void-space-5) var(--void-space-3) var(--void-space-3); border: 0; border-bottom: 1px solid var(--void-color-border); border-radius: 0; color: var(--void-color-text-secondary); font-size: var(--void-text-base); }

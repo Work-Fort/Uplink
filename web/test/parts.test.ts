@@ -46,7 +46,7 @@ describe('the copy', () => {
         ...['Unrestricted sending lets this agent email without review or limits. You can revoke it anytime.'],
         ...['One email address per line. Addresses are saved in lowercase.', 'Save rule', 'Revoke rule', 'Clear limit', 'Revoke agent sending'],
         ...['This agent will return to drafts only, and queued messages under this rule will not send.', 'Revoke', 'Revoked'],
-        ...['Sent under agent rule', 'Approved by human', 'Rule changed or revoked', 'Sent this hour', 'Sent today'],
+        ...['Sent under agent rule', 'Approved by human', 'Rule changed or revoked', 'Sent this hour', 'Sent today', 'Sent this month'],
         // Inbox import
         ...['Inbox import', 'Importing into', 'Destination mailbox', 'Messages to import', 'New messages only', 'Existing and new messages'],
         ...['Start import', 'Stop import', 'Source account', 'Folder', 'Imported', 'Imported from'],

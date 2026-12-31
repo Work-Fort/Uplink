@@ -8,6 +8,7 @@ import {
   MailboxClass,
   MailDirection,
   ProviderAdapterKind,
+  ThrottleState,
   type DnsRecord,
   type Domain,
   type Mailbox,
@@ -27,7 +28,7 @@ import { useDesk } from './nav';
 import { createQuery } from './query';
 import { TABS, TABS_IN_ROW, type Tab } from './route';
 import { Sending } from './sending';
-import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Menu, Notice, Search, Switch, Text, type List, type Option } from './ui';
+import { ActionDialog, Button, Choice, createAction, createList, Facts, Failure, ListTable, Menu, Notice, Search, State, Switch, Text, usage, type Fact, type List, type Option } from './ui';
 
 /** A list with a button that adds to it. Choosing a row opens it. */
 function Section<T extends { id: string }>(props: {
@@ -98,9 +99,6 @@ function Deletes(props: { name: string; size?: 'sm' | 'md'; run: () => Promise<u
   );
 }
 
-/** How much of a limit is used. */
-const used = (n: bigint | undefined, limit: bigint | undefined) => `${n ?? NONE} / ${limit ?? COPY.unlimited}`;
-
 function ProviderDialog(props: { item?: ProviderConnection; close: () => void }) {
   const { client } = useDesk();
   const it = props.item;
@@ -166,9 +164,9 @@ function ProviderDialog(props: { item?: ProviderConnection; close: () => void })
         {(q) => (
           <Facts
             of={[
-              [COPY.status, named(THROTTLE, q().throttleState)],
-              [COPY.dailyLimit, used(q().fortDailyUsed, q().fortDailyCap)],
-              [COPY.monthlyLimit, used(q().fortMonthlyUsed, q().fortMonthlyCap)],
+              [COPY.status, q().throttleState ? () => <State color={q().throttleState === ThrottleState.OK ? 'success' : 'warning'}>{named(THROTTLE, q().throttleState)}</State> : ''],
+              usage(COPY.sentToday, q().fortDailyUsed, q().fortDailyCap),
+              usage(COPY.sentThisMonth, q().fortMonthlyUsed, q().fortMonthlyCap),
             ]}
           />
         )}
@@ -181,10 +179,13 @@ function Status(props: { of: DomainVerificationStatus | undefined }) {
   const status = () => props.of ?? DomainVerificationStatus.UNSPECIFIED;
   const color = () =>
     status() === DomainVerificationStatus.VERIFIED ? 'success' : status() === DomainVerificationStatus.FAILED ? 'error' : 'warning';
-  return <Badge color={color()}>{named(VERIFICATION, status())}</Badge>;
+  return <State color={color()}>{named(VERIFICATION, status())}</State>;
 }
 
-function Records(props: { facts: readonly (readonly [string, string])[]; records: readonly DnsRecord[] }) {
+/** As one of the facts, which leave out what isn't known. */
+const verified = (status: DomainVerificationStatus | undefined) => (status ? () => <Status of={status} /> : '');
+
+function Records(props: { facts: readonly Fact[]; records: readonly DnsRecord[] }) {
   return (
     <void-section>
       <Facts of={props.facts} />
@@ -224,7 +225,7 @@ function Records(props: { facts: readonly (readonly [string, string])[]; records
 }
 
 const envelope = (d: Domain) =>
-  named(VERIFICATION, d.inboundVerification?.envelopeRoutingVerified ? DomainVerificationStatus.VERIFIED : DomainVerificationStatus.UNVERIFIED);
+  verified(d.inboundVerification?.envelopeRoutingVerified ? DomainVerificationStatus.VERIFIED : DomainVerificationStatus.UNVERIFIED);
 
 function DomainDialog(props: { item?: Domain; close: () => void }) {
   const { client } = useDesk();
@@ -275,14 +276,14 @@ function DomainDialog(props: { item?: Domain; close: () => void }) {
             <Failure error={checking.error()} />
             <Records
               facts={[
-                [COPY.sendingStatus, named(VERIFICATION, d().outboundVerification?.status ?? 0)],
+                [COPY.sendingStatus, verified(d().outboundVerification?.status)],
                 [COPY.lastChecked, when(d().outboundVerification?.lastCheckedAt)],
               ]}
               records={d().outboundVerification?.requiredDnsRecords ?? []}
             />
             <Records
               facts={[
-                [COPY.receivingStatus, named(VERIFICATION, d().inboundVerification?.status ?? 0)],
+                [COPY.receivingStatus, verified(d().inboundVerification?.status)],
                 [COPY.envelopeCheck, envelope(d())],
                 [COPY.lastChecked, when(d().inboundVerification?.lastCheckedAt)],
               ]}
