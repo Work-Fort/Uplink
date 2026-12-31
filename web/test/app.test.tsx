@@ -658,7 +658,7 @@ describe('quarantine', () => {
   ])('says %s', async (outcome, words) => {
     answer({ 'POST /quarantine/qrt_1/reprocess': { quarantine_id: 'qrt_1', outcome: `REPROCESS_OUTCOME_${outcome}` } });
     await open('/quarantine');
-    expect([...el.querySelectorAll('th')].map((t) => t.textContent)).toEqual(['Received', 'Reason', 'Size', 'Claimed recipients', 'Expires', 'Actions']);
+    expect([...el.querySelectorAll('th')].map((t) => t.textContent)).toEqual(['Subject', 'From', 'Received', 'Reason', 'Actions']);
     await press('Reprocess');
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ expected_revision: '1', idempotency_key: expect.any(String) });
     expect(el.querySelector('void-toast')!.textContent).toBe(words);
@@ -672,6 +672,74 @@ describe('quarantine', () => {
     await submit();
     expect(sent('POST', /discard/)[0]!.body).toEqual({ expected_revision: '1' });
     expect(el.querySelector('void-dialog')).toBeNull();
+  });
+
+  it('quarantine admin can inspect a message and release it to a chosen mailbox', async () => {
+    const most = () => {
+      for (const row of el.querySelectorAll('void-actions, void-dialog-actions')) {
+        const pressed = [...row.querySelectorAll('void-button, a, select')].filter((c) => !c.closest('void-dropdown-menu-content'));
+        expect(pressed.length, row.outerHTML).toBeLessThanOrEqual(4);
+      }
+    };
+    const message = { ...fixture('quarantined-message'), body_text: 'Hello <img src=x onerror=alert(1)>' };
+    const mailboxes = fixture('mailboxes');
+    const closed = { ...mailboxes.mailboxes[0], id: 'mbx_closed', name: 'Closed' };
+    delete closed.unread_count; // managed, not read
+    mailboxes.mailboxes.push(closed);
+    let refuse = true;
+    answer({
+      'GET /quarantine/qrt_1': message,
+      'GET /mailboxes': mailboxes,
+      'POST /quarantine/qrt_1/reprocess': () => (refuse ? problem(403, 'permission_denied') : { quarantine_id: 'qrt_1', outcome: 'REPROCESS_OUTCOME_REPROCESSED' }),
+    });
+    await open('/quarantine');
+    const row = el.querySelector('tbody tr')!;
+    expect(row.textContent).toContain('Delivery question');
+    expect(row.textContent).toContain('Kim <kim@example.org>');
+    expect(row.querySelector('a')!.getAttribute('href')).toBe('/forts/home/uplink/quarantine/qrt_1');
+    expect([...row.querySelectorAll('void-actions void-button')].map((b) => b.textContent!.trim())).toEqual(['View', 'Reprocess', 'Discard']);
+    most();
+
+    await press('View');
+    expect(window.location.pathname).toBe('/forts/home/uplink/quarantine/qrt_1');
+    for (const shown of ['Delivery question', 'support@example.com', 'Lee <lee@example.org>', 'Claimed recipients', 'order.pdf', 'Hello <img src=x onerror=alert(1)>'])
+      expect(text()).toContain(shown);
+    expect(el.querySelector('img')).toBeNull();
+    expect(buttons('Download')).toHaveLength(0);
+    const bar = [...buttons('Release to mailbox')[0]!.closest('void-actions')!.querySelectorAll('void-button')].map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim());
+    expect(bar).toEqual(['Release to mailbox', 'Reprocess', 'More actions']);
+    expect([...el.querySelectorAll('void-actions void-dropdown-menu-item')].map((i) => i.textContent!.trim())).toEqual(['Discard']);
+    most();
+
+    await press('Release to mailbox');
+    expect(dialog().querySelector('void-dialog-title')!.textContent).toBe('Release quarantined message');
+    most();
+    await submit(); // without a mailbox it does nothing
+    expect(sent('POST', /reprocess/)).toHaveLength(0);
+    const choice = field('Destination mailbox') as HTMLSelectElement;
+    expect([...choice.options].map((o) => o.value)).not.toContain('mbx_closed');
+    choice.value = 'mbx_support';
+    await send(choice, 'change');
+    await submit();
+    expect(dialog().textContent).toContain('You do not have access to this action.');
+    refuse = false;
+    await submit();
+    const [first, second] = sent('POST', /reprocess/);
+    expect(second!.body).toEqual({ expected_revision: '1', idempotency_key: expect.any(String), target_mailbox_id: 'mbx_support' });
+    expect(second!.body).toEqual(first!.body); // the same request again
+    expect(el.querySelector('void-toast')!.textContent).toBe('Message released.');
+    expect(window.location.pathname).toBe('/forts/home/uplink/quarantine');
+    expect(el.querySelector('void-dialog')).toBeNull();
+  });
+
+  it('is discarded from its own page too', async () => {
+    answer({ 'POST /quarantine/qrt_1/discard': [204, null] });
+    await open('/quarantine/qrt_1');
+    await choose('Discard');
+    expect(sent('POST', /discard/)).toHaveLength(0);
+    await submit();
+    expect(sent('POST', /discard/)).toHaveLength(1);
+    expect(window.location.pathname).toBe('/forts/home/uplink/quarantine');
   });
 });
 

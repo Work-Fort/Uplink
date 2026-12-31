@@ -49,7 +49,7 @@ export function MailboxPicker(props: {
 }
 
 /** Chooses one for a form, among all that the caller can see. */
-export function PickMailbox(props: { label?: string; value: string; onChange: (id: string) => void }) {
+export function PickMailbox(props: { label?: string; value: string; onChange: (id: string) => void; only?: (m: Mailbox) => boolean }) {
   const { client } = useDesk();
   const list = createList(
     () => 'pick',
@@ -63,6 +63,7 @@ export function PickMailbox(props: { label?: string; value: string; onChange: (i
       list={list}
       value={props.value}
       chosen={chosen()}
+      only={props.only}
       onChange={(id) => {
         setChosen(() => list.answer().data?.items.find((m) => m.id === id));
         props.onChange(id);

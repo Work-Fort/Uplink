@@ -64,7 +64,7 @@ var Capabilities = []Capability{
 	{Name: PermMailboxAuthorize, Category: "Mailboxes", Label: "Manage agent sending",
 		Description: "Decide whether an agent can send mail from this mailbox without per-message approval.", Privileged: true, ExplicitOnly: true, ByMailbox: true},
 	{Name: PermQuarantineManage, Category: "Quarantine", Label: "Manage quarantine",
-		Description: "Review quarantine metadata and reprocess or discard unrouted mail.", Privileged: true, ExplicitOnly: true},
+		Description: "Inspect, reprocess, release, or discard quarantined mail", Privileged: true, ExplicitOnly: true},
 	{Name: PermStorageReadTotals, Category: "Storage", Label: "View Fort storage totals",
 		Description: "View total Uplink storage used across the Fort.", Privileged: true},
 	{Name: PermStoragePrune, Category: "Storage", Label: "Clean up mail storage",

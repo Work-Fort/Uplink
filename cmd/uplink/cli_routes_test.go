@@ -65,6 +65,7 @@ var commandOf = map[string]string{
 	"GET /v1/mailboxes/{id}/submissions":                                            "submissions list",
 	"GET /v1/mailboxes/{id}/submissions/{submission}":                               "submissions get",
 	"GET /v1/quarantine":                                                            "quarantine list",
+	"GET /v1/quarantine/{id}":                                                       "quarantine get",
 	"POST /v1/quarantine/{id}/discard":                                              "quarantine discard",
 	"POST /v1/quarantine/{id}/reprocess":                                            "quarantine reprocess",
 	"GET /v1/events":                                                                "events list",

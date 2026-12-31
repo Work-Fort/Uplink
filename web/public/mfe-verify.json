@@ -79,6 +79,10 @@
       "file": "quarantine.json"
     },
     {
+      "path": "/v1/quarantine/qrt_1",
+      "file": "quarantined-message.json"
+    },
+    {
       "path": "/v1/providers",
       "file": "providers.json"
     },
@@ -290,6 +294,36 @@
           "target": {
             "role": "dialog",
             "name": "Discard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "quarantined-message",
+      "steps": [
+        {
+          "action": "open",
+          "route": "/quarantine/qrt_1"
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "button",
+            "name": "Reprocess"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "button",
+            "name": "Release to mailbox"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "dialog",
+            "name": "Release quarantined message"
           }
         }
       ]

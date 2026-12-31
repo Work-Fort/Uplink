@@ -271,8 +271,8 @@ func (i *Inbound) store(ctx context.Context, key string, data []byte) (string, e
 	return i.objects.Put(ctx, key, data)
 }
 
-// content cleans the message and stores its files.
-func (i *Inbound) content(ctx context.Context, m domain.InboundMessage) (domain.MessageContent, error) {
+// clean returns the content as people may see it. Its files aren't stored yet.
+func (i *Inbound) clean(m domain.InboundMessage) (domain.MessageContent, error) {
 	c := m.Content
 	c.From = plainAddresses([]domain.EmailAddress{c.From})[0]
 	c.ReplyTo, c.To, c.Cc = plainAddresses(c.ReplyTo), plainAddresses(c.To), plainAddresses(c.Cc)
@@ -292,12 +292,23 @@ func (i *Inbound) content(ctx context.Context, m domain.InboundMessage) (domain.
 	for _, f := range m.Files {
 		sum := sha256.Sum256(f.Data)
 		o := domain.StoredObject{Filename: plain(f.Filename, false), MediaType: plain(f.MediaType, false), SizeBytes: int64(len(f.Data)), SHA256: hex.EncodeToString(sum[:])}
+		c.Attachments = append(c.Attachments, o)
+	}
+	return c, nil
+}
+
+// content cleans the message and stores its files.
+func (i *Inbound) content(ctx context.Context, m domain.InboundMessage) (domain.MessageContent, error) {
+	c, err := i.clean(m)
+	if err != nil {
+		return c, err
+	}
+	for n := range c.Attachments {
+		o := &c.Attachments[n]
 		o.ObjectKey = objectKey(o.SHA256)
-		var err error
-		if o.ObjectVersion, err = i.store(ctx, o.ObjectKey, f.Data); err != nil {
+		if o.ObjectVersion, err = i.store(ctx, o.ObjectKey, m.Files[n].Data); err != nil {
 			return c, err
 		}
-		c.Attachments = append(c.Attachments, o)
 	}
 	return c, nil
 }
@@ -311,6 +322,10 @@ func (i *Inbound) item(connectionID string, m domain.InboundMessage, why domain.
 		ClaimedRecipients: int32(min(len(m.Content.To)+len(m.Content.Cc), 1<<20)), RetentionExpiresAt: now.Add(quarantineLifetime)} //nolint:gosec // was bounded
 }
 
+func summary(m domain.InboundMessage) *domain.QuarantineSummary {
+	return &domain.QuarantineSummary{From: plainAddresses([]domain.EmailAddress{m.Content.From})[0], To: plainAddresses(m.Content.To), Subject: plain(m.Content.Subject, false)}
+}
+
 // quarantine keeps a message, with the part of its envelope that is still open.
 // One over a limit is only counted.
 func (i *Inbound) quarantine(ctx context.Context, connectionID string, m domain.InboundMessage, envelope []string, why domain.QuarantineReason) error {
@@ -321,6 +336,7 @@ func (i *Inbound) quarantine(ctx context.Context, connectionID string, m domain.
 		if err != nil {
 			return err
 		}
+		item.Summary = summary(m)
 		item.ObjectKey, item.StoredBytes = "quarantine/"+rand.Text(), int64(len(data))
 		if _, err := i.store(ctx, item.ObjectKey, data); err != nil {
 			return err
@@ -330,15 +346,80 @@ func (i *Inbound) quarantine(ctx context.Context, connectionID string, m domain.
 	return err
 }
 
-// Quarantined lists the items, with nothing of what they say.
+// open reads the stored message of an item.
+func (i *Inbound) open(ctx context.Context, item domain.QuarantinedItem) (m domain.InboundMessage, err error) {
+	f, err := i.objects.Open(ctx, item.ObjectKey, "")
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return m, errors.New("the stored message of a quarantined item is missing")
+		}
+		return m, err
+	}
+	err = json.NewDecoder(io.LimitReader(f, item.StoredBytes)).Decode(&m)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return m, fmt.Errorf("read a quarantined message: %w", err)
+	}
+	return m, nil
+}
+
+// Quarantined lists the items, with who and what they claim to be from and about.
 func (i *Inbound) Quarantined(ctx context.Context, by domain.Caller, r PageRequest) ([]domain.QuarantinedItem, string, error) {
 	if _, err := i.access.need(ctx, by, domain.PermQuarantineManage); err != nil {
 		return nil, "", err
 	}
 	return page(i.pages, i.pages.bind(by, "quarantine", r.Size), r, func(q domain.QuarantinedItem) string { return q.ID },
 		func(p domain.Page) ([]domain.QuarantinedItem, error) {
-			return i.stores.Quarantine.QuarantinedItems(ctx, p)
+			items, err := i.stores.Quarantine.QuarantinedItems(ctx, p)
+			for n := range items {
+				i.summarize(ctx, &items[n])
+			}
+			return items, err
 		})
+}
+
+// summarize reads the summary of an item from before it was stored with it. The list
+// has the item without one too, so that it can still be discarded.
+func (i *Inbound) summarize(ctx context.Context, item *domain.QuarantinedItem) {
+	if item.Summary != nil || item.ObjectKey == "" {
+		return
+	}
+	m, err := i.open(ctx, *item)
+	if err != nil {
+		slog.Warn("can't read a quarantined message", "quarantine_id", item.ID, "error", err)
+		return
+	}
+	item.Summary = summary(m)
+}
+
+// QuarantinedMessage is an item with its content.
+type QuarantinedMessage struct {
+	Item    domain.QuarantinedItem
+	Content domain.MessageContent
+	// Claimed are the addresses in To and Cc, as ClaimedRecipients counts them.
+	Claimed []string
+}
+
+// QuarantinedMessage returns an item with its content, of which one over a limit has
+// none.
+func (i *Inbound) QuarantinedMessage(ctx context.Context, by domain.Caller, id string) (out QuarantinedMessage, err error) {
+	if _, err := i.access.need(ctx, by, domain.PermQuarantineManage); err != nil {
+		return out, err
+	}
+	if out.Item, err = i.stores.Quarantine.QuarantinedItem(ctx, id); err != nil || out.Item.ObjectKey == "" {
+		return out, err
+	}
+	m, err := i.open(ctx, out.Item)
+	if err != nil {
+		return out, err
+	}
+	out.Item.Summary = summary(m)
+	if out.Content, err = i.clean(m); err != nil {
+		return out, err
+	}
+	for _, a := range slices.Concat(out.Content.To, out.Content.Cc) {
+		out.Claimed = append(out.Claimed, a.Address)
+	}
+	return out, nil
 }
 
 // Discard removes an item for good.
@@ -362,6 +443,37 @@ const (
 // Reprocess routes an item again. It says nothing of where the mail went, nor
 // why it didn't.
 func (i *Inbound) Reprocess(ctx context.Context, by domain.Caller, id string, expected int64, key string) (ReprocessOutcome, error) {
+	return i.take(ctx, by, id, "", expected, key)
+}
+
+// Release delivers an item into the mailbox that the caller chose, which they have to
+// be able to read. They decide, so nothing about its envelope has to be proven.
+func (i *Inbound) Release(ctx context.Context, by domain.Caller, id, mailboxID string, expected int64, key string) (ReprocessOutcome, error) {
+	if mailboxID == "" {
+		return "", domain.Invalid("target_mailbox_id", "it is required")
+	}
+	return i.take(ctx, by, id, mailboxID, expected, key)
+}
+
+// target returns a mailbox that the caller may read. One that they may not even manage
+// is ErrNotFound, as if it didn't exist.
+func (i *Inbound) target(ctx context.Context, by domain.Caller, access domain.Access, id string) (domain.Mailbox, error) {
+	m, err := i.stores.Mailboxes.Mailbox(ctx, id)
+	if err != nil {
+		return m, err
+	}
+	switch r := access.Rights(by, &m); {
+	case r.Read:
+		return m, nil
+	case r.Manage:
+		return m, domain.ErrPermissionDenied
+	}
+	return m, domain.ErrNotFound
+}
+
+// take gets an item out of quarantine: into the mailbox that was chosen or, without
+// one, the one that its envelope proves.
+func (i *Inbound) take(ctx context.Context, by domain.Caller, id, chosen string, expected int64, key string) (ReprocessOutcome, error) {
 	access, err := i.access.need(ctx, by, domain.PermQuarantineManage)
 	if err != nil {
 		return "", err
@@ -371,6 +483,14 @@ func (i *Inbound) Reprocess(ctx context.Context, by domain.Caller, id string, ex
 	}
 	record := domain.IdempotencyRecord{Scope: strings.Join([]string{"reprocess", string(by.Kind), strconv.Quote(by.Issuer), strconv.Quote(by.ID), id}, " "),
 		Key: key, RequestHash: fmt.Sprint(expected)}
+	var to domain.Mailbox
+	if chosen != "" {
+		// Before a recorded answer too: the right can be gone since.
+		if to, err = i.target(ctx, by, access, chosen); err != nil {
+			return "", err
+		}
+		record.RequestHash += " " + strconv.Quote(chosen)
+	}
 	if known, repeat, err := i.stores.Requests.Recorded(ctx, record); err != nil || repeat {
 		return ReprocessOutcome(known.ResultID), err
 	}
@@ -381,9 +501,16 @@ func (i *Inbound) Reprocess(ctx context.Context, by domain.Caller, id string, ex
 	if err := domain.CheckRevision(expected, item.Revision); err != nil {
 		return "", err
 	}
-	outcome, message, to, err := i.destination(ctx, by, access, item)
-	if err != nil {
-		return "", err
+	outcome, message := Rejected, domain.InboundMessage{}
+	if item.Reason != domain.QuarantineLimit { // of which there is no content
+		if message, err = i.open(ctx, item); err != nil {
+			return "", err
+		}
+		if outcome = Reprocessed; chosen == "" {
+			if outcome, to, err = i.destination(ctx, by, access, item, message); err != nil {
+				return "", err
+			}
+		}
 	}
 	record.ResultID = string(outcome)
 	if outcome == Reprocessed {
@@ -391,7 +518,11 @@ func (i *Inbound) Reprocess(ctx context.Context, by domain.Caller, id string, ex
 		if err != nil {
 			return "", err
 		}
-		err = i.stores.Quarantine.ReleaseQuarantined(ctx, id, expected, content, i.delivery(item.ConnectionID, to.ID, message, item.ReceivedAt), record)
+		d := i.delivery(item.ConnectionID, to.ID, message, item.ReceivedAt)
+		if chosen != "" {
+			d.Provenance = "" // a decision proves nothing
+		}
+		err = i.stores.Quarantine.ReleaseQuarantined(ctx, id, expected, content, d, record)
 		return outcome, err
 	}
 	known, _, err := i.stores.Requests.Record(ctx, record)
@@ -400,34 +531,20 @@ func (i *Inbound) Reprocess(ctx context.Context, by domain.Caller, id string, ex
 
 // destination finds the one human mailbox that the envelope proves and that the
 // caller may read. Anything else is the same to the caller.
-func (i *Inbound) destination(ctx context.Context, by domain.Caller, access domain.Access, item domain.QuarantinedItem) (o ReprocessOutcome, m domain.InboundMessage, to domain.Mailbox, err error) {
-	if item.Reason == domain.QuarantineLimit {
-		return Rejected, m, to, nil
-	}
-	f, err := i.objects.Open(ctx, item.ObjectKey, "")
-	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return "", m, to, errors.New("the stored message of a quarantined item is missing")
-		}
-		return "", m, to, err
-	}
-	err = json.NewDecoder(io.LimitReader(f, item.StoredBytes)).Decode(&m)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return "", m, to, fmt.Errorf("read a quarantined message: %w", err)
-	}
+func (i *Inbound) destination(ctx context.Context, by domain.Caller, access domain.Access, item domain.QuarantinedItem, m domain.InboundMessage) (o ReprocessOutcome, to domain.Mailbox, err error) {
 	if m.Provenance != domain.EnvelopeVerified {
-		return StillUnroutable, m, to, nil
+		return StillUnroutable, to, nil
 	}
 	r, err := i.route(ctx, item.ConnectionID, m.EnvelopeRecipients)
 	if err != nil {
-		return "", m, to, err
+		return "", to, err
 	}
 	if len(r.mailboxes) != 1 || len(r.unknown)+len(r.unproven) > 0 {
-		return StillUnroutable, m, to, nil
+		return StillUnroutable, to, nil
 	}
 	to = r.mailboxes[0]
 	if to.Class != domain.MailboxHuman || !access.Rights(by, &to).Read {
-		return StillUnroutable, m, domain.Mailbox{}, nil
+		return StillUnroutable, domain.Mailbox{}, nil
 	}
-	return Reprocessed, m, to, nil
+	return Reprocessed, to, nil
 }

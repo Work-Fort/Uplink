@@ -26,7 +26,12 @@ func (c *Client) Quarantined(ctx context.Context, q *uplinkv1.ListQuarantinedIte
 	return ask[uplinkv1.ListQuarantinedItemsResponse](ctx, c, "GET", q, nil, "quarantine")
 }
 
-// Reprocess tries again to route an item.
+// QuarantinedMessage returns an item with its content.
+func (c *Client) QuarantinedMessage(ctx context.Context, item string) (*uplinkv1.QuarantinedMessage, error) {
+	return ask[uplinkv1.QuarantinedMessage](ctx, c, "GET", nil, nil, "quarantine", item)
+}
+
+// Reprocess tries again to route an item, or releases it to the mailbox of the request.
 func (c *Client) Reprocess(ctx context.Context, item string, in *uplinkv1.ReprocessQuarantinedRequest) (*uplinkv1.ReprocessQuarantinedResponse, error) {
 	return ask[uplinkv1.ReprocessQuarantinedResponse](ctx, c, "POST", nil, in, "quarantine", item, "reprocess")
 }

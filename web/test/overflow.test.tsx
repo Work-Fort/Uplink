@@ -129,16 +129,27 @@ it('max four controls per action row across views', async () => {
     expect(texts(tabRow().slice(0, -1))).toEqual(['Providers', 'Domains']);
     expect(trigger('More settings')).toBeDefined();
   }
-  for (const [route, ready] of [['/quarantine', 'table'], [`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, 'table'], [`${BOX}/drafts`, '.up-mail'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
+  for (const [route, ready] of [['/quarantine', 'table'], ['/quarantine/qrt_1', 'h2'], [`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, 'table'], [`${BOX}/drafts`, '.up-mail'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
     await open(route, ready);
     narrow();
   }
   vi.stubGlobal('innerWidth', 390);
-  for (const [route, ready] of [[`${BOX}/inbox`, '.up-mail'], [`${BOX}/inbox/dlv_order`, 'h2'], [`${BOX}/drafts/new`, 'void-textarea'], ['/settings', 'table']] as const) {
+  for (const [route, ready] of [[`${BOX}/inbox`, '.up-mail'], [`${BOX}/inbox/dlv_order`, 'h2'], [`${BOX}/drafts/new`, 'void-textarea'], ['/quarantine/qrt_1', 'h2'], ['/settings', 'table']] as const) {
     await open(route, ready, false);
     narrow();
   }
 }, 30_000); // it opens every view, one after the other
+
+it('reprocesses a quarantined message from the menu on a phone', async () => {
+  instead['POST /quarantine/qrt_1/reprocess'] = { quarantine_id: 'qrt_1', outcome: 'REPROCESS_OUTCOME_REPROCESSED' };
+  vi.stubGlobal('innerWidth', 390);
+  await open('/quarantine/qrt_1', 'h2', false);
+  expect(names(controls(el.querySelector('.up-sheet header')!))).toEqual(['Back', 'Release to mailbox', 'More actions']);
+  expect(labels('More actions')).toEqual(['Reprocess', 'Discard']);
+  await click('More actions', 'Reprocess');
+  expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/quarantine/qrt_1/reprocess']);
+  expect(place()).toBe('/uplink/quarantine');
+});
 
 describe('reader overflow menu actions remain reachable', () => {
   const show = (more: object = {}) => {

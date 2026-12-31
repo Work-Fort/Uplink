@@ -656,7 +656,9 @@ func TestQuarantine(t *testing.T) {
 	each(t, func(f *fixture) {
 		ctx, c, when := f.Context(), f.connection(), time.UnixMilli(9000).UTC()
 		i := must(f.Quarantine(ctx, domain.QuarantinedItem{ConnectionID: c.ID, Reason: domain.QuarantineUnknownRecipient, ObjectKey: "q/1", ReceivedAt: when, SizeBytes: 7,
-			ClaimedRecipients: 2, RetentionExpiresAt: when.Add(time.Hour)}))(f)
+			ClaimedRecipients: 2, RetentionExpiresAt: when.Add(time.Hour),
+			Summary: &domain.QuarantineSummary{From: domain.EmailAddress{Address: "kim@example.org", DisplayName: "Kim"}, To: []domain.EmailAddress{{Address: "team@example.com"}}, Subject: "Plans"}}))(f)
+		f.equal(i.Summary.Subject, "Plans")
 		f.equal(must(f.QuarantinedItem(ctx, i.ID))(f), i)
 		f.equal(must(f.QuarantinedItems(ctx, domain.Page{Limit: 9}))(f), []domain.QuarantinedItem{i})
 		f.fails(f.DeleteQuarantined(ctx, i.ID, 2), domain.ErrRevisionConflict)

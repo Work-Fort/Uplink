@@ -39,6 +39,7 @@ import {
   ProblemSchema,
   ProviderConnectionSchema,
   ProviderQuotaStatusSchema,
+  QuarantinedMessageSchema,
   ReprocessQuarantinedRequestSchema,
   ReprocessQuarantinedResponseSchema,
   RequestDraftReviewRequestSchema,
@@ -319,19 +320,21 @@ export function createClient(apiBase: string) {
       const m = await ask(ListQuarantinedItemsResponseSchema, paged('/quarantine', p), signal);
       return { items: m.items, next: m.nextPageToken };
     },
+    quarantined: (item: string, signal?: AbortSignal) => ask(QuarantinedMessageSchema, `/quarantine/${id(item)}`, signal),
     discard: async (i: QuarantinedItem): Promise<void> =>
       void (await call(
         'POST',
         `/quarantine/${id(i.id)}/discard`,
         toWireJson(DiscardQuarantinedRequestSchema, create(DiscardQuarantinedRequestSchema, { expectedRevision: i.revision })),
       )),
-    reprocess: async (i: QuarantinedItem, idempotencyKey: string) =>
+    /** Routes it again or, with a mailbox, releases it into that one. */
+    reprocess: async (i: QuarantinedItem, idempotencyKey: string, targetMailboxId = '') =>
       (
         await tell(
           'POST',
           `/quarantine/${id(i.id)}/reprocess`,
           ReprocessQuarantinedRequestSchema,
-          { expectedRevision: i.revision, idempotencyKey },
+          { expectedRevision: i.revision, idempotencyKey, targetMailboxId },
           ReprocessQuarantinedResponseSchema,
         )
       ).outcome,

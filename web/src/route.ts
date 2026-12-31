@@ -14,7 +14,7 @@ export interface Place {
   view: View;
   /** "" until one is chosen. Quarantine and settings have none. */
   mailbox: string;
-  /** A delivery, or a draft. "new" is a draft that isn't saved yet. */
+  /** A delivery, a quarantined message, or a draft. "new" is a draft that isn't saved yet. */
   item: string;
   /** The delivery that a new draft answers. */
   reply: string;
@@ -36,7 +36,7 @@ export function parsePlace(route: string | undefined): Place {
     if (!found || !view) return place('inbox');
     const fortWide = view === 'quarantine' || view === 'settings';
     const mailbox = fortWide ? '' : decodeURIComponent(found[1] ?? '');
-    const item = mailbox ? decodeURIComponent(found[3] ?? '') : '';
+    const item = mailbox || view === 'quarantine' ? decodeURIComponent(found[3] ?? '') : '';
     return place(view, {
       mailbox,
       item,
@@ -52,7 +52,7 @@ export function placeHref(fort: string | undefined, p: Place): string {
   let path = `${fort ? `/forts/${encodeURIComponent(fort)}` : ''}/uplink`;
   if (p.mailbox) path += `/mailboxes/${encodeURIComponent(p.mailbox)}`;
   path += `/${p.view}`;
-  if (p.mailbox && p.item) path += `/${encodeURIComponent(p.item)}`;
+  if ((p.mailbox || p.view === 'quarantine') && p.item) path += `/${encodeURIComponent(p.item)}`;
   if (p.reply) return `${path}?reply=${encodeURIComponent(p.reply)}`;
   return p.tab ? `${path}?tab=${p.tab}` : path;
 }

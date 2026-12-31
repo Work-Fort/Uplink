@@ -57,6 +57,7 @@ func TestDraftFiles(t *testing.T) {
 		}
 		d.as("nobody", "404 not_found", "GET", path, nil)
 		d.as("writer", "400 invalid_request", "POST", box+"/drafts", obj{"sender_identity_id": sender, "body_html": "<b>x</b>"})
+		d.as("writer", "400 invalid_request", "PUT", path, obj{"expected_revision": "1", "sender_identity_id": sender, "body_html": "<b>x</b>"})
 
 		const data = "synthetic file"
 		sum := sha256.Sum256([]byte(data))
@@ -106,7 +107,7 @@ func TestDraftFiles(t *testing.T) {
 		d.as("keeper", "200", "GET", "/v1/quarantine", nil)
 		d.as("keeper", "404 not_found", "POST", "/v1/quarantine/qrn_none/discard", obj{"expected_revision": "1"})
 		d.as("keeper", "404 not_found", "POST", "/v1/quarantine/qrn_none/reprocess", obj{"expected_revision": "1", "idempotency_key": "k"})
-		d.as("keeper", "400 invalid_request", "POST", "/v1/quarantine/qrn_none/reprocess", obj{"expected_revision": "1", "idempotency_key": "k", "target_mailbox_id": id})
+		d.as("keeper", "404 not_found", "POST", "/v1/quarantine/qrn_none/reprocess", obj{"expected_revision": "1", "idempotency_key": "k", "target_mailbox_id": id})
 	})
 }
 
