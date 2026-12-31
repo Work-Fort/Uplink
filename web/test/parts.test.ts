@@ -54,6 +54,8 @@ describe('the copy', () => {
         ...['Start import', 'Stop import', 'Source account', 'Folder', 'Imported', 'Imported from'],
         ...['Stop importing mail from this account? Already imported messages stay in the mailbox.'],
         'All mail in this inbox goes to the selected mailbox. Anyone who can read that mailbox can see it.',
+        // Quarantine
+        ...['View', 'Release to mailbox', 'Release quarantined message', 'Message released.'],
         // Rows of at most four controls
         ...['More actions', 'More views', 'More settings', 'All statuses', 'Back', 'Unread', 'Starred'],
       ].sort(),
@@ -156,6 +158,7 @@ describe('places', () => {
     place('settings', { tab: 'senders' }),
     place('settings', { tab: 'sending' }),
     place('quarantine'),
+    place('quarantine', { item: 'qua 1' }),
   ])('have an address: %o', (p) => {
     expect(parsePlace(placeHref('home', p))).toEqual(p);
     expect(parsePlace(placeHref(undefined, p))).toEqual(p);

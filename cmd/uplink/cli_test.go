@@ -152,6 +152,13 @@ func TestCLIMailboxesAndDeliveries(t *testing.T) {
 			}
 		}
 		send("event-0000000000000001", inbound) // which proves that the domain receives
+		// Once the domain is verified, this one would be delivered too.
+		d.allow("keeper", "", "uplink:quarantine:manage")
+		for deadline := time.Now().Add(15 * time.Second); len(d.as("keeper", "200", "GET", "/v1/quarantine", nil)) == 0; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				d.Fatal("the mail isn't quarantined")
+			}
+		}
 		dom = d.admin("200", "GET", "/v1/domains/"+dom["id"].(string), nil)
 		d.admin("200", "POST", "/v1/domains/"+dom["id"].(string)+"/verify", obj{"direction": "MAIL_DIRECTION_INBOUND", "expected_revision": dom["revision"]})
 		send("event-0000000000000002", inbound)

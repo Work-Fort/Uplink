@@ -963,3 +963,42 @@ func TestStorageUsage(t *testing.T) {
 		}
 	})
 }
+
+// unsummarized has items as they were before their summary was stored with them.
+type unsummarized struct{ domain.QuarantineStore }
+
+func (s unsummarized) QuarantinedItems(ctx context.Context, p domain.Page) ([]domain.QuarantinedItem, error) {
+	items, err := s.QuarantineStore.QuarantinedItems(ctx, p)
+	for n := range items {
+		items[n].Summary = nil
+	}
+	return items, err
+}
+
+func TestQuarantineListsItemsFromBeforeTheirSummary(t *testing.T) {
+	each(t, func(f *fort) {
+		ctx := f.Context()
+		f.access.allow(ann, "", domain.PermQuarantineManage)
+		in := app.NewInbound(app.InboundStores{Mailboxes: f.Store, Deliveries: f.Store, Routes: f.Store, Quarantine: unsummarized{f.Store}, Requests: f.Store, Garbage: f.Store},
+			f.auth, f.objects, mailhtml.Reader{}, app.NewPager([]byte("synthetic"), f.now), f.now)
+		f.ok(in.Receive(ctx, f.conn.ID, inbound("nobody@example.com")))
+		large := inbound("nobody@example.com")
+		large.SizeBytes = 1 << 40
+		f.ok(in.Receive(ctx, f.conn.ID, large))
+		items, _, err := in.Quarantined(ctx, ann, app.PageRequest{})
+		f.ok(err)
+		if len(items) != 2 || items[0].Summary == nil || items[0].Summary.From.Address != "kim@example.org" || items[0].Summary.Subject != "Secret subject" || items[1].Summary != nil {
+			f.Fatalf("%+v", items)
+		}
+		// Of one over a limit there is nothing to show, nor to release.
+		m, err := in.QuarantinedMessage(ctx, ann, items[1].ID)
+		f.ok(err)
+		if m.Content.BodyText != "" || m.Item.Reason != domain.QuarantineLimit {
+			f.Errorf("%+v", m)
+		}
+		f.access.allow(ann, f.box.ID, domain.PermMailboxRead)
+		if o, err := in.Release(ctx, ann, items[1].ID, f.box.ID, 1, "key"); err != nil || o != app.Rejected {
+			f.Errorf("%s, %v", o, err)
+		}
+	})
+}

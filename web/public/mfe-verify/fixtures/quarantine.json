@@ -8,7 +8,17 @@
       "size_bytes": "18432",
       "claimed_recipients_count": 2,
       "revision": "1",
-      "retention_expires_at": "2027-01-20T05:15:00Z"
+      "retention_expires_at": "2027-01-20T05:15:00Z",
+      "from": {
+        "address": "kim@example.org",
+        "display_name": "Kim"
+      },
+      "to": [
+        {
+          "address": "support@example.com"
+        }
+      ],
+      "subject": "Delivery question"
     }
   ]
 }

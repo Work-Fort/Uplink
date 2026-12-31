@@ -156,10 +156,7 @@ func TestCLIQuarantineReprocessAndDiscard(t *testing.T) {
 		if one := list("--page-size", "1"); len(one.Items) != 1 || one.NextPageToken == "" || list("--page-token", one.NextPageToken, "--page-size", "1").Items[0].Id != second.Id {
 			d.Errorf("%v", one)
 		}
-		keeper.has([]string{first.Id, second.Id, "envelope_unproven", "CLAIMED RECIPIENTS"}, "quarantine", "list")
-		if out := keeper.ok("quarantine", "list"); strings.Contains(out, "Secret") {
-			d.Error(out)
-		}
+		keeper.has([]string{first.Id, second.Id, "envelope_unproven", "CLAIMED RECIPIENTS", "FROM", "kim@example.org", "SUBJECT", "Secret subject"}, "quarantine", "list")
 
 		// Nothing proves where it belongs, so it stays.
 		same := []string{"quarantine", "reprocess", first.Id, "--revision", fmt.Sprint(first.Revision), "--idempotency-key", "synthetic"}

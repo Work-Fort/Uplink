@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -230,9 +231,18 @@ func (s *server) mailRoutes() {
 		}
 		out := &uplinkv1.ListQuarantinedItemsResponse{NextPageToken: next}
 		for _, i := range found {
-			out.Items = append(out.Items, &uplinkv1.QuarantinedItem{Id: i.ID, ConnectionId: i.ConnectionID, ReceivedAt: stamp(i.ReceivedAt), SizeBytes: i.SizeBytes,
-				Reason:                 enum[uplinkv1.QuarantineReason](uplinkv1.QuarantineReason_value, prefixReason, string(i.Reason)),
-				ClaimedRecipientsCount: i.ClaimedRecipients, Revision: i.Revision, RetentionExpiresAt: stamp(i.RetentionExpiresAt)})
+			out.Items = append(out.Items, toQuarantined(i))
+		}
+		return ok(out)
+	})
+	s.handle("GET /v1/quarantine/{id}", func(r *http.Request, by domain.Caller) (answer, error) {
+		m, err := s.Inbound.QuarantinedMessage(r.Context(), by, r.PathValue("id"))
+		if err != nil {
+			return answer{}, err
+		}
+		out := &uplinkv1.QuarantinedMessage{Item: toQuarantined(m.Item), BodyText: m.Content.BodyText, Cc: toMailAddresses(m.Content.Cc), ClaimedRecipients: m.Claimed}
+		for n, f := range m.Content.Attachments {
+			out.Attachments = append(out.Attachments, &uplinkv1.AttachmentRef{Id: fmt.Sprintf("%s_%d", m.Item.ID, n+1), Filename: f.Filename, MediaType: f.MediaType, SizeBytes: f.SizeBytes, Sha256: f.SHA256})
 		}
 		return ok(out)
 	})
@@ -248,10 +258,36 @@ func (s *server) mailRoutes() {
 		if err := readBody(r, &in); err != nil {
 			return answer{}, err
 		}
-		o, err := s.Inbound.Reprocess(r.Context(), by, r.PathValue("id"), in.ExpectedRevision, in.IdempotencyKey)
+		var o app.ReprocessOutcome
+		var err error
+		if in.TargetMailboxId == "" {
+			o, err = s.Inbound.Reprocess(r.Context(), by, r.PathValue("id"), in.ExpectedRevision, in.IdempotencyKey)
+		} else {
+			o, err = s.Inbound.Release(r.Context(), by, r.PathValue("id"), in.TargetMailboxId, in.ExpectedRevision, in.IdempotencyKey)
+		}
 		return answer{http.StatusOK, &uplinkv1.ReprocessQuarantinedResponse{QuarantineId: r.PathValue("id"),
 			Outcome: enum[uplinkv1.ReprocessOutcome](uplinkv1.ReprocessOutcome_value, prefixOutcome, string(o))}}, err
 	})
+}
+
+func toQuarantined(i domain.QuarantinedItem) *uplinkv1.QuarantinedItem {
+	out := &uplinkv1.QuarantinedItem{Id: i.ID, ConnectionId: i.ConnectionID, ReceivedAt: stamp(i.ReceivedAt), SizeBytes: i.SizeBytes,
+		Reason:                 enum[uplinkv1.QuarantineReason](uplinkv1.QuarantineReason_value, prefixReason, string(i.Reason)),
+		ClaimedRecipientsCount: i.ClaimedRecipients, Revision: i.Revision, RetentionExpiresAt: stamp(i.RetentionExpiresAt)}
+	if s := i.Summary; s != nil {
+		out.To, out.Subject = toMailAddresses(s.To), s.Subject
+		if s.From != (domain.EmailAddress{}) {
+			out.From = toMailAddresses([]domain.EmailAddress{s.From})[0]
+		}
+	}
+	return out
+}
+
+func toMailAddresses(l []domain.EmailAddress) (out []*uplinkv1.MailAddress) {
+	for _, a := range l {
+		out = append(out, &uplinkv1.MailAddress{Address: a.Address, DisplayName: a.DisplayName})
+	}
+	return out
 }
 
 func toActor(a domain.Actor) *commonv1.ActorRef {

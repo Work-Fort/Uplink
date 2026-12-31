@@ -15,7 +15,7 @@
     "@bufbuild/protobuf": "^2.17.0",
     "@solidjs/web": "^2.0.5",
     "@voidable/ui": "0.82.1",
-    "@workfort/proto": "0.168.0",
+    "@workfort/proto": "0.179.0",
     "solid-js": "^2.0.5"
   },
   "devDependencies": {

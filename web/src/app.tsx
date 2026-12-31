@@ -11,7 +11,7 @@ import { createLive } from './live';
 import { Folder, FOLDERS, Reader, type FolderView } from './mail';
 import { readable } from './mailboxes';
 import { DeskContext, type Desk } from './nav';
-import { Quarantine } from './quarantine';
+import { Quarantine, Quarantined } from './quarantine';
 import { createQuery } from './query';
 import { NEW, parsePlace, place, placeHref, TABS, VIEWS, type Place, type Tab, type View } from './route';
 import { Settings } from './settings';
@@ -77,7 +77,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
       toast.append(description);
       toasts?.append(toast);
     },
-    close: () => desk.go(place(now.list, { mailbox: untrack(mailbox) })),
+    close: () => desk.go(to(now.list, untrack(mailbox))),
     changed: () => {
       for (const listener of [...listeners]) listener();
     },
@@ -183,7 +183,8 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
   const listKey = createMemo(() => (at().list === 'settings' ? 'settings' : JSON.stringify([at().listVisit, at().list, mailbox()])));
   const openKey = createMemo(() => {
     const { visit, view, item, reply } = at();
-    return item && mailbox() ? JSON.stringify([visit, view, mailbox(), item, reply]) : '';
+    const box = fortWide(view) ? '' : mailbox();
+    return item && (box || view === 'quarantine') ? JSON.stringify([visit, view, box, item, reply]) : '';
   });
   const none = () => mailboxes.answer().data !== undefined && !mailbox() && !mailboxes.next();
 
@@ -207,6 +208,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
   };
   const opened = () => {
     const { item, reply, view: v } = untrack(at);
+    if (v === 'quarantine') return <Quarantined id={item} />;
     const box = untrack(mailbox);
     if (isFolder(v)) return <Reader mailbox={box} view={v} delivery={item} canDraft={canDraft()} />;
     if (v === 'review') return <Review mailbox={box} id={item} canDraft={canDraft()} />;

@@ -238,6 +238,14 @@ In the web UI that is Settings, Providers, Inbox import.
   quarantine. Messages over a limit still go there.
 - Whoever gets the right to read the mailbox later can read what was imported.
 
+## Quarantine
+
+People with `uplink:quarantine:manage` see who quarantined mail claims to be from and
+for, its subject, its text and the names of its files. All of that is unproven.
+`reprocess` routes a message again. With `--mailbox`, or `target_mailbox_id` in the
+API, it releases the message into a mailbox that the caller can read, for a sensitive
+one with `uplink:mailbox:read_sensitive`. A message over a limit can't be released.
+
 ## API
 
 The contract is `workfort.uplink.v1` in
@@ -285,6 +293,8 @@ uplink domains verify <domain-id> --direction outbound
 uplink senders create --domain <domain-id> --mailbox <mailbox-id> --address team@mail.example.com
 uplink suppressions list
 uplink quarantine list
+uplink quarantine get <item-id>
+uplink quarantine reprocess <item-id> --mailbox <mailbox-id>
 uplink inbox-import set <provider-id> --mailbox <mailbox-id> --mode new_only
 uplink sending create <mailbox-id> --sender <sender-id> --agent <agent-id> \
   --recipient-mode allowlist --recipient kim@example.org --limit-mode limited --daily-limit 20

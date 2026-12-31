@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -912,12 +913,16 @@ func (s *Store) FinishOutbox(ctx context.Context, id string) error {
 
 // ---- Quarantine, events, idempotency and policy
 
-const quarantineQuery = `SELECT id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes FROM quarantine `
+const quarantineQuery = `SELECT id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes, summary FROM quarantine `
 
 func scanQuarantined(scan scan) (i domain.QuarantinedItem, err error) {
 	var received, expires int64
-	err = scan(&i.ID, &i.ConnectionID, &i.Reason, &i.ObjectKey, &received, &i.SizeBytes, &i.ClaimedRecipients, &expires, &i.Revision, &i.StoredBytes)
+	var summary string
+	err = scan(&i.ID, &i.ConnectionID, &i.Reason, &i.ObjectKey, &received, &i.SizeBytes, &i.ClaimedRecipients, &expires, &i.Revision, &i.StoredBytes, &summary)
 	i.ReceivedAt, i.RetentionExpiresAt = at(received), at(expires)
+	if err == nil && summary != "" {
+		err = json.Unmarshal([]byte(summary), &i.Summary)
+	}
 	return i, notFound(err)
 }
 
@@ -936,8 +941,14 @@ func (q querier) quarantine(ctx context.Context, i domain.QuarantinedItem) (out 
 	if err != nil || repeat {
 		return out, err
 	}
-	if err := q.exec(ctx, `INSERT INTO quarantine (id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-		id, i.ConnectionID, i.Reason, i.ObjectKey, ms(i.ReceivedAt), i.SizeBytes, i.ClaimedRecipients, ms(i.RetentionExpiresAt), i.StoredBytes); err != nil {
+	var summary []byte
+	if i.Summary != nil {
+		if summary, err = json.Marshal(i.Summary); err != nil {
+			return out, err
+		}
+	}
+	if err := q.exec(ctx, `INSERT INTO quarantine (id, connection_id, reason, object_key, received_at, size_bytes, claimed_recipients, retention_expires_at, revision, stored_bytes, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		id, i.ConnectionID, i.Reason, i.ObjectKey, ms(i.ReceivedAt), i.SizeBytes, i.ClaimedRecipients, ms(i.RetentionExpiresAt), i.StoredBytes, string(summary)); err != nil {
 		return out, err
 	}
 	if err := q.exec(ctx, `DELETE FROM garbage WHERE object_key = ?`, i.ObjectKey); err != nil {

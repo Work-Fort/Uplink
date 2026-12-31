@@ -394,8 +394,15 @@ const (
 	QuarantineLimit            QuarantineReason = "SIZE_OR_MIME_LIMIT"
 )
 
-// QuarantinedItem is inbound mail without a proven destination. It has metadata
-// only; ObjectKey is where the message is, and never shown.
+// QuarantineSummary is what a quarantined message says of itself. All of it is a claim.
+type QuarantineSummary struct {
+	From    EmailAddress
+	To      []EmailAddress
+	Subject string
+}
+
+// QuarantinedItem is inbound mail without a proven destination. ObjectKey is where
+// the message is, and never shown.
 type QuarantinedItem struct {
 	ID                 string
 	ConnectionID       string
@@ -408,6 +415,7 @@ type QuarantinedItem struct {
 	ClaimedRecipients  int32
 	RetentionExpiresAt time.Time
 	Revision           int64
+	Summary            *QuarantineSummary // nil when it isn't known
 }
 
 // EventKind is what changed in a mailbox.
