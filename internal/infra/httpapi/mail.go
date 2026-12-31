@@ -48,7 +48,7 @@ func (s *server) mailRoutes() {
 		if err := readQuery(r, &q); err != nil {
 			return answer{}, err
 		}
-		found, next, err := m.Deliveries(r.Context(), by, domain.DeliveryFilter{MailboxID: r.PathValue("id"), Label: q.Label, Unread: q.UnreadOnly,
+		found, next, err := m.Deliveries(r.Context(), by, domain.DeliveryFilter{MailboxID: r.PathValue("id"), Label: q.Label, Unread: q.UnreadOnly, Starred: q.GetStarredOnly(), Important: q.GetImportantOnly(),
 			Folder: optional[domain.Folder](q.Folder, prefixFolder)}, q.Q, app.PageRequest{Size: q.PageSize, Token: q.PageToken})
 		if err != nil {
 			return answer{}, err
@@ -71,7 +71,7 @@ func (s *server) mailRoutes() {
 		if err := readBody(r, &in); err != nil {
 			return answer{}, err
 		}
-		p := domain.DeliveryPatch{ExpectedRevision: in.ExpectedRevision, Read: in.IsRead, Starred: in.IsStarred, AddLabels: in.AddLabels, RemoveLabels: in.RemoveLabels}
+		p := domain.DeliveryPatch{ExpectedRevision: in.ExpectedRevision, Read: in.IsRead, Starred: in.IsStarred, Important: in.IsImportant, AddLabels: in.AddLabels, RemoveLabels: in.RemoveLabels}
 		if in.Folder != nil {
 			to := enumName[domain.Folder](in.GetFolder(), prefixFolder)
 			p.Folder = &to
@@ -333,8 +333,8 @@ func toLink(l app.Link) *uplinkv1.AttachmentDownloadLink {
 
 func toSummary(d domain.DeliverySummary) *uplinkv1.DeliverySummary {
 	return &uplinkv1.DeliverySummary{Id: d.ID, MailboxId: d.MailboxID, ThreadKey: d.ThreadKey, Direction: direction(d.Direction), Folder: folder(d.Folder),
-		IsRead: proto.Bool(d.Read), IsStarred: proto.Bool(d.Starred), Labels: d.Labels, ReceivedAt: stamp(d.ReceivedAt), SentAt: stamp(d.SentAt), Revision: d.Revision,
-		From: toAddress(d.From), To: toAddresses(d.To), Subject: d.Subject, InboundProvenance: provenance(d.Delivery), AttachmentCount: int32(d.AttachmentCount)} //nolint:gosec // a few files
+		IsRead: proto.Bool(d.Read), IsStarred: proto.Bool(d.Starred), IsImportant: proto.Bool(d.Important), Labels: d.Labels, ReceivedAt: stamp(d.ReceivedAt), SentAt: stamp(d.SentAt), Revision: d.Revision,
+		From: toAddress(d.From), To: toAddresses(d.To), Subject: d.Subject, Snippet: proto.String(d.Snippet), InboundProvenance: provenance(d.Delivery), AttachmentCount: int32(d.AttachmentCount)} //nolint:gosec // a few files
 }
 
 func direction(d domain.Direction) uplinkv1.MailDirection {
@@ -358,7 +358,7 @@ func authResult(s string) uplinkv1.MailAuthResult {
 
 func toDelivery(d domain.Delivery, c domain.MessageContent) *uplinkv1.Delivery {
 	out := &uplinkv1.Delivery{Id: d.ID, MailboxId: d.MailboxID, ThreadKey: d.ThreadKey, Direction: direction(d.Direction), Folder: folder(d.Folder),
-		IsRead: proto.Bool(d.Read), IsStarred: proto.Bool(d.Starred), Labels: d.Labels, ReceivedAt: stamp(d.ReceivedAt), SentAt: stamp(c.SentAt), Revision: d.Revision,
+		IsRead: proto.Bool(d.Read), IsStarred: proto.Bool(d.Starred), IsImportant: proto.Bool(d.Important), Labels: d.Labels, ReceivedAt: stamp(d.ReceivedAt), SentAt: stamp(c.SentAt), Revision: d.Revision,
 		From: toAddress(c.From), ReplyTo: toAddresses(c.ReplyTo), To: toAddresses(c.To), Cc: toAddresses(c.Cc), Subject: c.Subject, BodyText: c.BodyText,
 		BodyBlocks: toBlocks(domain.DecodeBlocks(c.Blocks)), HasHtmlSource: c.HasHTML, Attachments: toFiles(d.Attachments),
 		InboundProvenance: provenance(d), InboxImport: toImportProvenance(d)}

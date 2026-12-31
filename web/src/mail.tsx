@@ -15,7 +15,7 @@ import {
   type UplinkSubmission as Submission,
 } from '@workfort/proto';
 import { Body } from './body';
-import { APIError, type PageRequest } from './client';
+import { APIError } from './client';
 import { CHECK, COPY, FAILURE, named, NONE, RECIPIENT, SUBMISSION } from './copy';
 import { Answering } from './drafts';
 import { Files } from './files';
@@ -24,6 +24,7 @@ import { Icon, type IconName } from './icons';
 import { Pane, Sheet } from './layout';
 import { useDesk } from './nav';
 import { createQuery } from './query';
+import { PriorityList } from './priority';
 import { place, type View } from './route';
 import { Avatar, MailList, MailRow, Time } from './rows';
 import { sentPage, type Sent } from './sent';
@@ -105,8 +106,11 @@ const FILTERS = [
   { value: 'unread', label: COPY.unread },
   { value: 'starred', label: COPY.starred },
 ];
-const STARRED_PAGE = 100;
-const STARRED_PAGES = 5;
+const INBOX_FILTERS = [
+  { value: 'priority', label: COPY.priority },
+  { value: 'unread', label: COPY.unread },
+  { value: 'all', label: COPY.all },
+];
 
 function SearchBox(props: { value: string; onSearch: (q: string) => void }) {
   return (
@@ -171,52 +175,62 @@ export function SentFolder(props: { mailbox: string }) {
   );
 }
 
-export function Folder(props: { mailbox: string; view: Exclude<FolderView, 'sent'> }) {
+type ListView = Exclude<FolderView, 'sent'>;
+
+function Row(props: { mailbox: string; view: ListView; of: DeliverySummary }) {
   const desk = useDesk();
-  const [q, setQ] = createSignal('');
-  const [filter, setFilter] = createSignal('all');
-  /** The service doesn't filter by star, so this reads on until some are found, or for a while. */
-  const starred = async (page: PageRequest, signal: AbortSignal) => {
-    const items: DeliverySummary[] = [];
-    let next = page.token;
-    for (let n = 0; n < STARRED_PAGES; n++) {
-      const got = await desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: q() }, { token: next, size: STARRED_PAGE }, signal);
-      items.push(...got.items.filter((d) => d.isStarred));
-      next = got.next;
-      if (!next || items.length >= page.size) break;
-    }
-    return { items, next };
-  };
+  const who = () => (props.of.direction === MailDirection.OUTBOUND ? props.of.to : props.of.from ? [props.of.from] : []);
+  return (
+    <MailRow
+      to={place(props.view, { mailbox: props.mailbox, item: props.of.id })}
+      open={desk.isOpen(props.view, props.of.id)}
+      who={who().map(showName).join(', ') || NONE}
+      address={who()
+        .map((a) => a.address)
+        .join(', ')}
+      subject={inLine(props.of.subject).trim() || NONE}
+      preview={inLine(props.of.snippet ?? '').trim() || undefined}
+      at={props.of.receivedAt}
+      unread={props.of.isRead === false}
+      starred={props.of.isStarred ?? false}
+      files={props.of.attachmentCount}
+      imported={imported(props.of)}
+    />
+  );
+}
+
+/** A folder as one list, with its pages. */
+function Messages(props: { mailbox: string; view: ListView; q: string; filter: string }) {
+  const desk = useDesk();
   const list = createList(
-    () => JSON.stringify([props.mailbox, props.view, q(), filter()]),
+    () => JSON.stringify([props.mailbox, props.view, props.q, props.filter]),
     (page, signal) =>
-      filter() === 'starred' ? starred(page, signal) : desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: q(), unread: filter() === 'unread' }, page, signal),
+      desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: props.q, unread: props.filter === 'unread', starred: props.filter === 'starred' }, page, signal),
   );
   useLive([Kind.DELIVERY_CREATED, Kind.DELIVERY_UPDATED], list.reload);
   useChanges(list.reload);
-  const who = (d: DeliverySummary) => (d.direction === MailDirection.OUTBOUND ? d.to : d.from ? [d.from] : []);
+  return (
+    <MailList list={list} label={COPY.nav[props.view]} empty={props.q ? COPY.emptySearch : COPY.emptyFolder}>
+      {(d) => <Row mailbox={props.mailbox} view={props.view} of={d} />}
+    </MailList>
+  );
+}
+
+export function Folder(props: { mailbox: string; view: ListView }) {
+  const [q, setQ] = createSignal('');
+  const options = () => (props.view === 'inbox' ? INBOX_FILTERS : FILTERS);
+  const [filter, setFilter] = createSignal(untrack(options)[0]!.value);
   return (
     <Pane
       title={COPY.nav[props.view]}
       search={() => <SearchBox value={q()} onSearch={setQ} />}
-      filters={() => <Segments label={COPY.nav[props.view]} value={filter()} options={FILTERS} onChange={setFilter} />}
+      filters={() => <Segments label={COPY.nav[props.view]} value={filter()} options={options()} onChange={setFilter} />}
     >
-      <MailList list={list} label={COPY.nav[props.view]} empty={q() ? COPY.emptySearch : COPY.emptyFolder}>
-        {(d) => (
-          <MailRow
-            to={place(props.view, { mailbox: props.mailbox, item: d.id })}
-            open={desk.isOpen(props.view, d.id)}
-            who={who(d).map(showName).join(', ') || NONE}
-            address={who(d).map((a) => a.address).join(', ')}
-            subject={inLine(d.subject).trim() || NONE}
-            at={d.receivedAt}
-            unread={d.isRead === false}
-            starred={d.isStarred ?? false}
-            files={d.attachmentCount}
-            imported={imported(d)}
-          />
-        )}
-      </MailList>
+      <Show when={filter() === 'priority'} fallback={<Messages mailbox={props.mailbox} view={props.view} q={q()} filter={filter()} />}>
+        <PriorityList mailbox={props.mailbox} q={q()}>
+          {(d) => <Row mailbox={props.mailbox} view={props.view} of={d} />}
+        </PriorityList>
+      </Show>
     </Pane>
   );
 }
@@ -250,7 +264,7 @@ export function Reader(props: { mailbox: string; view: FolderView; delivery: str
   );
   useLive([Kind.DELIVERY_UPDATED], reload, () => props.delivery);
   const action = createAction();
-  type Change = { isRead?: boolean; isStarred?: boolean; folder?: DeliveryFolder };
+  type Change = { isRead?: boolean; isStarred?: boolean; isImportant?: boolean; folder?: DeliveryFolder };
   const change = async (d: Delivery, to: Change) => {
     const update = (revision: bigint) => desk.client.updateDelivery(props.mailbox, d.id, { ...to, expectedRevision: revision });
     const done = await action.run(async () => {
@@ -293,6 +307,12 @@ export function Reader(props: { mailbox: string; view: FolderView; delivery: str
       label: d.isStarred ? COPY.unstar : COPY.star,
       disabled: action.busy(),
       run: () => void change(d, { isStarred: !d.isStarred }),
+    },
+    {
+      value: 'important',
+      label: d.isImportant ? COPY.markNotImportant : COPY.markImportant,
+      disabled: action.busy(),
+      run: () => void change(d, { isImportant: !d.isImportant }),
     },
     ...moves(d).slice(1),
     ...(d.folder !== DeliveryFolder.TRASH ? [{ ...move(d, DeliveryFolder.TRASH, COPY.toTrash, 'trash'), destructive: true }] : []),

@@ -176,7 +176,8 @@ describe('a folder', () => {
     const list = fixture('deliveries');
     answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (c.path.includes('page_token') ? { deliveries: [list.deliveries[1]] } : { ...list, next_page_token: 'p2' }) });
     await open();
-    expect(calls.find((c) => c.path.includes('/deliveries'))!.path).toBe(`${BOX}/deliveries?folder=DELIVERY_FOLDER_INBOX&page_size=25`);
+    await send(el.querySelector('void-segmented-control')!, 'void-change', { value: 'all' });
+    expect(calls.filter((c) => c.path.includes('/deliveries')).at(-1)!.path).toBe(`${BOX}/deliveries?folder=DELIVERY_FOLDER_INBOX&page_size=25`);
     expect(el.querySelectorAll('.up-mail')).toHaveLength(2);
     await send(el.querySelector('void-pagination')!, 'void-change', { value: 2 });
     expect(calls.at(-1)!.path).toContain('page_token=p2');
@@ -208,15 +209,22 @@ describe('a folder', () => {
   it('shows only what is unread or starred when asked to', async () => {
     const list = fixture('deliveries');
     const [star, plain] = list.deliveries;
-    // The first starred one is on the second page.
-    answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (!c.path.includes('page_size=100') ? list : c.path.includes('page_token') ? { deliveries: [star] } : { deliveries: [plain], next_page_token: 'p2' }) });
     await open(`${BOX}/inbox`);
+    expect([...el.querySelector('void-segmented-control')!.children].map((c) => c.textContent)).toEqual(['Priority', 'Unread', 'All']);
+    await send(el.querySelector('void-segmented-control')!, 'void-change', { value: 'unread' });
+    expect(calls.at(-1)!.path).toContain('unread_only=true');
+    unmount(el);
+    // The service picks them, in one question.
+    answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (c.path.includes('starred_only=true') ? { deliveries: [star] } : { deliveries: [plain], next_page_token: 'p2' }) });
+    await open(`${BOX}/archive`);
     const filters = el.querySelector('void-segmented-control')!;
     expect([...filters.children].map((c) => c.textContent)).toEqual(['All', 'Unread', 'Starred']);
     await send(filters, 'void-change', { value: 'unread' });
     expect(calls.at(-1)!.path).toContain('unread_only=true');
+    const before = calls.length;
     await send(filters, 'void-change', { value: 'starred' });
-    expect(calls.at(-1)!.path).toContain('page_token=p2');
+    expect(calls.slice(before).filter((c) => c.path.includes('/deliveries'))).toHaveLength(1);
+    expect(calls.at(-1)!.path).toContain('starred_only=true');
     expect([...el.querySelectorAll('.up-what')].map((s) => s.textContent)).toEqual(['Question about my order']);
   });
 
@@ -282,8 +290,9 @@ describe('sent mail', () => {
     const subs = fixture('submissions').submissions;
     answer({
       [`GET ${BOX}/deliveries`]: (c: Call) => {
-        const q = new URLSearchParams(c.path.split('?')[1]).get('q')?.toLowerCase() ?? '';
-        return { deliveries: all.filter((d: any) => d.subject.toLowerCase().includes(q)) };
+        const asked = new URLSearchParams(c.path.split('?')[1]);
+        const q = asked.get('q')?.toLowerCase() ?? '';
+        return { deliveries: all.filter((d: any) => d.subject.toLowerCase().includes(q) && (!asked.has('starred_only') || d.is_starred)) };
       },
       [`GET ${BOX}/submissions`]: (c: Call) => {
         const state = new URLSearchParams(c.path.split('?')[1]).get('state');
@@ -410,7 +419,7 @@ describe('a message', () => {
 
   it('keeps the checks of the sender closed', async () => {
     await show({});
-    const checks = el.querySelector('void-collapsible')!;
+    const checks = el.querySelector('.up-reading void-collapsible')!;
     expect(checks.hasAttribute('open')).toBe(false);
     expect(checks.textContent).toBe('Sender checksSPFPassDKIMPassDMARCSoft fail');
   });
@@ -682,7 +691,8 @@ describe('the review queue', () => {
 });
 
 describe('live events', () => {
-  const lists = () => sent('GET', `${BOX}/deliveries`).length;
+  // The inbox asks for each of its parts; this counts the one for all of it.
+  const lists = () => sent('GET', `${BOX}/deliveries`).filter((c) => !c.path.includes('_only=')).length;
 
   it('reload what they are about', async () => {
     online();

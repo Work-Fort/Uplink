@@ -243,6 +243,8 @@ func TestProvenanceOfOldMail(t *testing.T) {
 		db := f.raw()
 		undo := []string{`DROP TABLE inbox_import_bindings`, `DROP TABLE inbox_import_audit`, `ALTER TABLE quarantine DROP COLUMN summary`,
 			`ALTER TABLE drafts DROP COLUMN body_html`, `ALTER TABLE message_contents DROP COLUMN body_html`,
+			`DROP TABLE sender_importance`, `DROP INDEX deliveries_important`, `DROP INDEX deliveries_thread`, `DROP INDEX message_contents_message_id`,
+			`DROP INDEX submission_recipients_address`, `ALTER TABLE deliveries DROP COLUMN is_important`,
 			`DELETE FROM goose_db_version WHERE version_id >= 7`}
 		for _, column := range []string{"inbound_provenance", "import_binding_id", "import_connection_id", "import_protocol", "import_account_label", "import_folder"} {
 			undo = append(undo, `ALTER TABLE deliveries DROP COLUMN `+column)

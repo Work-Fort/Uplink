@@ -32,6 +32,8 @@ describe('the copy', () => {
         ...['All', 'Close', 'Attach', 'Show more', 'Menu'],
         // #workfort-design#238
         ...['Others', 'Find a mailbox'],
+        // #uplink#217
+        ...['Important and unread', 'Everything else', 'Mark important', 'Mark not important'],
         // #uplink#37
         ...['Name', 'Provider', 'Secret reference', 'Enabled', 'Daily limit', 'Monthly limit', 'Capabilities', 'Domain', 'Sending provider'],
         ...['Receiving provider', 'Sending status', 'Receiving status', 'Envelope check', 'DNS records', 'Type', 'Host', 'Value', 'Priority', 'Status'],

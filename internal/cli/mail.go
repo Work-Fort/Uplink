@@ -24,7 +24,7 @@ func (p *page) delivery(d *uplinkv1.Delivery) {
 	if date == nil {
 		date = d.SentAt
 	}
-	p.facts("ID", d.Id, "Folder", word(d.Folder), "Read", yes(d.GetIsRead()), "Starred", yes(d.GetIsStarred()), "Revision", fmt.Sprint(d.Revision),
+	p.facts("ID", d.Id, "Folder", word(d.Folder), "Read", yes(d.GetIsRead()), "Starred", yes(d.GetIsStarred()), "Important", yes(d.GetIsImportant()), "Revision", fmt.Sprint(d.Revision),
 		"Submission", d.SubmissionId, "Date", when(date), "From", address(d.From), "Reply-To", addressList(d.ReplyTo), "To", addressList(d.To),
 		"Cc", addressList(d.Cc), "Bcc", addressList(d.Bcc), "Subject", d.Subject)
 	if s := d.AuthSignals; s != nil {
@@ -37,6 +37,7 @@ func (p *page) delivery(d *uplinkv1.Delivery) {
 func listMail(c *connection) *cobra.Command {
 	var p paging
 	var folder, search string
+	var important, starred bool
 	cmd := &cobra.Command{Use: "list <mailbox-id>", Short: "List or search mail", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		in, err := parse[uplinkv1.DeliveryFolder]("folder", folder)
 		if err != nil {
@@ -46,7 +47,14 @@ func listMail(c *connection) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		found, err := api.Deliveries(cmd.Context(), args[0], &uplinkv1.ListDeliveriesRequest{Folder: in, Q: search, PageSize: p.size, PageToken: p.token})
+		want := &uplinkv1.ListDeliveriesRequest{Folder: in, Q: search, PageSize: p.size, PageToken: p.token}
+		if important {
+			want.ImportantOnly = &important
+		}
+		if starred {
+			want.StarredOnly = &starred
+		}
+		found, err := api.Deliveries(cmd.Context(), args[0], want)
 		if err != nil {
 			return err
 		}
@@ -66,6 +74,9 @@ func listMail(c *connection) *cobra.Command {
 				if d.GetIsStarred() {
 					marks += " starred"
 				}
+				if d.GetIsImportant() {
+					marks += " important"
+				}
 				if d.AttachmentCount > 0 {
 					marks += fmt.Sprintf(" files:%d", d.AttachmentCount)
 				}
@@ -77,6 +88,8 @@ func listMail(c *connection) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&folder, "folder", "", "only this folder: "+choices(uplinkv1.DeliveryFolder(0))+" (default all but trash)")
 	cmd.Flags().StringVar(&search, "query", "", "only mail with these words")
+	cmd.Flags().BoolVar(&important, "important", false, "only important mail")
+	cmd.Flags().BoolVar(&starred, "starred", false, "only mail with a star")
 	p.addFlags(cmd)
 	return cmd
 }
@@ -97,14 +110,14 @@ func getMail(c *connection) *cobra.Command {
 
 func updateMail(c *connection) *cobra.Command {
 	var revision int64
-	var read, unread, star, unstar bool
+	var read, unread, star, unstar, important, notImportant bool
 	var folder string
 	cmd := &cobra.Command{Use: "update <mailbox-id> <delivery-id>", Short: "Mark or move a message", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		to, err := parse[uplinkv1.DeliveryFolder]("folder", folder)
 		if err != nil {
 			return err
 		}
-		if !read && !unread && !star && !unstar && to == nil {
+		if !read && !unread && !star && !unstar && !important && !notImportant && to == nil {
 			return errNothing
 		}
 		in := &uplinkv1.UpdateDeliveryRequest{ExpectedRevision: revision, Folder: to}
@@ -113,6 +126,9 @@ func updateMail(c *connection) *cobra.Command {
 		}
 		if star || unstar {
 			in.IsStarred = &star
+		}
+		if important || notImportant {
+			in.IsImportant = &important
 		}
 		api, err := c.open(cmd)
 		if err != nil {
@@ -130,7 +146,7 @@ func updateMail(c *connection) *cobra.Command {
 			return err
 		}
 		return c.show(cmd, d, func(p *page) {
-			p.facts("ID", d.Id, "Folder", word(d.Folder), "Read", yes(d.GetIsRead()), "Starred", yes(d.GetIsStarred()), "Revision", fmt.Sprint(d.Revision))
+			p.facts("ID", d.Id, "Folder", word(d.Folder), "Read", yes(d.GetIsRead()), "Starred", yes(d.GetIsStarred()), "Important", yes(d.GetIsImportant()), "Revision", fmt.Sprint(d.Revision))
 		})
 	}}
 	f := cmd.Flags()
@@ -139,9 +155,12 @@ func updateMail(c *connection) *cobra.Command {
 	f.BoolVar(&unread, "unread", false, "mark it as not read")
 	f.BoolVar(&star, "star", false, "star it")
 	f.BoolVar(&unstar, "unstar", false, "take the star away")
+	f.BoolVar(&important, "important", false, "mark it as important")
+	f.BoolVar(&notImportant, "not-important", false, "mark it as not important")
 	f.StringVar(&folder, "folder", "", "move it to inbox, archive or trash, or mail that you sent back to sent")
 	cmd.MarkFlagsMutuallyExclusive("read", "unread")
 	cmd.MarkFlagsMutuallyExclusive("star", "unstar")
+	cmd.MarkFlagsMutuallyExclusive("important", "not-important")
 	return cmd
 }
 

@@ -14,6 +14,7 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html/charset"
@@ -69,6 +70,34 @@ func firstID(s string) string {
 	return ""
 }
 
+// maxReferences bounds the Message-IDs that are looked for. The last are the nearest.
+const maxReferences = 50
+
+// references returns the Message-IDs that a message answers.
+func references(h mail.Header) (out []string) {
+	for _, f := range strings.Fields(h.Get("References") + " " + h.Get("In-Reply-To")) {
+		if messageID.MatchString(f) && !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out[max(0, len(out)-maxReferences):]
+}
+
+// automated tells the mail of lists and programs (RFC 2369, 2919 and 3834).
+func automated(h mail.Header) bool {
+	if len(h["List-Unsubscribe"])+len(h["List-Id"]) > 0 {
+		return true
+	}
+	// The first word, before any parameter or comment.
+	word := func(s string) string {
+		s, _, _ = strings.Cut(s, ";")
+		s, _, _ = strings.Cut(s, "(")
+		return strings.ToLower(strings.TrimSpace(s))
+	}
+	return slices.ContainsFunc(h["Auto-Submitted"], func(s string) bool { return word(s) != "no" }) ||
+		slices.ContainsFunc(h["Precedence"], func(s string) bool { return slices.Contains([]string{"bulk", "list", "junk"}, word(s)) })
+}
+
 // walker reads the parts of a message within the limits.
 type walker struct {
 	m              *domain.InboundMessage
@@ -99,6 +128,7 @@ func Parse(raw []byte, m *domain.InboundMessage) error {
 			m.ThreadID = id
 		}
 	}
+	m.References, m.Automated = references(h), automated(h)
 	w := &walker{m: m}
 	if err := w.part(h, msg.Body, 0); err != nil {
 		return ErrMIME

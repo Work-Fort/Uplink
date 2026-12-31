@@ -818,7 +818,7 @@ func TestDeliveryRoutes(t *testing.T) {
 		auth := fixedAuthority{by: {Read: true}}
 		s := newScene(t, db, loadMail(t), auth, domain.Mailbox{Name: "Dev", Class: domain.MailboxHuman})
 		check(t, s.ExpectObject(t.Context(), "objects/a", time.Now().Add(time.Hour)))
-		made, err := s.Deliver(t.Context(), domain.MessageContent{Subject: "Plans", BodyText: "Hello", SPF: "softfail",
+		made, err := s.Deliver(t.Context(), domain.MessageContent{Subject: "Plans", BodyText: "Hello,\r\n\r\n  it's\there. " + strings.Repeat("é", 2000), SPF: "softfail",
 			Attachments: []domain.StoredObject{{ObjectKey: "objects/a", Filename: "a.txt", MediaType: "text/plain", SizeBytes: 1, SHA256: strings.Repeat("a", 64)}}},
 			[]domain.Delivery{{MailboxID: s.ids["mbx_dev"], Direction: domain.Inbound, Folder: domain.FolderInbox}})
 		check(t, err)
@@ -826,7 +826,8 @@ func TestDeliveryRoutes(t *testing.T) {
 		one := path + "/" + made[0].ID
 		link := one + "/attachments/" + made[0].Attachments[0].ID + "/download-link"
 		h := (&API{Mail: s.mail, Tokens: fixedToken{by}, MaxBody: 1 << 16, UI: fstest.MapFS{}}).Server("", nil).Handler
-		call(t, h, 200, "GET", path+"?q=plans&folder=DELIVERY_FOLDER_INBOX&unread_only=true", "", made[0].ID)
+		call(t, h, 200, "GET", path+"?q=plans&folder=DELIVERY_FOLDER_INBOX&unread_only=true", "", made[0].ID, `"snippet":"Hello,it'shere.`+strings.Repeat("é", 142)+`"`)
+		call(t, h, 200, "GET", path+"?starred_only=false", "", made[0].ID)
 		call(t, h, 200, "GET", one, "", "MAIL_AUTH_RESULT_SOFT_FAIL")
 		call(t, h, 200, "PATCH", one, `{"expected_revision":"1","is_read":true,"folder":"DELIVERY_FOLDER_ARCHIVE","add_labels":["later"]}`, `"later"`, "DELIVERY_FOLDER_ARCHIVE")
 		call(t, h, 409, "PATCH", one, `{"expected_revision":"1","is_read":false}`, "revision_conflict")
@@ -970,7 +971,7 @@ func fromDelivery(m *uplinkv1.Delivery) (d domain.Delivery, c domain.MessageCont
 		c.SPF, c.DKIM, c.DMARC = auth(a.Spf), auth(a.Dkim), auth(a.Dmarc)
 	}
 	d = domain.Delivery{ID: m.Id, MailboxID: m.MailboxId, ThreadKey: m.ThreadKey, Direction: enumName[domain.Direction](m.Direction, prefixDirection),
-		Folder: enumName[domain.Folder](m.Folder, prefixFolder), Read: m.GetIsRead(), Starred: m.GetIsStarred(), Labels: m.Labels, Revision: m.Revision,
+		Folder: enumName[domain.Folder](m.Folder, prefixFolder), Read: m.GetIsRead(), Starred: m.GetIsStarred(), Important: m.GetIsImportant(), Labels: m.Labels, Revision: m.Revision,
 		Bcc: addresses(m.Bcc), SubmissionID: m.SubmissionId}
 	if m.ReceivedAt != nil {
 		d.ReceivedAt = m.ReceivedAt.AsTime()
@@ -991,6 +992,9 @@ func TestDeliveryBodies(t *testing.T) {
 		want := read(t, c.Body, &uplinkv1.Delivery{})
 		d, content, valid := fromDelivery(want)
 		got := toDelivery(d, content)
+		if want.IsImportant == nil { // from before there was one; Uplink always says it
+			want.IsImportant = proto.Bool(false)
+		}
 		if c.Valid {
 			if !valid {
 				t.Errorf("%s: it was refused", c.ID)

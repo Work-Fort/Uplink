@@ -50,6 +50,7 @@ afterEach(() => {
   unmount(el);
   el.remove();
   vi.unstubAllGlobals();
+  localStorage.clear();
   window.history.replaceState(null, '', '/');
 });
 
@@ -176,8 +177,8 @@ describe('reader overflow menu actions remain reachable', () => {
     ['a click', click],
     ['keys', type],
   ])('with %s', async (_, choose) => {
-    await show({ is_read: false, is_starred: false });
-    expect(labels('More actions')).toEqual(['Mark read', 'Star', 'Move to trash']);
+    await show({ is_read: false, is_starred: false, is_important: false });
+    expect(labels('More actions')).toEqual(['Mark read', 'Star', 'Mark important', 'Move to trash']);
     await choose('More actions', 'Mark read');
     await choose('More actions', 'Star');
     expect(patches()).toEqual([
@@ -191,7 +192,7 @@ describe('reader overflow menu actions remain reachable', () => {
 
   it('with the opposite of what it is already', async () => {
     await show({ is_read: true, is_starred: true });
-    expect(labels('More actions')).toEqual(['Mark unread', 'Unstar', 'Move to trash']);
+    expect(labels('More actions')).toEqual(['Mark unread', 'Unstar', 'Mark not important', 'Move to trash']);
     await click('More actions', 'Mark unread');
     await click('More actions', 'Unstar');
     expect(patches()).toEqual([
@@ -209,7 +210,7 @@ describe('reader overflow menu actions remain reachable', () => {
   ])('from %s when it is %s', async (folder, direction, first, rest) => {
     await show({ folder: `DELIVERY_FOLDER_${folder}`, direction: `MAIL_DIRECTION_${direction}` });
     expect(primary()).toEqual(['Reply', ...(first ? [first] : []), 'More actions']);
-    expect(labels('More actions').slice(2)).toEqual(rest);
+    expect(labels('More actions').slice(3)).toEqual(rest);
     const last = items('More actions').at(-1) as HTMLElement & { destructive: boolean };
     expect(last.destructive).toBe(folder !== 'TRASH');
     if (folder !== 'TRASH') return;
@@ -217,6 +218,187 @@ describe('reader overflow menu actions remain reachable', () => {
     expect(patches()).toEqual([{ expected_revision: '1', folder: 'DELIVERY_FOLDER_ARCHIVE' }]);
   });
 });
+
+it('priority inbox shows three collapsible sections without duplicating starred important unread mail', async () => {
+  const [one] = fixture('deliveries').deliveries;
+  const mail = (id: string, unread: boolean, starred: boolean, important?: boolean) => ({ ...one, id, subject: id, is_read: !unread, is_starred: starred, is_important: important });
+  let all = [
+    mail('all three', true, true, true),
+    mail('important and new', true, false, true),
+    mail('important and read', false, false, true),
+    mail('starred and new', true, true, false),
+    mail('starred, important and read', false, true, true),
+    mail('new', true, false, false),
+    mail('from an older server', true, false),
+  ];
+  instead[`GET ${BOX}/deliveries`] = (q: URLSearchParams) => ({
+    deliveries: all.filter((d) => (!q.has('unread_only') || !d.is_read) && (!q.has('starred_only') || d.is_starred) && (!q.has('important_only') || d.is_important)),
+  });
+  const sections = () => [...el.querySelectorAll<HTMLElement & { open: boolean }>('.up-section')];
+  const shown = () => sections().map((s) => [s.querySelector('void-collapsible-trigger')!.textContent, ...texts([...s.querySelectorAll('.up-what')])]);
+
+  await open(`${BOX}/inbox`, '.up-section');
+  const filters = el.querySelector<HTMLElement & { value: string }>('.up-pane void-segmented-control')!;
+  expect([filters.value, ...texts([...filters.children])]).toEqual(['priority', 'Priority', 'Unread', 'All']);
+  expect(shown()).toEqual([
+    ['Important and unread2', 'all three', 'important and new'],
+    ['Starred2', 'starred and new', 'starred, important and read'],
+    ['Everything else3', 'important and read', 'new', 'from an older server'],
+  ]);
+  narrow();
+
+  // Each closes by itself, and stays so when the list is read again.
+  expect(sections().map((s) => s.open)).toEqual([true, true, true]);
+  sections()[1]!.querySelector<HTMLElement>('void-collapsible-trigger')!.click();
+  await settle();
+  expect(sections().map((s) => s.open)).toEqual([true, false, true]);
+
+  // It stays where it was while it is open, and once it is read and left, what has a
+  // star is with the starred ones.
+  instead[`GET ${BOX}/deliveries/all%20three`] = { ...fixture('delivery'), id: 'all three', is_read: false, is_important: true };
+  instead[`PATCH ${BOX}/deliveries/all%20three`] = fixture('delivery');
+  [...el.querySelectorAll<HTMLElement>('.up-what')].find((a) => a.textContent === 'all three')!.click();
+  await vi.waitFor(() => expect(trigger('More actions')).toBeDefined());
+  await settle();
+  narrow();
+  expect(primary()).toEqual(['Reply', 'Archive', 'More actions']);
+  expect(labels('More actions')).toEqual(['Mark read', 'Unstar', 'Mark not important', 'Move to trash']);
+  all = all.map((d) => (d.id === 'all three' ? { ...d, is_read: true } : d));
+  await click('More actions', 'Mark read');
+  expect(shown().map((s) => s.slice(0, 3))).toEqual([
+    ['Important and unread2', 'all three', 'important and new'],
+    ['Starred2', 'starred and new', 'starred, important and read'],
+    ['Everything else3', 'important and read', 'new'],
+  ]);
+  expect(el.querySelector('.up-mail')!.classList.contains('up-unread')).toBe(false);
+  expect(patches().at(-1)).toEqual({ expected_revision: '1', is_read: true });
+  await click('More actions', 'Mark not important');
+  expect(patches().at(-1)).toEqual({ expected_revision: '1', is_important: false });
+  const close = [...el.querySelectorAll<HTMLElement>('.up-sheet header void-button')].find((b) => name(b) === 'Close')!;
+  close.click();
+  await settle();
+  expect(shown().map((s) => s.slice(0, 2))).toEqual([
+    ['Important and unread1', 'important and new'],
+    ['Starred3', 'all three'],
+    ['Everything else3', 'important and read'],
+  ]);
+  expect(sections().map((s) => s.open)).toEqual([true, false, true]);
+
+  instead[`GET ${BOX}/deliveries/all%20three`] = { ...fixture('delivery'), id: 'all three', is_important: false };
+  await open(`${BOX}/inbox/all%20three`, 'h2');
+  expect(labels('More actions')).toContain('Mark important');
+  await click('More actions', 'Mark important');
+  expect(patches().at(-1)).toEqual({ expected_revision: '1', is_important: true });
+
+  // Other folders are one list, as before.
+  await open(`${BOX}/archive`, '.up-mail');
+  expect(sections()).toHaveLength(0);
+  expect(texts([...el.querySelector('.up-pane void-segmented-control')!.children])).toEqual(['All', 'Unread', 'Starred']);
+  vi.stubGlobal('innerWidth', 390);
+  await open(`${BOX}/inbox`, '.up-section', false);
+  expect(shown().map(([name]) => name)).toEqual(['Important and unread1', 'Starred3', 'Everything else3']);
+  narrow();
+});
+
+it('priority inbox hides empty sections, and remembers which are folded', async () => {
+  const [one] = fixture('deliveries').deliveries;
+  const mail = (id: string, important: boolean) => ({ ...one, id, subject: id, is_read: false, is_starred: false, is_important: important });
+  let all = [mail('first', true), mail('last', false)];
+  instead[`GET ${BOX}/deliveries`] = (q: URLSearchParams) => ({ deliveries: all.filter((d) => !q.has('starred_only') && (!q.has('important_only') || d.is_important)) });
+  const sections = () => [...el.querySelectorAll<HTMLElement & { open: boolean }>('.up-section')].map((s) => [s.querySelector('void-collapsible-trigger')!.textContent, s.open]);
+  const fold = async (n: number) => {
+    el.querySelectorAll<HTMLElement>('.up-section > void-collapsible-trigger')[n]!.click();
+    await settle();
+  };
+  await open(`${BOX}/inbox`, '.up-section');
+  expect(sections()).toEqual([['Important and unread1', true], ['Everything else1', true]]);
+  await fold(0);
+  await fold(1);
+  await fold(1);
+  await open(`${BOX}/inbox`, '.up-section');
+  expect(sections()).toEqual([['Important and unread1', false], ['Everything else1', true]]);
+
+  // Also when the section was away in between.
+  all = [mail('last', false)];
+  await open(`${BOX}/inbox`, '.up-section');
+  expect(sections()).toEqual([['Everything else1', true]]);
+  all = [mail('first', true)];
+  await open(`${BOX}/inbox`, '.up-section');
+  expect(sections()).toEqual([['Important and unread1', false]]);
+  await fold(0);
+  await open(`${BOX}/inbox`, '.up-section');
+  expect(sections()).toEqual([['Important and unread1', true]]);
+
+  // What isn't ours, or a browser that keeps nothing, folds nothing.
+  localStorage.setItem('uplink.priority.folded', '{');
+  await open(`${BOX}/inbox`, '.up-section');
+  expect(sections()).toEqual([['Important and unread1', true]]);
+});
+
+it('keeps the open message among the important ones until another is opened', async () => {
+  const [one] = fixture('deliveries').deliveries;
+  const mail = (id: string) => ({ ...one, id, subject: id, is_read: false, is_starred: false, is_important: true });
+  let all = ['a', 'b', 'c'].map(mail);
+  instead[`GET ${BOX}/deliveries`] = (q: URLSearchParams) => ({ deliveries: all.filter((d) => !q.has('starred_only') && (!q.has('unread_only') || !d.is_read)) });
+  for (const { id } of all) instead[`GET ${BOX}/deliveries/${id}`] = { ...fixture('delivery'), id, is_read: false, is_important: true };
+  instead[`PATCH ${BOX}/deliveries/b`] = fixture('delivery');
+  const shown = () => [...el.querySelectorAll('.up-section')].map((s) => texts([...s.querySelectorAll('.up-what')]).join(' '));
+  const select = async (id: string) => {
+    [...el.querySelectorAll<HTMLElement>('.up-what')].find((a) => a.textContent === id)!.click();
+    await vi.waitFor(() => expect(trigger('More actions')).toBeDefined());
+    await settle();
+  };
+  await open(`${BOX}/inbox`, '.up-section');
+  await select('b');
+  all = all.map((d) => (d.id === 'b' ? { ...d, is_read: true } : d));
+  await click('More actions', 'Mark read');
+  expect(shown()).toEqual(['a b c']);
+  await select('c');
+  expect(shown()).toEqual(['a c', 'b']);
+  // One that was opened from elsewhere stays there.
+  await select('b');
+  expect(shown()).toEqual(['a c', 'b']);
+
+  // Said not to be important, it goes at once.
+  await select('c');
+  instead[`PATCH ${BOX}/deliveries/c`] = fixture('delivery');
+  all = all.map((d) => (d.id === 'c' ? { ...d, is_read: true, is_important: false } : d));
+  await click('More actions', 'Mark not important');
+  expect(shown()).toEqual(['a', 'b c']);
+});
+
+it('shows how each message starts in its row', async () => {
+  await open(`${BOX}/inbox`, '.up-section');
+  const starts = () => [...el.querySelectorAll('.up-mail')].map((r) => r.querySelector('.up-preview')?.textContent);
+  expect(starts()).toEqual(fixture('deliveries').deliveries.map((d: any) => d.snippet));
+  // An older server gives none, and a message may have no text.
+  const [a, b] = fixture('deliveries').deliveries;
+  instead[`GET ${BOX}/deliveries`] = { deliveries: [{ ...a, snippet: undefined }, { ...b, snippet: '' }] };
+  await open(`${BOX}/archive`, '.up-mail');
+  expect(starts()).toEqual([undefined, undefined]);
+});
+
+it('priority inbox shows more of the rest when asked to, and reads on for it', async () => {
+  const [, plain] = fixture('deliveries').deliveries;
+  const many = Array.from({ length: 620 }, (_, i) => ({ ...plain, id: `dlv_${i}` }));
+  instead[`GET ${BOX}/deliveries`] = (q: URLSearchParams) => {
+    if ([...q.keys()].some((k) => k.endsWith('_only'))) return {};
+    const from = Number(q.get('page_token') ?? 0);
+    const to = from + Number(q.get('page_size'));
+    return { deliveries: many.slice(from, to), next_page_token: to < many.length ? String(to) : '' };
+  };
+  await open(`${BOX}/inbox`, '.up-section');
+  const count = () => el.querySelector('.up-section .up-count')!.textContent;
+  const more = () => [...el.querySelectorAll<HTMLElement>('.up-section void-button')].find((b) => name(b) === 'Show more');
+  expect([count(), el.querySelectorAll('.up-mail').length]).toEqual(['500+', 50]);
+  // Waits for the rows alone: to compare all of so long a page is slow.
+  for (let rows = 100; rows <= 500; rows += 50) {
+    more()!.click();
+    await vi.waitFor(() => expect(el.querySelectorAll('.up-mail')).toHaveLength(rows), { timeout: 5_000 });
+  }
+  await vi.waitFor(() => expect(count()).toBe('620'), { timeout: 5_000 });
+  expect(el.querySelectorAll('.up-mail')).toHaveLength(500);
+}, 30_000);
 
 /** Commands of the browser that jsdom doesn't have, on all of the text. */
 function commands() {

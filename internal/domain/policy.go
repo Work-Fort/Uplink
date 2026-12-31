@@ -478,7 +478,8 @@ func (a Access) Rights(c Caller, m *Mailbox) Rights {
 	r.Send = r.SeeDraft && send
 	r.Approve = approve && send
 	r.Authorize = c.Kind == KindUser && a.Granted(c, PermMailboxAuthorize, m)
+	// The send right is enough for a person. An agent needs what it needs to draft.
 	// Who decides what an agent may send has to choose the sender.
-	r.Lookup = draft || send || r.Authorize && (m.Class == MailboxHuman || m.Class == MailboxAgent)
+	r.Lookup = draft || send && c.Kind != KindAgent || r.Authorize && (m.Class == MailboxHuman || m.Class == MailboxAgent)
 	return r
 }

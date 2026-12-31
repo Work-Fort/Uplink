@@ -277,6 +277,9 @@ The same binary is a client of a running Uplink:
 export UPLINK_URL=https://uplink.example.com UPLINK_TOKEN_FILE=~/.config/uplink/token
 uplink mailboxes list
 uplink mail list <mailbox-id> --folder inbox --query invoice
+uplink mail list <mailbox-id> --important
+uplink mail list <mailbox-id> --starred
+uplink mail update <mailbox-id> <delivery-id> --not-important
 uplink drafts create <mailbox-id> --from <sender-identity-id> --to kim@example.org \
   --subject Plans --body-file plans.txt
 uplink drafts update <mailbox-id> <draft-id> --html-file plans.html
