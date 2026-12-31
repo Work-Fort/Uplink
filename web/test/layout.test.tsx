@@ -104,7 +104,7 @@ it('opens new compose in right drawer while preserving inbox feed', async () => 
   await press('Compose');
   expect(at()).toBe(`${BOX}/drafts/new`);
   expect($('.up-composer h2')!.textContent).toBe('Compose');
-  expect($('.up-composer void-textarea')).not.toBeNull();
+  expect($('.up-composer .up-editor')).not.toBeNull();
   expect([title(), $('.up-pane void-list')]).toEqual(['Inbox', list]);
   expect($('.up-pane')!.hasAttribute('inert')).toBe(false);
   await press('Close');

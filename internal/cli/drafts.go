@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"mime"
 	netmail "net/mail"
@@ -24,9 +25,13 @@ func drafts(c *connection) *cobra.Command {
 }
 
 func (p *page) draft(d *uplinkv1.Draft) {
+	html := ""
+	if d.GetBodyHtml() != "" {
+		html = "yes" // --json has it
+	}
 	p.facts("ID", d.Id, "Status", word(d.Status), "Revision", fmt.Sprint(d.Revision), "Snapshot", d.SnapshotHash, "Author", actor(d.Author), "Updated", when(d.UpdatedAt),
 		"In reply to", d.InReplyToDeliveryId, "Sender", d.SenderIdentityId, "From", address(d.From), "Reply-To", addressList(d.ReplyTo), "To", addressList(d.To),
-		"Cc", addressList(d.Cc), "Bcc", addressList(d.Bcc), "Subject", d.Subject)
+		"Cc", addressList(d.Cc), "Bcc", addressList(d.Bcc), "Subject", d.Subject, "HTML", html)
 	p.text(d.BodyText)
 	p.files(d.Attachments)
 }
@@ -81,11 +86,11 @@ func getDraft(c *connection) *cobra.Command {
 
 // content are the flags of what a draft says.
 type content struct {
-	from, subject, body, bodyFile, inReplyTo string
-	to, cc, bcc, replyTo                     []string
+	from, subject, body, bodyFile, html, htmlFile, inReplyTo string
+	to, cc, bcc, replyTo                                     []string
 }
 
-var contentFlags = []string{"from", "to", "cc", "bcc", "reply-to", "subject", "body", "body-file", "in-reply-to"}
+var contentFlags = []string{"from", "to", "cc", "bcc", "reply-to", "subject", "body", "body-file", "html", "html-file", "in-reply-to"}
 
 func (t *content) addFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
@@ -97,8 +102,11 @@ func (t *content) addFlags(cmd *cobra.Command) {
 	f.StringVar(&t.subject, "subject", "", "subject")
 	f.StringVar(&t.body, "body", "", "text of the message")
 	f.StringVar(&t.bodyFile, "body-file", "", "file with the text of the message, or - for the standard input")
+	f.StringVar(&t.html, "html", "", "formatted text of the message, as HTML; without --body, Uplink makes the plain text from it")
+	f.StringVar(&t.htmlFile, "html-file", "", "file with the HTML of the message, or - for the standard input")
 	f.StringVar(&t.inReplyTo, "in-reply-to", "", "ID of the delivery that this answers")
 	cmd.MarkFlagsMutuallyExclusive("body", "body-file")
+	cmd.MarkFlagsMutuallyExclusive("html", "html-file")
 }
 
 func addresses(flag string, values []string) (out []*uplinkv1.EmailAddress, err error) {
@@ -146,6 +154,37 @@ func (t *content) onto(cmd *cobra.Command, in *uplinkv1.CreateDraftRequest) erro
 		}
 		in.BodyText = text
 	}
+	return t.format(cmd, in)
+}
+
+// format writes the HTML over in. The text and the HTML say the same, so changing only
+// one of them doesn't leave the other as it was.
+func (t *content) format(cmd *cobra.Command, in *uplinkv1.CreateDraftRequest) error {
+	set := cmd.Flags().Changed
+	text, html := set("body") || set("body-file"), t.html
+	switch {
+	case set("html-file"):
+		if t.bodyFile == "-" && t.htmlFile == "-" {
+			return errors.New("only one of --body-file and --html-file can be the standard input")
+		}
+		read, err := readInput(cmd, "html-file", t.htmlFile)
+		if err != nil {
+			return err
+		}
+		html = read
+	case set("html"):
+	case text:
+		in.BodyHtml = nil
+		return nil
+	default:
+		return nil
+	}
+	if in.BodyHtml = nil; html != "" {
+		in.BodyHtml = &html
+		if !text {
+			in.BodyText = ""
+		}
+	}
 	return nil
 }
 
@@ -190,7 +229,7 @@ func ownReplyTo(ctx context.Context, api *client.Client, d *uplinkv1.Draft) ([]*
 func updateDraft(c *connection) *cobra.Command {
 	var t content
 	var revision int64
-	cmd := &cobra.Command{Use: "update <mailbox-id> <draft-id>", Short: "Change a draft", Long: "Changes what has a flag, and leaves the rest as it is.", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "update <mailbox-id> <draft-id>", Short: "Change a draft", Long: "Changes what has a flag, and leaves the rest as it is. The text and the HTML of a message belong together: a new --body alone\ntakes the HTML away, and with a new --html alone Uplink makes the text from it.", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		if !changed(cmd, contentFlags...) {
 			return errNothing
 		}
@@ -207,7 +246,7 @@ func updateDraft(c *connection) *cobra.Command {
 		if !cmd.Flags().Changed("revision") {
 			revision = now.Revision
 		}
-		in := &uplinkv1.CreateDraftRequest{SenderIdentityId: now.SenderIdentityId, To: now.To, Cc: now.Cc, Bcc: now.Bcc, Subject: now.Subject, BodyText: now.BodyText,
+		in := &uplinkv1.CreateDraftRequest{SenderIdentityId: now.SenderIdentityId, To: now.To, Cc: now.Cc, Bcc: now.Bcc, Subject: now.Subject, BodyText: now.BodyText, BodyHtml: now.BodyHtml,
 			InReplyToDeliveryId: now.InReplyToDeliveryId}
 		if !cmd.Flags().Changed("reply-to") {
 			if in.ReplyTo, err = ownReplyTo(cmd.Context(), api, now); err != nil {
@@ -218,7 +257,7 @@ func updateDraft(c *connection) *cobra.Command {
 			return err
 		}
 		d, err := api.UpdateDraft(cmd.Context(), args[0], args[1], &uplinkv1.UpdateDraftRequest{ExpectedRevision: revision, SenderIdentityId: in.SenderIdentityId,
-			ReplyTo: in.ReplyTo, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, BodyText: in.BodyText, InReplyToDeliveryId: in.InReplyToDeliveryId})
+			ReplyTo: in.ReplyTo, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject, BodyText: in.BodyText, BodyHtml: in.BodyHtml, InReplyToDeliveryId: in.InReplyToDeliveryId})
 		if err != nil {
 			return err
 		}

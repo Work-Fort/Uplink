@@ -216,8 +216,8 @@ func newFort(t *testing.T, db string) *fort {
 	f.auth = app.NewAuthorizer(f.access, f.access, f.access)
 	pages := app.NewPager([]byte("synthetic"), f.now)
 	adapters := domain.ProviderRegistry{domain.AdapterResend: f.out}
-	f.mail = app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store}, f.auth, f.objects, adapters, pages, f.now, func() {})
-	f.send = app.NewDispatcher(store, f.auth, adapters, secrets{}, f.objects, f.now)
+	f.mail = app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store}, f.auth, f.objects, mailhtml.Reader{}, adapters, pages, f.now, func() {})
+	f.send = app.NewDispatcher(store, f.auth, adapters, secrets{}, f.objects, mailhtml.Reader{}, f.now)
 	f.in = app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store}, f.auth, f.objects, mailhtml.Reader{}, pages, f.now)
 	f.events = app.NewEvents(store, store, f.auth, pages)
 	f.storage = app.NewStorage(store, store, f.auth, pages, f.now)
@@ -558,7 +558,7 @@ func TestCrashBeforeTheAnswerIsStored(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(f *fort) {
 				f.out.window = window
-				f.send = app.NewDispatcher(&lost{SubmissionStore: f.Store}, f.auth, domain.ProviderRegistry{domain.AdapterResend: f.out}, secrets{}, f.objects, f.now)
+				f.send = app.NewDispatcher(&lost{SubmissionStore: f.Store}, f.auth, domain.ProviderRegistry{domain.AdapterResend: f.out}, secrets{}, f.objects, mailhtml.Reader{}, f.now)
 				s := f.submitted("kim@example.org")
 				if err := f.send.Once(f.Context()); err == nil {
 					f.Fatal("nothing was lost")

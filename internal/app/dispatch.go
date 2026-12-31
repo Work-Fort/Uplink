@@ -35,13 +35,14 @@ type Dispatcher struct {
 	adapters    domain.ProviderRegistry
 	secrets     domain.SecretResolver
 	objects     domain.ObjectStore
+	html        domain.HTMLReader
 	now         func() time.Time
 	wake        chan struct{}
 }
 
 // NewDispatcher returns a Dispatcher.
-func NewDispatcher(submissions domain.SubmissionStore, auth Authority, adapters domain.ProviderRegistry, secrets domain.SecretResolver, objects domain.ObjectStore, now func() time.Time) *Dispatcher {
-	return &Dispatcher{submissions, auth, adapters, secrets, orMissing(objects), now, make(chan struct{}, 1)}
+func NewDispatcher(submissions domain.SubmissionStore, auth Authority, adapters domain.ProviderRegistry, secrets domain.SecretResolver, objects domain.ObjectStore, html domain.HTMLReader, now func() time.Time) *Dispatcher {
+	return &Dispatcher{submissions, auth, adapters, secrets, orMissing(objects), html, now, make(chan struct{}, 1)}
 }
 
 // Wake makes Run look at once.
@@ -388,7 +389,7 @@ func (d *Dispatcher) call(ctx context.Context, e domain.OutboxEntry, s domain.Di
 }
 
 func contentOf(d domain.Draft) domain.MessageContent {
-	c := domain.MessageContent{From: d.From, ReplyTo: d.ResolvedReplyTo(), To: d.To, Cc: d.Cc, Subject: d.Subject, BodyText: d.BodyText}
+	c := domain.MessageContent{From: d.From, ReplyTo: d.ResolvedReplyTo(), To: d.To, Cc: d.Cc, Subject: d.Subject, BodyText: d.BodyText, BodyHTML: d.BodyHTML}
 	for _, a := range d.Attachments {
 		c.Attachments = append(c.Attachments, a.StoredObject)
 	}
@@ -403,6 +404,14 @@ func (d *Dispatcher) accept(ctx context.Context, s domain.DispatchState, result 
 	}
 	content, sub := contentOf(s.Draft), s.Submission
 	content.SentAt = result.AcceptedAt
+	if content.HasHTML = content.BodyHTML != ""; content.HasHTML { // the copy is shown as other mail is
+		_, blocks := d.html.ReadHTML(content.BodyHTML)
+		encoded, err := domain.EncodeBlocks(blocks)
+		if err != nil {
+			return err
+		}
+		content.Blocks = encoded
+	}
 	_, err := d.submissions.AcceptSubmission(ctx, sub.ID, content, domain.Delivery{MailboxID: sub.MailboxID, ThreadKey: s.ThreadKey, Direction: domain.Outbound,
 		Folder: domain.FolderSent, Read: true, Bcc: s.Draft.Bcc, SubmissionID: sub.ID}, now.Add(retryFirst), func(s domain.Submission) (domain.Submission, error) {
 		s.Accept(result, now)

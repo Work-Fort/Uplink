@@ -111,7 +111,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	if err != nil {
 		return err
 	}
-	dispatcher := app.NewDispatcher(store, auth, adapters, secrets, objects, time.Now)
+	dispatcher := app.NewDispatcher(store, auth, adapters, secrets, objects, mailhtml.Reader{}, time.Now)
 	sweeper := app.NewSweeper(store, objects, time.Now)
 	inbound := app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
 		auth, objects, mailhtml.Reader{}, pages, time.Now)
@@ -125,7 +125,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 		auth, adapters, secrets, pages, time.Now)
 	api := &httpapi.API{Health: app.NewHealth(store), Tokens: tokens, Admin: admin, Policy: policy, Stopping: ctx.Done(),
 		Mail: app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store},
-			auth, objects, adapters, pages, time.Now, dispatcher.Wake),
+			auth, objects, mailhtml.Reader{}, adapters, pages, time.Now, dispatcher.Wake),
 		Sending: app.NewSendAuthorizations(app.SendAuthorizationStores{Mailboxes: store, Authorizations: store}, auth, pages, time.Now),
 		Imports: app.NewInboxImports(app.InboxImportStores{Providers: store, Mailboxes: store, Imports: store}, auth, adapters, secrets, pages),
 		Inbound: inbound, Webhooks: webhooks,

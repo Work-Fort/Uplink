@@ -95,10 +95,10 @@ func (q querier) deliver(ctx context.Context, c domain.MessageContent, to []doma
 	for _, f := range c.Attachments {
 		texts = append(texts, f.Filename)
 	}
-	size := len(c.Subject) + len(c.BodyText) + len(c.Blocks)
-	if err := q.exec(ctx, `INSERT INTO message_contents (id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at, size_bytes, search_text, message_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, toJSON([]domain.EmailAddress{c.From}), toJSON(c.ReplyTo), toJSON(c.To), toJSON(c.Cc), c.Subject, c.BodyText,
-		c.Blocks, c.HasHTML, c.SPF, c.DKIM, c.DMARC, ms(c.SentAt), ms(c.CreatedAt), size, searchable(texts...), c.MessageID); err != nil {
+	size := len(c.Subject) + len(c.BodyText) + len(c.BodyHTML) + len(c.Blocks)
+	if err := q.exec(ctx, `INSERT INTO message_contents (id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at, size_bytes, search_text, message_id, body_html)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, toJSON([]domain.EmailAddress{c.From}), toJSON(c.ReplyTo), toJSON(c.To), toJSON(c.Cc), c.Subject, c.BodyText,
+		c.Blocks, c.HasHTML, c.SPF, c.DKIM, c.DMARC, ms(c.SentAt), ms(c.CreatedAt), size, searchable(texts...), c.MessageID, c.BodyHTML); err != nil {
 		return nil, err
 	}
 	for _, f := range c.Attachments {
@@ -215,8 +215,8 @@ func (s *Store) Delivery(ctx context.Context, mailboxID, id string) (d domain.De
 	}
 	var from, replyTo, to, cc string
 	var sent, created int64
-	if err := q.row(ctx, `SELECT id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at, message_id
-		FROM message_contents WHERE id = ?`, d.ContentID).Scan(&c.ID, &from, &replyTo, &to, &cc, &c.Subject, &c.BodyText, &c.Blocks, &c.HasHTML, &c.SPF, &c.DKIM, &c.DMARC, &sent, &created, &c.MessageID); err != nil {
+	if err := q.row(ctx, `SELECT id, from_address, reply_to, to_addresses, cc_addresses, subject, body_text, body_blocks, has_html, spf, dkim, dmarc, sent_at, created_at, message_id, body_html
+		FROM message_contents WHERE id = ?`, d.ContentID).Scan(&c.ID, &from, &replyTo, &to, &cc, &c.Subject, &c.BodyText, &c.Blocks, &c.HasHTML, &c.SPF, &c.DKIM, &c.DMARC, &sent, &created, &c.MessageID, &c.BodyHTML); err != nil {
 		return d, c, notFound(err)
 	}
 	c.SentAt, c.CreatedAt = at(sent), at(created)
@@ -265,14 +265,14 @@ func (q querier) drafts(ctx context.Context, where string, args ...any) ([]domai
 	out, err := all(ctx, q, func(scan scan) (d domain.Draft, err error) {
 		var replyTo, to, cc, bcc string
 		var created, updated int64
-		if err := scan(&d.ID, &d.MailboxID, &d.Author.Kind, &d.Author.ID, &d.Author.Issuer, &d.SenderIdentityID, &replyTo, &to, &cc, &bcc, &d.Subject, &d.BodyText,
+		if err := scan(&d.ID, &d.MailboxID, &d.Author.Kind, &d.Author.ID, &d.Author.Issuer, &d.SenderIdentityID, &replyTo, &to, &cc, &bcc, &d.Subject, &d.BodyText, &d.BodyHTML,
 			&d.InReplyTo, &d.Status, &d.Revision, &created, &updated, &d.From.Address, &d.From.DisplayName, &d.SenderReplyTo); err != nil {
 			return d, err
 		}
 		d.CreatedAt, d.UpdatedAt = at(created), at(updated)
 		err = addressLists(map[*[]domain.EmailAddress]string{&d.ReplyTo: replyTo, &d.To: to, &d.Cc: cc, &d.Bcc: bcc})
 		return d, err
-	}, `SELECT d.id, d.mailbox_id, d.author_kind, d.author_id, d.author_issuer, d.sender_identity_id, d.reply_to, d.to_addresses, d.cc_addresses, d.bcc_addresses, d.subject, d.body_text,
+	}, `SELECT d.id, d.mailbox_id, d.author_kind, d.author_id, d.author_issuer, d.sender_identity_id, d.reply_to, d.to_addresses, d.cc_addresses, d.bcc_addresses, d.subject, d.body_text, d.body_html,
 		d.in_reply_to, d.status, d.revision, d.created_at, d.updated_at,
 		CASE WHEN d.status = 'SUBMITTED' THEN d.frozen_address ELSE COALESCE(s.address, '') END,
 		CASE WHEN d.status = 'SUBMITTED' THEN d.frozen_name ELSE COALESCE(s.display_name, '') END,
@@ -299,8 +299,8 @@ func (q querier) draft(ctx context.Context, id string) (domain.Draft, error) {
 
 // writeDraft writes what can change, and the event for it.
 func (q querier) writeDraft(ctx context.Context, d domain.Draft) error {
-	if err := q.exec(ctx, `UPDATE drafts SET sender_identity_id = ?, reply_to = ?, to_addresses = ?, cc_addresses = ?, bcc_addresses = ?, subject = ?, body_text = ?, in_reply_to = ?, status = ?, revision = ?, updated_at = ? WHERE id = ?`,
-		d.SenderIdentityID, toJSON(d.ReplyTo), toJSON(d.To), toJSON(d.Cc), toJSON(d.Bcc), d.Subject, d.BodyText, d.InReplyTo, d.Status, d.Revision, ms(now()), d.ID); err != nil {
+	if err := q.exec(ctx, `UPDATE drafts SET sender_identity_id = ?, reply_to = ?, to_addresses = ?, cc_addresses = ?, bcc_addresses = ?, subject = ?, body_text = ?, body_html = ?, in_reply_to = ?, status = ?, revision = ?, updated_at = ? WHERE id = ?`,
+		d.SenderIdentityID, toJSON(d.ReplyTo), toJSON(d.To), toJSON(d.Cc), toJSON(d.Bcc), d.Subject, d.BodyText, d.BodyHTML, d.InReplyTo, d.Status, d.Revision, ms(now()), d.ID); err != nil {
 		return err
 	}
 	return q.event(ctx, d.MailboxID, domain.EventDraftUpdated, d.ID, d.Revision)
@@ -347,9 +347,9 @@ func (s *Store) CreateDraft(ctx context.Context, d domain.Draft) (out domain.Dra
 		if err := q.checkDraft(ctx, d); err != nil {
 			return err
 		}
-		if err := q.exec(ctx, `INSERT INTO drafts (id, mailbox_id, author_kind, author_id, author_issuer, sender_identity_id, reply_to, to_addresses, cc_addresses, bcc_addresses, subject, body_text, in_reply_to, status, revision, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, id, d.MailboxID, d.Author.Kind, d.Author.ID, d.Author.Issuer, d.SenderIdentityID, toJSON(d.ReplyTo), toJSON(d.To),
-			toJSON(d.Cc), toJSON(d.Bcc), d.Subject, d.BodyText, d.InReplyTo, domain.DraftEditing, created, created); err != nil {
+		if err := q.exec(ctx, `INSERT INTO drafts (id, mailbox_id, author_kind, author_id, author_issuer, sender_identity_id, reply_to, to_addresses, cc_addresses, bcc_addresses, subject, body_text, body_html, in_reply_to, status, revision, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, id, d.MailboxID, d.Author.Kind, d.Author.ID, d.Author.Issuer, d.SenderIdentityID, toJSON(d.ReplyTo), toJSON(d.To),
+			toJSON(d.Cc), toJSON(d.Bcc), d.Subject, d.BodyText, d.BodyHTML, d.InReplyTo, domain.DraftEditing, created, created); err != nil {
 			return err
 		}
 		if err := q.event(ctx, d.MailboxID, domain.EventDraftCreated, id, 1); err != nil {

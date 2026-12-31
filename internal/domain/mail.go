@@ -23,6 +23,7 @@ type MessageContent struct {
 	Cc       []EmailAddress
 	Subject  string
 	BodyText string
+	BodyHTML string // sanitized, and only of what is sent; HTML that came in is never kept
 	Blocks   []byte // the formatted body, encoded by its writer; nil without one
 	HasHTML  bool
 	SPF      string
@@ -194,6 +195,7 @@ type Draft struct {
 	Bcc           []EmailAddress
 	Subject       string
 	BodyText      string
+	BodyHTML      string // sanitized, or "" for plain text only
 	InReplyTo     string // a delivery of the mailbox
 	Attachments   []Attachment
 	Status        DraftStatus

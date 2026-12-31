@@ -43,6 +43,7 @@ type Mail struct {
 	stores  MailStores
 	auth    Authority
 	objects domain.ObjectStore
+	html    domain.HTMLSanitizer
 	pages   *Pager
 	// canSend says whether this build can send through an adapter.
 	canSend func(domain.AdapterKind) bool
@@ -52,8 +53,8 @@ type Mail struct {
 }
 
 // NewMail returns a Mail. Without an object store there are no attachments.
-func NewMail(stores MailStores, auth Authority, objects domain.ObjectStore, adapters domain.ProviderRegistry, pages *Pager, now func() time.Time, queued func()) *Mail {
-	return &Mail{stores, auth, orMissing(objects), pages, func(k domain.AdapterKind) bool {
+func NewMail(stores MailStores, auth Authority, objects domain.ObjectStore, html domain.HTMLSanitizer, adapters domain.ProviderRegistry, pages *Pager, now func() time.Time, queued func()) *Mail {
+	return &Mail{stores, auth, orMissing(objects), html, pages, func(k domain.AdapterKind) bool {
 		_, ok := adapters[k].(domain.Submitter)
 		return ok
 	}, now, queued}
@@ -198,6 +199,14 @@ func (m *Mail) Draft(ctx context.Context, by domain.Caller, mailboxID, id string
 	return d, err
 }
 
+// checked makes a content that can be stored.
+func (m *Mail) checked(c *domain.DraftContent) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	return c.Format(m.html)
+}
+
 // CreateDraft adds a draft, whose author is the caller for good.
 func (m *Mail) CreateDraft(ctx context.Context, by domain.Caller, mailboxID string, c domain.DraftContent) (domain.Draft, error) {
 	r, err := m.rights(ctx, by, mailboxID)
@@ -205,7 +214,7 @@ func (m *Mail) CreateDraft(ctx context.Context, by domain.Caller, mailboxID stri
 		err = domain.ErrPermissionDenied
 	}
 	if err == nil {
-		err = c.Validate()
+		err = m.checked(&c)
 	}
 	if err != nil {
 		return domain.Draft{}, err
@@ -218,7 +227,7 @@ func (m *Mail) UpdateDraft(ctx context.Context, by domain.Caller, mailboxID, id 
 	if d, err := m.changeable(ctx, by, mailboxID, id); err != nil {
 		return d, err
 	}
-	if err := c.Validate(); err != nil {
+	if err := m.checked(&c); err != nil {
 		return domain.Draft{}, err
 	}
 	return m.stores.Drafts.UpdateDraft(ctx, mailboxID, id, func(d domain.Draft) (domain.Draft, error) { return d.Rewritten(expected, c) })

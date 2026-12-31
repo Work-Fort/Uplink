@@ -3,10 +3,9 @@
 // revision and snapshot that the person was shown.
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js';
 import { DraftStatus, MailboxEventKind as Kind, MailDirection, type Delivery, type Draft, type SenderIdentity } from '@workfort/proto';
-import { PlainText } from './body';
 import { APIError, createKeys } from './client';
 import { COPY, DRAFT, named, NONE } from './copy';
-import { on } from './events';
+import { DraftBody, Editor, type Written } from './editor';
 import { Files } from './files';
 import { inLine, readAddresses, showAddress, showAddresses, showName } from './format';
 import { Icon } from './icons';
@@ -110,7 +109,7 @@ function Snapshot(props: { draft: Draft }) {
           [COPY.subject, inLine(props.draft.subject)],
         ]}
       />
-      <PlainText text={props.draft.bodyText} />
+      <DraftBody text={props.draft.bodyText} html={props.draft.bodyHtml ?? ''} />
       <Files files={props.draft.attachments} link={(id) => desk.client.draftLink(props.draft, id)} />
     </>
   );
@@ -234,11 +233,11 @@ interface Form {
   bcc: string;
   replyTo: string;
   subject: string;
-  message: string;
+  message: Written;
   inReplyTo: string;
 }
 
-const BLANK: Form = { from: '', to: '', cc: '', bcc: '', replyTo: '', subject: '', message: '', inReplyTo: '' };
+const BLANK: Form = { from: '', to: '', cc: '', bcc: '', replyTo: '', subject: '', message: { text: '', html: '' }, inReplyTo: '' };
 
 function answerTo(d: Delivery, from: string): Form {
   const to = d.direction === MailDirection.OUTBOUND ? d.to : d.replyTo.length > 0 ? d.replyTo : d.from ? [d.from] : [];
@@ -248,7 +247,7 @@ function answerTo(d: Delivery, from: string): Form {
     from,
     to: showAddresses(to),
     subject: /^re:/i.test(d.subject) ? d.subject : `Re: ${d.subject}`,
-    message: `\n\n${quoted.join('\n')}\n`,
+    message: { text: `\n\n${quoted.join('\n')}\n`, html: '' },
     inReplyTo: d.id,
   };
 }
@@ -300,6 +299,8 @@ function Composer(props: { mailbox: string; id: string; reply: string; senders: 
   const desk = useDesk();
   const [draft, setDraft] = createSignal<Draft | undefined>(undefined, { ownedWrite: true });
   const [form, setForm] = createSignal<Form>(BLANK, { ownedWrite: true });
+  /** What the editor starts with. It has what is written since. */
+  const [start, setStart] = createSignal<Written>(BLANK.message, { ownedWrite: true });
   const [ready, setReady] = createSignal(false, { ownedWrite: true });
   const [deleting, setDeleting] = createSignal(false, { ownedWrite: true });
   /** Whether the fields that most mail doesn't need are shown from the start. */
@@ -326,7 +327,7 @@ function Composer(props: { mailbox: string; id: string; reply: string; senders: 
     return inherited ? '' : showAddresses(d.replyTo);
   };
   const write = (next: Form) => setForm((written = next));
-  const set = (field: keyof Form) => (value: string) => write({ ...written, [field]: value });
+  const set = (field: Exclude<keyof Form, 'message'>) => (value: string) => write({ ...written, [field]: value });
   const keep = (d: Draft) => setDraft((current = d));
 
   const load = () =>
@@ -345,7 +346,7 @@ function Composer(props: { mailbox: string; id: string; reply: string; senders: 
           bcc: showAddresses(d.bcc),
           replyTo: own(d),
           subject: d.subject,
-          message: d.bodyText,
+          message: { text: d.bodyText, html: d.bodyHtml ?? '' },
           inReplyTo: d.inReplyToDeliveryId,
         });
         saved = JSON.stringify(written);
@@ -356,6 +357,7 @@ function Composer(props: { mailbox: string; id: string; reply: string; senders: 
       } else {
         write({ ...BLANK, from: first });
       }
+      setStart(written.message);
       setRare([written.cc, written.bcc, written.replyTo].some(Boolean));
       setReady(true);
     });
@@ -388,7 +390,8 @@ function Composer(props: { mailbox: string; id: string; reply: string; senders: 
       cc: readAddresses(f.cc),
       bcc: readAddresses(f.bcc),
       subject: f.subject,
-      bodyText: f.message,
+      bodyText: f.message.text,
+      bodyHtml: f.message.html || undefined,
       inReplyToDeliveryId: f.inReplyTo,
     };
     const isNew = !current;
@@ -444,10 +447,9 @@ function Composer(props: { mailbox: string; id: string; reply: string; senders: 
       if (gone) return;
       if (props.reply) {
         if (props.inline) writing?.scrollIntoView?.({ block: 'start' });
-        const text = writing?.querySelector('textarea');
-        text?.setSelectionRange(0, 0);
+        const text = writing?.querySelector<HTMLElement>('[contenteditable]');
         text?.focus({ preventScroll: true });
-        if (text) text.scrollTop = 0;
+        if (text) document.getSelection()?.collapse(text.firstChild ?? text, 0);
       } else writing?.querySelector<HTMLElement>('void-input input')?.focus({ preventScroll: true });
     });
   });
@@ -491,9 +493,7 @@ function Composer(props: { mailbox: string; id: string; reply: string; senders: 
             </void-collapsible-content>
           </void-collapsible>
           <Text label={COPY.subject} value={form().subject} onInput={set('subject')} />
-          <void-field label={COPY.message} class="up-text">
-            <void-textarea autosize rows={props.inline ? 6 : 10} prop:value={form().message} ref={on<{ value: string }>('void-input', (d) => set('message')(d.value))} />
-          </void-field>
+          <Editor label={COPY.message} start={start()} onInput={(message) => write({ ...written, message })} />
           <Files
             files={draft()?.attachments ?? []}
             link={(id) => desk.client.draftLink(current!, id)}

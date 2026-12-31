@@ -56,8 +56,13 @@ func TestDraftFiles(t *testing.T) {
 			d.Errorf("%v", author)
 		}
 		d.as("nobody", "404 not_found", "GET", path, nil)
-		d.as("writer", "400 invalid_request", "POST", box+"/drafts", obj{"sender_identity_id": sender, "body_html": "<b>x</b>"})
-		d.as("writer", "400 invalid_request", "PUT", path, obj{"expected_revision": "1", "sender_identity_id": sender, "body_html": "<b>x</b>"})
+		rich := d.as("writer", "201", "POST", box+"/drafts", obj{"sender_identity_id": sender, "body_html": "<b onclick=x()>x</b>"})
+		if rich["body_html"] != "<b>x</b>" || rich["body_text"] != "x" {
+			d.Errorf("%v", rich)
+		}
+		if _, there := draft["body_html"]; there {
+			d.Error("a plain draft has HTML")
+		}
 
 		const data = "synthetic file"
 		sum := sha256.Sum256([]byte(data))

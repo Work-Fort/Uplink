@@ -19,6 +19,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/cfworker"
 	"github.com/Work-Fort/Uplink/internal/infra/cfworkertest"
+	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 	"github.com/Work-Fort/Uplink/internal/infra/ses"
 	"github.com/Work-Fort/Uplink/internal/infra/sestest"
 )
@@ -55,9 +56,9 @@ func eachSplit(t *testing.T, test func(f *split)) {
 			domain.AdapterCloudflare: cfworker.New(cfworker.Config{LookupMX: func(context.Context, string) ([]*net.MX, error) {
 				return []*net.MX{{Host: "route1.mx.cloudflare.net.", Pref: 1}}, nil
 			}})}
-		f.mail = app.NewMail(app.MailStores{Mailboxes: f.Store, Deliveries: f.Store, Drafts: f.Store, Submissions: f.Store, Garbage: f.Store}, f.auth, f.objects, adapters,
+		f.mail = app.NewMail(app.MailStores{Mailboxes: f.Store, Deliveries: f.Store, Drafts: f.Store, Submissions: f.Store, Garbage: f.Store}, f.auth, f.objects, mailhtml.Reader{}, adapters,
 			app.NewPager([]byte("synthetic"), f.now), f.now, func() {})
-		f.send = app.NewDispatcher(f.Store, f.auth, adapters, named{}, f.objects, f.now)
+		f.send = app.NewDispatcher(f.Store, f.auth, adapters, named{}, f.objects, mailhtml.Reader{}, f.now)
 		f.hooks = app.NewWebhooks(f.Store, f.Store, f.Store, adapters, named{}, f.in, f.send, f.now)
 		f.admin = app.NewAdmin(app.AdminStores{Providers: f.Store, Domains: f.Store, Senders: f.Store, Suppressions: f.Store, Mailboxes: f.Store, Quotas: f.Store},
 			f.auth, adapters, named{}, app.NewPager([]byte("synthetic"), f.now), f.now)

@@ -55,9 +55,9 @@ func eachOwn(t *testing.T, test func(f *own)) {
 		f.ok(err)
 		o.bind(f.domain.ID, f.conn.ID)
 		o.pull = app.NewPuller(f.Store, o.adapters, o.secret, f.in, f.now)
-		f.mail = app.NewMail(app.MailStores{Mailboxes: f.Store, Deliveries: f.Store, Drafts: f.Store, Submissions: f.Store, Garbage: f.Store}, f.auth, f.objects,
+		f.mail = app.NewMail(app.MailStores{Mailboxes: f.Store, Deliveries: f.Store, Drafts: f.Store, Submissions: f.Store, Garbage: f.Store}, f.auth, f.objects, mailhtml.Reader{},
 			o.adapters, app.NewPager([]byte("synthetic"), f.now), f.now, func() {})
-		f.send = app.NewDispatcher(f.Store, f.auth, o.adapters, o.secret, f.objects, f.now)
+		f.send = app.NewDispatcher(f.Store, f.auth, o.adapters, o.secret, f.objects, mailhtml.Reader{}, f.now)
 		test(o)
 	})
 }

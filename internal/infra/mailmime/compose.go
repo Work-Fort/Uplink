@@ -114,22 +114,20 @@ func Compose(ctx context.Context, m domain.OutgoingMessage, with Outgoing) ([]by
 	}
 	header("MIME-Version", "1.0")
 
-	text := textproto.MIMEHeader{"Content-Type": {"text/plain; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}}
 	if len(c.Attachments) == 0 {
-		for name, v := range text {
-			header(name, v...)
-		}
-		out.WriteString("\r\n")
-		err := writeText(&out, c.BodyText)
+		err := writeBody(c, func(is textproto.MIMEHeader) (io.Writer, error) {
+			for _, name := range []string{"Content-Type", "Content-Transfer-Encoding"} {
+				header(name, is[name]...)
+			}
+			out.WriteString("\r\n")
+			return &out, nil
+		})
 		return out.Bytes(), err
 	}
 	w := multipart.NewWriter(&out)
 	header("Content-Type", "multipart/mixed; boundary="+w.Boundary())
 	out.WriteString("\r\n")
-	p, err := w.CreatePart(text)
-	if err == nil {
-		err = writeText(p, c.BodyText)
-	}
+	err := writeBody(c, w.CreatePart)
 	for _, o := range c.Attachments {
 		if err != nil {
 			return nil, err
@@ -138,6 +136,33 @@ func Compose(ctx context.Context, m domain.OutgoingMessage, with Outgoing) ([]by
 	}
 	err = errors.Join(err, w.Close())
 	return out.Bytes(), err
+}
+
+// writeBody writes the text and, if there is any, the HTML as another form of it.
+// start begins a part, or the message itself.
+func writeBody(c domain.MessageContent, start func(textproto.MIMEHeader) (io.Writer, error)) error {
+	if c.BodyHTML == "" {
+		return writePart(start, "text/plain", c.BodyText)
+	}
+	var both bytes.Buffer
+	w := multipart.NewWriter(&both)
+	// The last form is the one to prefer.
+	if err := errors.Join(writePart(w.CreatePart, "text/plain", c.BodyText), writePart(w.CreatePart, "text/html", c.BodyHTML), w.Close()); err != nil {
+		return err
+	}
+	to, err := start(textproto.MIMEHeader{"Content-Type": {"multipart/alternative; boundary=" + w.Boundary()}})
+	if err == nil {
+		_, err = both.WriteTo(to)
+	}
+	return err
+}
+
+func writePart(start func(textproto.MIMEHeader) (io.Writer, error), kind, text string) error {
+	to, err := start(textproto.MIMEHeader{"Content-Type": {kind + "; charset=utf-8"}, "Content-Transfer-Encoding": {"quoted-printable"}})
+	if err != nil {
+		return err
+	}
+	return writeText(to, text)
 }
 
 func writeText(to io.Writer, text string) error {

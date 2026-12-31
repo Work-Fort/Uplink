@@ -70,6 +70,12 @@ const dialog = () => el.querySelector('void-dialog')!;
 const submit = () => send(dialog().querySelector('form')!, 'submit');
 const field = (label: string) => el.querySelector(`void-field[label="${label}"]`)!.querySelector('void-input, void-textarea, select')!;
 const type = (label: string, value: string) => send(field(label), 'void-input', { value });
+/** Writes the message, a block for each line as a browser does. */
+const write = (value: string) => {
+  const area = el.querySelector('.up-editor')!;
+  area.replaceChildren(...value.split('\n').map((line) => Object.assign(document.createElement('div'), { textContent: line })));
+  return send(area, 'input');
+};
 const problem = (status: number, code: string, detail = code) => [status, { status, code, detail }];
 const event = (kind: string, resource: string, revision = '9', id = `evt_${kind}_${revision}`) => ({
   event_id: id,
@@ -479,7 +485,7 @@ describe('a draft', () => {
     await press('Compose');
     await type('To', '"Example, Ann" <ann@example.org>; bo@example.net');
     await type('Subject', 'Hi');
-    await type('Message', 'One\nTwo');
+    await write('One\nTwo');
     await press('Save draft');
     expect(sent('POST', `${BOX}/drafts`)[0]!.body).toEqual({
       sender_identity_id: 'snd_support',

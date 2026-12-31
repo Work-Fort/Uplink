@@ -58,6 +58,8 @@ describe('the copy', () => {
         ...['View', 'Release to mailbox', 'Release quarantined message', 'Message released.'],
         // #workfort-design#416
         'Optional Uplink send cap. Leave blank for no Uplink limit.',
+        // #workfort-design#82
+        ...['Bold', 'Italic', 'Underline', 'Bulleted list', 'Numbered list', 'Insert link', 'Link address', 'Clear formatting', 'Formatting'],
         // Rows of at most four controls
         ...['More actions', 'More views', 'More settings', 'All statuses', 'Back', 'Unread', 'Starred'],
       ].sort(),

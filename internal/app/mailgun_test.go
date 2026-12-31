@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/mailgun"
 	"github.com/Work-Fort/Uplink/internal/infra/mailguntest"
+	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 )
 
 // mgKey signs the webhooks of the whole account, whatever the connection.
@@ -42,9 +43,9 @@ func eachGunned(t *testing.T, test func(f *gunned)) {
 	each(t, func(plain *fort) {
 		f := &gunned{fort: plain, api: mailguntest.New()}
 		adapters := domain.ProviderRegistry{domain.AdapterMailgun: mailgun.New(mailgun.Config{Transport: f.api, Now: f.now})}
-		f.mail = app.NewMail(app.MailStores{Mailboxes: f.Store, Deliveries: f.Store, Drafts: f.Store, Submissions: f.Store, Garbage: f.Store}, f.auth, f.objects, adapters,
+		f.mail = app.NewMail(app.MailStores{Mailboxes: f.Store, Deliveries: f.Store, Drafts: f.Store, Submissions: f.Store, Garbage: f.Store}, f.auth, f.objects, mailhtml.Reader{}, adapters,
 			app.NewPager([]byte("synthetic"), f.now), f.now, func() {})
-		f.send = app.NewDispatcher(f.Store, f.auth, adapters, mgSecrets{}, f.objects, f.now)
+		f.send = app.NewDispatcher(f.Store, f.auth, adapters, mgSecrets{}, f.objects, mailhtml.Reader{}, f.now)
 		f.hooks = app.NewWebhooks(f.Store, f.Store, f.Store, adapters, mgSecrets{}, f.in, f.send, f.now)
 		connect := func(ref string) domain.ProviderConnection {
 			c, err := f.CreateConnection(f.Context(), domain.ProviderConnection{Name: ref, Adapter: domain.AdapterMailgun, CredentialRef: ref, Enabled: true})

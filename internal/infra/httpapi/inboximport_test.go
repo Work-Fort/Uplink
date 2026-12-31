@@ -104,11 +104,6 @@ func loadImports(t *testing.T) (v importVectors) {
 	return v
 }
 
-// previewless are the requests of the vectors that lack what only a preview says. Uplink
-// takes them: a preview is there to look at, and nobody has to.
-var previewless = []string{"set-connection-revision-missing", "set-connection-revision-zero", "set-mailbox-revision-missing", "set-mailbox-revision-zero",
-	"set-fingerprint-missing", "set-digest-missing", "set-confirm-missing", "set-confirm-false", "set-acknowledges-missing", "set-acknowledges-false"}
-
 func TestImportRequests(t *testing.T) {
 	v := loadImports(t)
 	for _, c := range v.RefusedBodies {
@@ -133,15 +128,11 @@ func TestImportRequests(t *testing.T) {
 				}
 			}
 		}
-		want := c.Error
-		if slices.Contains(previewless, c.ID) {
-			want = ""
-		}
-		if code(err) != want {
-			t.Errorf("%s: %v, want %q", c.ID, err, want)
+		if code(err) != c.Error {
+			t.Errorf("%s: %v, want %q", c.ID, err, c.Error)
 		}
 	}
-	if len(v.RefusedBodies) < 13 || len(v.Requests) < 36 {
+	if len(v.RefusedBodies) < 13 || len(v.Requests) < 33 {
 		t.Error("vectors are missing")
 	}
 }
@@ -162,9 +153,6 @@ func TestEffectiveReaders(t *testing.T) {
 		var got []string
 		for _, r := range access.Readers(&m) {
 			got = append(got, r.Principal)
-		}
-		if slices.Contains(ownerGrants["effective_readers"], c.ID) { // the consent has to name the agent, too
-			c.Readers = slices.Sorted(slices.Values(append(c.Readers, "agent:agt_dev")))
 		}
 		if !slices.Equal(got, c.Readers) {
 			t.Errorf("%s:\n got %v\nwant %v", c.ID, got, c.Readers)
@@ -448,9 +436,6 @@ func TestImportRuns(t *testing.T) {
 		t.Error("runs are missing")
 	}
 	for _, c := range v.Runs.Cases {
-		if slices.Contains(ownerGrants["runs"], c.ID) { // its agent has a rule for the mailbox, and is the first of the readers
-			c.Steps[0].Readers = json.RawMessage(`["agent:agt_dev", "team:support"]`)
-		}
 		t.Run(c.ID, func(t *testing.T) {
 			t.Parallel()
 			dbtest.Each(t, func(t *testing.T, db string) {

@@ -29,6 +29,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/app"
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/dbtest"
+	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 	"github.com/Work-Fort/Uplink/internal/infra/sqlstore"
 )
 
@@ -173,7 +174,8 @@ func (a *sceneAuthority) AgentActive(id string) bool {
 }
 
 func (a *sceneAuthority) Rights(ctx context.Context, by domain.Caller, m *domain.Mailbox) (domain.Rights, bool, error) {
-	if by.Kind == domain.KindAgent && (a.stale || m.Class != domain.MailboxAgent || m.AssignedAgentID != by.ID) {
+	// What an agent may do in a person's mailbox, its owner has granted it by name.
+	if by.Kind == domain.KindAgent && (a.stale || m.Class != domain.MailboxHuman && (m.Class != domain.MailboxAgent || m.AssignedAgentID != by.ID)) {
 		return domain.Rights{}, a.stale, nil
 	}
 	return a.fixedAuthority.Rights(ctx, by, m)
@@ -350,9 +352,9 @@ func newScene(t *testing.T, db string, v mailVectors, auth app.AgentAuthority, b
 	}
 	adapters := domain.ProviderRegistry{domain.AdapterResend: s.out}
 	now, pages := func() time.Time { return s.now }, app.NewPager([]byte("synthetic"), time.Now)
-	s.mail = app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store}, auth, s.objects, adapters,
+	s.mail = app.NewMail(app.MailStores{Mailboxes: store, Deliveries: store, Drafts: store, Submissions: store, Garbage: store}, auth, s.objects, mailhtml.Reader{}, adapters,
 		pages, now, func() {})
-	s.sender = app.NewDispatcher(store, auth, adapters, anySecret{}, s.objects, now)
+	s.sender = app.NewDispatcher(store, auth, adapters, anySecret{}, s.objects, mailhtml.Reader{}, now)
 	s.sending = app.NewSendAuthorizations(app.SendAuthorizationStores{Mailboxes: store, Authorizations: store}, auth, pages, now)
 	return s
 }

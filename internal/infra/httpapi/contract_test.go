@@ -324,17 +324,6 @@ func (v vectors) mailboxes(t *testing.T) fakeMailboxes {
 	return out
 }
 
-// ownerGrants are the cases of the vectors that Uplink answers otherwise: they are from
-// before the owner of a person's mailbox could open it to an agent. A rule that names
-// the agent and that one mailbox does so now. The vectors stay as Work-Fort/Proto has
-// them; when it follows, the entries here go.
-var ownerGrants = map[string][]string{
-	"authorization":     {"agent-human-mailbox", "agent-sensitive"},
-	"sender_lookups":    {"agent-other-mailbox", "authorizer-human-mailbox"},
-	"effective_readers": {"human", "everyone", "sensitive", "sensitive-ordinary"},
-	"runs":              {"denied"},
-}
-
 func TestAuthorization(t *testing.T) {
 	v := load(t)
 	mailboxes := v.mailboxes(t)
@@ -362,7 +351,7 @@ func TestAuthorization(t *testing.T) {
 		default:
 			t.Fatalf("%s: op %s", c.ID, c.Op)
 		}
-		if got != (c.Allowed || slices.Contains(ownerGrants["authorization"], c.ID)) {
+		if got != c.Allowed {
 			t.Errorf("%s: %v", c.ID, got)
 		}
 	}
@@ -499,14 +488,7 @@ func TestSenderLookups(t *testing.T) {
 		check(t, json.Unmarshal(s.real(raw), &v))
 		pages := app.NewPager([]byte("synthetic"), time.Now)
 		tokens := map[string]string{}
-		var ofTeam []string // the usable ones of the mailbox that both of ownerGrants ask about
 		for _, c := range v.Authorization.SenderLookups {
-			if c.ID == "writer" {
-				ofTeam = c.IDs
-			}
-			if slices.Contains(ownerGrants["sender_lookups"], c.ID) {
-				c.IDs, c.Error = ofTeam, ""
-			}
 			by := c.Caller.caller()
 			access := fakeAccess{Access: without(v.access(t, c.DirectoryStale, false), by, c.Revoked)}
 			admin := app.NewAdmin(app.AdminStores{Senders: s.Store, Mailboxes: s.Store}, app.NewAuthorizer(fakePolicies{}, access, access), nil, nil, pages, time.Now)
