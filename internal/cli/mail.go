@@ -37,7 +37,7 @@ func (p *page) delivery(d *uplinkv1.Delivery) {
 func listMail(c *connection) *cobra.Command {
 	var p paging
 	var folder, search string
-	var important bool
+	var important, starred bool
 	cmd := &cobra.Command{Use: "list <mailbox-id>", Short: "List or search mail", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		in, err := parse[uplinkv1.DeliveryFolder]("folder", folder)
 		if err != nil {
@@ -50,6 +50,9 @@ func listMail(c *connection) *cobra.Command {
 		want := &uplinkv1.ListDeliveriesRequest{Folder: in, Q: search, PageSize: p.size, PageToken: p.token}
 		if important {
 			want.ImportantOnly = &important
+		}
+		if starred {
+			want.StarredOnly = &starred
 		}
 		found, err := api.Deliveries(cmd.Context(), args[0], want)
 		if err != nil {
@@ -86,6 +89,7 @@ func listMail(c *connection) *cobra.Command {
 	cmd.Flags().StringVar(&folder, "folder", "", "only this folder: "+choices(uplinkv1.DeliveryFolder(0))+" (default all but trash)")
 	cmd.Flags().StringVar(&search, "query", "", "only mail with these words")
 	cmd.Flags().BoolVar(&important, "important", false, "only important mail")
+	cmd.Flags().BoolVar(&starred, "starred", false, "only mail with a star")
 	p.addFlags(cmd)
 	return cmd
 }

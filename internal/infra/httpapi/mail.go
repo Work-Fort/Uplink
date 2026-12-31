@@ -334,7 +334,7 @@ func toLink(l app.Link) *uplinkv1.AttachmentDownloadLink {
 func toSummary(d domain.DeliverySummary) *uplinkv1.DeliverySummary {
 	return &uplinkv1.DeliverySummary{Id: d.ID, MailboxId: d.MailboxID, ThreadKey: d.ThreadKey, Direction: direction(d.Direction), Folder: folder(d.Folder),
 		IsRead: proto.Bool(d.Read), IsStarred: proto.Bool(d.Starred), IsImportant: proto.Bool(d.Important), Labels: d.Labels, ReceivedAt: stamp(d.ReceivedAt), SentAt: stamp(d.SentAt), Revision: d.Revision,
-		From: toAddress(d.From), To: toAddresses(d.To), Subject: d.Subject, InboundProvenance: provenance(d.Delivery), AttachmentCount: int32(d.AttachmentCount)} //nolint:gosec // a few files
+		From: toAddress(d.From), To: toAddresses(d.To), Subject: d.Subject, Snippet: proto.String(d.Snippet), InboundProvenance: provenance(d.Delivery), AttachmentCount: int32(d.AttachmentCount)} //nolint:gosec // a few files
 }
 
 func direction(d domain.Direction) uplinkv1.MailDirection {

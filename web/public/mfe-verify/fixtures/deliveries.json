@@ -24,7 +24,8 @@
       ],
       "subject": "Question about my order",
       "attachment_count": 1,
-      "inbound_provenance": "INBOUND_DELIVERY_PROVENANCE_ENVELOPE_VERIFIED"
+      "inbound_provenance": "INBOUND_DELIVERY_PROVENANCE_ENVELOPE_VERIFIED",
+      "snippet": "Hello, where is my order? See https://shop.example.com/orders/17. Ann"
     },
     {
       "id": "dlv_thanks",
@@ -48,7 +49,8 @@
         }
       ],
       "subject": "Thank you",
-      "inbound_provenance": "INBOUND_DELIVERY_PROVENANCE_INBOX_IMPORT"
+      "inbound_provenance": "INBOUND_DELIVERY_PROVENANCE_INBOX_IMPORT",
+      "snippet": "The parcel came this morning and everything is in it. Thank you for the quick help, I will gladly order from you again."
     }
   ]
 }

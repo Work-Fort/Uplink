@@ -172,9 +172,10 @@ func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domai
 	return all(ctx, s.reader(), func(scan scan) (d domain.DeliverySummary, err error) {
 		var labels, from, to string
 		var received, sent int64
-		if err := scan(&d.ID, &d.MailboxID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &d.Important, &labels, &received, &d.Revision, &from, &to, &d.Subject, &sent, &d.Provenance, &d.AttachmentCount); err != nil {
+		if err := scan(&d.ID, &d.MailboxID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &d.Important, &labels, &received, &d.Revision, &from, &to, &d.Subject, &d.Snippet, &sent, &d.Provenance, &d.AttachmentCount); err != nil {
 			return d, err
 		}
+		d.Snippet = domain.Snippet(d.Snippet)
 		d.ReceivedAt, d.SentAt = at(received), at(sent)
 		if d.Labels, err = fromJSON[string](labels); err != nil {
 			return d, err
@@ -185,8 +186,8 @@ func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domai
 			d.From = sender[0]
 		}
 		return d, err
-	}, `SELECT d.id, d.mailbox_id, d.thread_key, d.direction, d.folder, d.is_read, d.is_starred, d.is_important, d.labels, d.received_at, d.revision, c.from_address, c.to_addresses, c.subject, c.sent_at, d.inbound_provenance,
-		(SELECT COUNT(*) FROM attachments a WHERE a.owner_id = d.id) FROM deliveries d JOIN message_contents c ON c.id = d.content_id WHERE `+where+` ORDER BY d.id DESC LIMIT ?`, append(args, p.Limit)...)
+	}, `SELECT d.id, d.mailbox_id, d.thread_key, d.direction, d.folder, d.is_read, d.is_starred, d.is_important, d.labels, d.received_at, d.revision, c.from_address, c.to_addresses, c.subject, SUBSTR(c.body_text, 1, ?), c.sent_at, d.inbound_provenance,
+		(SELECT COUNT(*) FROM attachments a WHERE a.owner_id = d.id) FROM deliveries d JOIN message_contents c ON c.id = d.content_id WHERE `+where+` ORDER BY d.id DESC LIMIT ?`, slices.Concat([]any{domain.SnippetSource}, args, []any{p.Limit})...)
 }
 
 func (q querier) delivery(ctx context.Context, mailboxID, id string) (d domain.Delivery, err error) {

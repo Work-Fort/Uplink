@@ -278,6 +278,7 @@ export UPLINK_URL=https://uplink.example.com UPLINK_TOKEN_FILE=~/.config/uplink/
 uplink mailboxes list
 uplink mail list <mailbox-id> --folder inbox --query invoice
 uplink mail list <mailbox-id> --important
+uplink mail list <mailbox-id> --starred
 uplink mail update <mailbox-id> <delivery-id> --not-important
 uplink drafts create <mailbox-id> --from <sender-identity-id> --to kim@example.org \
   --subject Plans --body-file plans.txt

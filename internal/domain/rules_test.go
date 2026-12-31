@@ -123,3 +123,17 @@ func TestEveryCapabilityIsDescribed(t *testing.T) {
 		}
 	}
 }
+
+func TestSnippet(t *testing.T) {
+	for text, want := range map[string]string{
+		"":                                      "",
+		" \r\n\t ":                              "",
+		"Hello,\r\n\r\n  see\tyou\u00a0soon.\n": "Hello, see you soon.",
+		strings.Repeat("é", 161):                strings.Repeat("é", 160),
+		strings.Repeat("a", 159) + " bcd":       strings.Repeat("a", 159),
+	} {
+		if got := Snippet(text); got != want {
+			t.Errorf("%q gives %q, want %q", text, got, want)
+		}
+	}
+}

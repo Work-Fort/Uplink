@@ -29,7 +29,7 @@ export interface SentFilter {
 
 /** The most that the service gives at once. */
 const FULL = 100;
-/** So many pages are read to find what the service can't filter by. */
+/** So many pages are read to find what is wanted. */
 const DEEP = 5;
 
 /** Undefined for what isn't there, or not for the caller. */
@@ -46,7 +46,7 @@ const some = <T>(of: readonly (T | undefined)[]): T[] => of.filter((x) => x !== 
 
 export async function sentPage(client: Client, mailbox: string, f: SentFilter, page: PageRequest, signal: AbortSignal): Promise<Page<Sent>> {
   const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const copies = (token: string) => client.deliveries(mailbox, { folder: DeliveryFolder.SENT, q: f.q }, { token, size: FULL }, signal);
+  const copies = (token: string, size = FULL) => client.deliveries(mailbox, { folder: DeliveryFolder.SENT, q: f.q, starred: f.starred }, { token, size }, signal);
 
   const accepted = (delivery: Copy, submission?: Submission): Sent => ({
     submission,
@@ -91,9 +91,8 @@ export async function sentPage(client: Client, mailbox: string, f: SentFilter, p
     };
     if (!page.token) rows.push(...some(await Promise.all(recent.filter((s) => !s.deliveryId).map(waiting))));
     for (let n = 0; n < DEEP; n++) {
-      const got = await client.deliveries(mailbox, { folder: DeliveryFolder.SENT, q: f.q }, { token: next, size: f.starred ? FULL : page.size }, signal);
-      const wanted = got.items.filter((d) => !f.starred || d.isStarred);
-      rows.push(...(await Promise.all(wanted.map(async (d) => accepted(d, await submissionOf(d))))));
+      const got = await copies(next, page.size);
+      rows.push(...(await Promise.all(got.items.map(async (d) => accepted(d, await submissionOf(d))))));
       next = got.next;
       if (!next || rows.length >= page.size) break;
     }
@@ -111,7 +110,7 @@ export async function sentPage(client: Client, mailbox: string, f: SentFilter, p
   }
   const copyOf = async (id: string): Promise<Copy | undefined> => {
     const found = known.get(id);
-    if (found || filtered) return found && (!f.starred || found.isStarred) ? found : undefined;
+    if (found || filtered) return found;
     const d = await maybe(client.delivery(mailbox, id, signal));
     return d && { ...d, attachmentCount: d.attachments.length };
   };

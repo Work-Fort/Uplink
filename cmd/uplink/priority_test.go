@@ -163,6 +163,16 @@ func TestPriorityInboxSignalsAndAgentTriage(t *testing.T) {
 		}
 
 		d.as("reader", "200", "PATCH", path+"/"+other, obj{"expected_revision": "2", "is_starred": true})
+		// Also by the command, for a person and the agent.
+		for _, who := range []*person{reader, agent} {
+			got := read[uplinkv1.ListDeliveriesResponse](who, "mail", "list", box, "--starred").Deliveries
+			if len(got) != 1 || got[0].Id != other || !got[0].GetIsStarred() || got[0].GetSnippet() != "Hello" {
+				d.Errorf("starred are %v by the command", got)
+			}
+			if got := read[uplinkv1.ListDeliveriesResponse](who, "mail", "list", box, "--starred", "--important").Deliveries; len(got) != 0 {
+				d.Errorf("starred and important are %v by the command", got)
+			}
+		}
 		if list := d.as("reader", "200", "GET", path+"?starred_only=true", nil)["deliveries"].([]any); len(list) != 1 || list[0].(obj)["id"] != other {
 			d.Errorf("starred are %v", list)
 		}

@@ -4,6 +4,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -97,14 +98,26 @@ type Delivery struct {
 // InboundSource names a message at a provider, or nothing.
 type InboundSource struct{ ConnectionID, MessageID string }
 
-// DeliverySummary is a delivery in a list, without its files and texts.
+// DeliverySummary is a delivery in a list, without its files and all of its text.
 type DeliverySummary struct {
 	Delivery
 	From            EmailAddress
 	To              []EmailAddress
 	Subject         string
+	Snippet         string // how the text starts, on one line
 	SentAt          time.Time
 	AttachmentCount int
+}
+
+// SnippetSource is how much of a text is enough to make a snippet of.
+const SnippetSource = 1000
+
+const maxSnippet = 160
+
+// Snippet returns how a plain text starts, on one line.
+func Snippet(text string) string {
+	line := []rune(strings.Join(strings.Fields(text), " "))
+	return strings.TrimSpace(string(line[:min(len(line), maxSnippet)]))
 }
 
 // DeliveryFilter picks deliveries of one mailbox.

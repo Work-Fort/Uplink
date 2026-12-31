@@ -214,15 +214,17 @@ describe('a folder', () => {
     await send(el.querySelector('void-segmented-control')!, 'void-change', { value: 'unread' });
     expect(calls.at(-1)!.path).toContain('unread_only=true');
     unmount(el);
-    // The first starred one is on the second page.
-    answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (!c.path.includes('page_size=100') ? list : c.path.includes('page_token') ? { deliveries: [star] } : { deliveries: [plain], next_page_token: 'p2' }) });
+    // The service picks them, in one question.
+    answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (c.path.includes('starred_only=true') ? { deliveries: [star] } : { deliveries: [plain], next_page_token: 'p2' }) });
     await open(`${BOX}/archive`);
     const filters = el.querySelector('void-segmented-control')!;
     expect([...filters.children].map((c) => c.textContent)).toEqual(['All', 'Unread', 'Starred']);
     await send(filters, 'void-change', { value: 'unread' });
     expect(calls.at(-1)!.path).toContain('unread_only=true');
+    const before = calls.length;
     await send(filters, 'void-change', { value: 'starred' });
-    expect(calls.at(-1)!.path).toContain('page_token=p2');
+    expect(calls.slice(before).filter((c) => c.path.includes('/deliveries'))).toHaveLength(1);
+    expect(calls.at(-1)!.path).toContain('starred_only=true');
     expect([...el.querySelectorAll('.up-what')].map((s) => s.textContent)).toEqual(['Question about my order']);
   });
 
@@ -288,8 +290,9 @@ describe('sent mail', () => {
     const subs = fixture('submissions').submissions;
     answer({
       [`GET ${BOX}/deliveries`]: (c: Call) => {
-        const q = new URLSearchParams(c.path.split('?')[1]).get('q')?.toLowerCase() ?? '';
-        return { deliveries: all.filter((d: any) => d.subject.toLowerCase().includes(q)) };
+        const asked = new URLSearchParams(c.path.split('?')[1]);
+        const q = asked.get('q')?.toLowerCase() ?? '';
+        return { deliveries: all.filter((d: any) => d.subject.toLowerCase().includes(q) && (!asked.has('starred_only') || d.is_starred)) };
       },
       [`GET ${BOX}/submissions`]: (c: Call) => {
         const state = new URLSearchParams(c.path.split('?')[1]).get('state');

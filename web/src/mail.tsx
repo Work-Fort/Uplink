@@ -15,7 +15,7 @@ import {
   type UplinkSubmission as Submission,
 } from '@workfort/proto';
 import { Body } from './body';
-import { APIError, type PageRequest } from './client';
+import { APIError } from './client';
 import { CHECK, COPY, FAILURE, named, NONE, RECIPIENT, SUBMISSION } from './copy';
 import { Answering } from './drafts';
 import { Files } from './files';
@@ -111,8 +111,6 @@ const INBOX_FILTERS = [
   { value: 'unread', label: COPY.unread },
   { value: 'all', label: COPY.all },
 ];
-const STARRED_PAGE = 100;
-const STARRED_PAGES = 5;
 
 function SearchBox(props: { value: string; onSearch: (q: string) => void }) {
   return (
@@ -191,6 +189,7 @@ function Row(props: { mailbox: string; view: ListView; of: DeliverySummary }) {
         .map((a) => a.address)
         .join(', ')}
       subject={inLine(props.of.subject).trim() || NONE}
+      preview={inLine(props.of.snippet ?? '').trim() || undefined}
       at={props.of.receivedAt}
       unread={props.of.isRead === false}
       starred={props.of.isStarred ?? false}
@@ -203,24 +202,10 @@ function Row(props: { mailbox: string; view: ListView; of: DeliverySummary }) {
 /** A folder as one list, with its pages. */
 function Messages(props: { mailbox: string; view: ListView; q: string; filter: string }) {
   const desk = useDesk();
-  /** Reads on until some with a star are found, or for a while. */
-  const starred = async (page: PageRequest, signal: AbortSignal) => {
-    const items: DeliverySummary[] = [];
-    let next = page.token;
-    for (let n = 0; n < STARRED_PAGES; n++) {
-      const got = await desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: props.q }, { token: next, size: STARRED_PAGE }, signal);
-      items.push(...got.items.filter((d) => d.isStarred));
-      next = got.next;
-      if (!next || items.length >= page.size) break;
-    }
-    return { items, next };
-  };
   const list = createList(
     () => JSON.stringify([props.mailbox, props.view, props.q, props.filter]),
     (page, signal) =>
-      props.filter === 'starred'
-        ? starred(page, signal)
-        : desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: props.q, unread: props.filter === 'unread' }, page, signal),
+      desk.client.deliveries(props.mailbox, { folder: FOLDERS[props.view], q: props.q, unread: props.filter === 'unread', starred: props.filter === 'starred' }, page, signal),
   );
   useLive([Kind.DELIVERY_CREATED, Kind.DELIVERY_UPDATED], list.reload);
   useChanges(list.reload);
