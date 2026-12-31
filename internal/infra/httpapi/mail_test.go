@@ -970,7 +970,7 @@ func fromDelivery(m *uplinkv1.Delivery) (d domain.Delivery, c domain.MessageCont
 		c.SPF, c.DKIM, c.DMARC = auth(a.Spf), auth(a.Dkim), auth(a.Dmarc)
 	}
 	d = domain.Delivery{ID: m.Id, MailboxID: m.MailboxId, ThreadKey: m.ThreadKey, Direction: enumName[domain.Direction](m.Direction, prefixDirection),
-		Folder: enumName[domain.Folder](m.Folder, prefixFolder), Read: m.GetIsRead(), Starred: m.GetIsStarred(), Labels: m.Labels, Revision: m.Revision,
+		Folder: enumName[domain.Folder](m.Folder, prefixFolder), Read: m.GetIsRead(), Starred: m.GetIsStarred(), Important: m.GetIsImportant(), Labels: m.Labels, Revision: m.Revision,
 		Bcc: addresses(m.Bcc), SubmissionID: m.SubmissionId}
 	if m.ReceivedAt != nil {
 		d.ReceivedAt = m.ReceivedAt.AsTime()
@@ -991,6 +991,9 @@ func TestDeliveryBodies(t *testing.T) {
 		want := read(t, c.Body, &uplinkv1.Delivery{})
 		d, content, valid := fromDelivery(want)
 		got := toDelivery(d, content)
+		if want.IsImportant == nil { // from before there was one; Uplink always says it
+			want.IsImportant = proto.Bool(false)
+		}
 		if c.Valid {
 			if !valid {
 				t.Errorf("%s: it was refused", c.ID)

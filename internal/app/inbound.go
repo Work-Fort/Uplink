@@ -205,7 +205,11 @@ func (i *Inbound) Receive(ctx context.Context, connectionID string, m domain.Inb
 	}
 	to := make([]domain.Delivery, 0, len(r.mailboxes))
 	for _, box := range r.mailboxes {
-		to = append(to, i.delivery(connectionID, box.ID, m, i.now()))
+		d, err := i.delivery(ctx, connectionID, box, m, i.now())
+		if err != nil {
+			return err
+		}
+		to = append(to, d)
 	}
 	_, err = i.stores.Deliveries.Deliver(ctx, content, to)
 	return err
@@ -225,19 +229,32 @@ func (i *Inbound) Import(ctx context.Context, store domain.PullStore, l domain.P
 		return err
 	}
 	b := l.Import
-	d := i.delivery(l.Connection.ID, b.MailboxID, m, i.now())
+	box, err := i.stores.Mailboxes.Mailbox(ctx, b.MailboxID)
+	if err != nil {
+		return err
+	}
+	d, err := i.delivery(ctx, l.Connection.ID, box, m, i.now())
+	if err != nil {
+		return err
+	}
 	d.Provenance = domain.InboxImported
 	d.Import = &domain.ImportProvenance{BindingID: b.ID, ConnectionID: l.Connection.ID, Protocol: b.Source.Protocol, AccountLabel: l.Connection.Name, Folder: b.Source.Folder}
 	return store.DeliverImported(ctx, l, content, d)
 }
 
-func (i *Inbound) delivery(connectionID, mailboxID string, m domain.InboundMessage, received time.Time) domain.Delivery {
-	d := domain.Delivery{MailboxID: mailboxID, Direction: domain.Inbound, Folder: domain.FolderInbox, ReceivedAt: received, Provenance: domain.EnvelopeVerified,
+func (i *Inbound) delivery(ctx context.Context, connectionID string, box domain.Mailbox, m domain.InboundMessage, received time.Time) (domain.Delivery, error) {
+	d := domain.Delivery{MailboxID: box.ID, Direction: domain.Inbound, Folder: domain.FolderInbox, ReceivedAt: received, Provenance: domain.EnvelopeVerified,
 		Source: domain.InboundSource{ConnectionID: connectionID, MessageID: m.ProviderMessageID}}
 	if m.ThreadID != "" {
-		d.ThreadKey = i.pages.thread(mailboxID, m.ThreadID)
+		d.ThreadKey = i.pages.thread(box.ID, m.ThreadID)
 	}
-	return d
+	sender, _, err := domain.NormalizeAddress("from", m.Content.From.Address)
+	if err != nil {
+		sender = "" // nobody can have written to it
+	}
+	known, err := i.stores.Deliveries.Correspondence(ctx, box.ID, sender, d.ThreadKey, m.References)
+	d.Important = m.Important(box.Addresses, known)
+	return d, err
 }
 
 // plain takes out of a text what no text has. Only a body has lines.
@@ -518,7 +535,10 @@ func (i *Inbound) take(ctx context.Context, by domain.Caller, id, chosen string,
 		if err != nil {
 			return "", err
 		}
-		d := i.delivery(item.ConnectionID, to.ID, message, item.ReceivedAt)
+		d, err := i.delivery(ctx, item.ConnectionID, to, message, item.ReceivedAt)
+		if err != nil {
+			return "", err
+		}
 		if chosen != "" {
 			d.Provenance = "" // a decision proves nothing
 		}

@@ -385,7 +385,11 @@ type InboundMessage struct {
 	// Content has none, and doesn't keep it.
 	HTML string
 	// ThreadID is the first Message-ID of the conversation, as claimed, or "".
-	ThreadID  string
+	ThreadID string
+	// References are the Message-IDs that it answers, as claimed.
+	References []string
+	// Automated is mail of a list, in bulk or from a program, by its own headers.
+	Automated bool
 	Files     []InboundFile
 	SizeBytes int64
 }

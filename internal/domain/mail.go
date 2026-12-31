@@ -75,6 +75,7 @@ type Delivery struct {
 	Folder       Folder
 	Read         bool
 	Starred      bool
+	Important    bool
 	Labels       []string
 	Bcc          []EmailAddress // only outbound
 	SubmissionID string         // only outbound
@@ -83,6 +84,9 @@ type Delivery struct {
 	Attachments  []Attachment
 	// Source is where inbound mail came from. Only the store sees it.
 	Source InboundSource
+	// SenderImportant is what a person decided with a change, for later mail of the same
+	// sender too. Only the store sees it.
+	SenderImportant *bool
 	// Provenance is why inbound mail is in this mailbox: ENVELOPE_VERIFIED,
 	// INBOX_IMPORT, or "" when that isn't known. Outbound mail has none.
 	Provenance RecipientProvenance
@@ -109,6 +113,8 @@ type DeliveryFilter struct {
 	Folder    Folder // "": all but TRASH
 	Label     string
 	Unread    bool
+	Starred   bool
+	Important bool
 	// Words are in lower case. Each must be in a field that the mailbox can see.
 	Words []string
 }
@@ -118,9 +124,12 @@ type DeliveryPatch struct {
 	ExpectedRevision int64
 	Read             *bool
 	Starred          *bool
-	Folder           *Folder
-	AddLabels        []string
-	RemoveLabels     []string
+	Important        *bool
+	// Remember applies Important to later mail of the same sender too.
+	Remember     bool
+	Folder       *Folder
+	AddLabels    []string
+	RemoveLabels []string
 }
 
 const maxLabels = 100
@@ -136,6 +145,10 @@ func (d Delivery) Patched(p DeliveryPatch) (Delivery, error) {
 	next := d
 	set(&next.Read, p.Read)
 	set(&next.Starred, p.Starred)
+	set(&next.Important, p.Important)
+	if p.Remember && d.Direction == Inbound {
+		next.SenderImportant = p.Important
+	}
 	if p.Folder != nil {
 		if *p.Folder == FolderSent && d.Direction != Outbound || *p.Folder == FolderInbox && d.Direction != Inbound {
 			return d, Invalid("folder", "a message in this direction can't be there")
@@ -163,7 +176,7 @@ func (d Delivery) Patched(p DeliveryPatch) (Delivery, error) {
 	if len(next.Labels) > maxLabels {
 		return d, Invalid("add_labels", "a delivery can't have more than %d labels", maxLabels)
 	}
-	if next.Read != d.Read || next.Starred != d.Starred || next.Folder != d.Folder || !slices.Equal(next.Labels, d.Labels) {
+	if next.Read != d.Read || next.Starred != d.Starred || next.Important != d.Important || next.Folder != d.Folder || !slices.Equal(next.Labels, d.Labels) {
 		next.Revision++
 	}
 	return next, nil

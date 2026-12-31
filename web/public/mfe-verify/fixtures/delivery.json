@@ -6,6 +6,7 @@
   "folder": "DELIVERY_FOLDER_INBOX",
   "is_read": false,
   "is_starred": true,
+  "is_important": true,
   "received_at": "2026-12-21T08:15:00Z",
   "sent_at": "2026-12-21T08:15:00Z",
   "revision": "1",

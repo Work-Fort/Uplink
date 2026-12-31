@@ -194,7 +194,7 @@ func TestCLIMailboxesAndDeliveries(t *testing.T) {
 		if got := read[uplinkv1.Delivery](reader, "mail", "update", m.Id, id, "--unread"); got.GetIsRead() || !got.GetIsStarred() || got.Folder != uplinkv1.DeliveryFolder_DELIVERY_FOLDER_ARCHIVE {
 			d.Errorf("%v", got)
 		}
-		reader.has([]string{"trash", "Starred:   no"}, "mail", "update", m.Id, id, "--unstar", "--folder", "trash")
+		reader.has([]string{"trash", "Starred:    no"}, "mail", "update", m.Id, id, "--unstar", "--folder", "trash")
 		if len(list("--folder", "trash")) != 1 || len(list()) != 1 {
 			d.Error("the message is not in the trash")
 		}

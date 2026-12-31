@@ -120,9 +120,9 @@ func (q querier) deliver(ctx context.Context, c domain.MessageContent, to []doma
 		for _, file := range c.Attachments {
 			d.Attachments = append(d.Attachments, domain.Attachment{ID: newID("att"), StoredObject: file})
 		}
-		if err := q.exec(ctx, `INSERT INTO deliveries (id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision, search_text,
+		if err := q.exec(ctx, `INSERT INTO deliveries (id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, is_important, labels, bcc_addresses, submission_id, received_at, revision, search_text,
 			inbound_provenance, import_binding_id, import_connection_id, import_protocol, import_account_label, import_folder)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.MailboxID, d.ContentID, d.ThreadKey, d.Direction, d.Folder, d.Read, d.Starred, toJSON(d.Labels),
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.ID, d.MailboxID, d.ContentID, d.ThreadKey, d.Direction, d.Folder, d.Read, d.Starred, d.Important, toJSON(d.Labels),
 			toJSON(d.Bcc), d.SubmissionID, ms(d.ReceivedAt), d.Revision, searchable(append(addressTexts(d.Bcc), d.Labels...)...),
 			d.Provenance, from.BindingID, from.ConnectionID, from.Protocol, from.AccountLabel, from.Folder); err != nil {
 			return nil, err
@@ -157,6 +157,12 @@ func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domai
 	if f.Unread {
 		and(`NOT d.is_read`)
 	}
+	if f.Starred {
+		and(`d.is_starred`)
+	}
+	if f.Important {
+		and(`d.is_important`)
+	}
 	if f.Label != "" {
 		and(`d.labels LIKE ? ESCAPE '~'`, contains(strings.Trim(toJSON([]string{f.Label}), "[]")))
 	}
@@ -166,7 +172,7 @@ func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domai
 	return all(ctx, s.reader(), func(scan scan) (d domain.DeliverySummary, err error) {
 		var labels, from, to string
 		var received, sent int64
-		if err := scan(&d.ID, &d.MailboxID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &labels, &received, &d.Revision, &from, &to, &d.Subject, &sent, &d.Provenance, &d.AttachmentCount); err != nil {
+		if err := scan(&d.ID, &d.MailboxID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &d.Important, &labels, &received, &d.Revision, &from, &to, &d.Subject, &sent, &d.Provenance, &d.AttachmentCount); err != nil {
 			return d, err
 		}
 		d.ReceivedAt, d.SentAt = at(received), at(sent)
@@ -179,7 +185,7 @@ func (s *Store) Deliveries(ctx context.Context, f domain.DeliveryFilter, p domai
 			d.From = sender[0]
 		}
 		return d, err
-	}, `SELECT d.id, d.mailbox_id, d.thread_key, d.direction, d.folder, d.is_read, d.is_starred, d.labels, d.received_at, d.revision, c.from_address, c.to_addresses, c.subject, c.sent_at, d.inbound_provenance,
+	}, `SELECT d.id, d.mailbox_id, d.thread_key, d.direction, d.folder, d.is_read, d.is_starred, d.is_important, d.labels, d.received_at, d.revision, c.from_address, c.to_addresses, c.subject, c.sent_at, d.inbound_provenance,
 		(SELECT COUNT(*) FROM attachments a WHERE a.owner_id = d.id) FROM deliveries d JOIN message_contents c ON c.id = d.content_id WHERE `+where+` ORDER BY d.id DESC LIMIT ?`, append(args, p.Limit)...)
 }
 
@@ -187,8 +193,8 @@ func (q querier) delivery(ctx context.Context, mailboxID, id string) (d domain.D
 	var labels, bcc string
 	var received int64
 	var from domain.ImportProvenance
-	if err := q.row(ctx, `SELECT id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, labels, bcc_addresses, submission_id, received_at, revision,
-		inbound_provenance, import_binding_id, import_connection_id, import_protocol, import_account_label, import_folder FROM deliveries WHERE id = ? AND mailbox_id = ?`, id, mailboxID).Scan(&d.ID, &d.MailboxID, &d.ContentID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred,
+	if err := q.row(ctx, `SELECT id, mailbox_id, content_id, thread_key, direction, folder, is_read, is_starred, is_important, labels, bcc_addresses, submission_id, received_at, revision,
+		inbound_provenance, import_binding_id, import_connection_id, import_protocol, import_account_label, import_folder FROM deliveries WHERE id = ? AND mailbox_id = ?`, id, mailboxID).Scan(&d.ID, &d.MailboxID, &d.ContentID, &d.ThreadKey, &d.Direction, &d.Folder, &d.Read, &d.Starred, &d.Important,
 		&labels, &bcc, &d.SubmissionID, &received, &d.Revision,
 		&d.Provenance, &from.BindingID, &from.ConnectionID, &from.Protocol, &from.AccountLabel, &from.Folder); err != nil {
 		return d, notFound(err)
@@ -247,16 +253,78 @@ func (s *Store) UpdateDelivery(ctx context.Context, mailboxID, id string, next f
 		if err != nil {
 			return err
 		}
-		if out, err = next(before); err != nil || out.Revision == before.Revision {
+		if out, err = next(before); err != nil {
 			return err
 		}
-		if err := q.exec(ctx, `UPDATE deliveries SET folder = ?, is_read = ?, is_starred = ?, labels = ?, search_text = ?, revision = ? WHERE id = ?`,
-			out.Folder, out.Read, out.Starred, toJSON(out.Labels), searchable(append(addressTexts(before.Bcc), out.Labels...)...), out.Revision, id); err != nil {
+		if decided := out.SenderImportant; decided != nil {
+			out.SenderImportant = nil
+			if err := q.decideSender(ctx, before, *decided); err != nil {
+				return err
+			}
+		}
+		if out.Revision == before.Revision {
+			return nil
+		}
+		if err := q.exec(ctx, `UPDATE deliveries SET folder = ?, is_read = ?, is_starred = ?, is_important = ?, labels = ?, search_text = ?, revision = ? WHERE id = ?`,
+			out.Folder, out.Read, out.Starred, out.Important, toJSON(out.Labels), searchable(append(addressTexts(before.Bcc), out.Labels...)...), out.Revision, id); err != nil {
 			return err
 		}
 		return q.event(ctx, mailboxID, domain.EventDeliveryUpdated, id, out.Revision)
 	})
 	return out, err
+}
+
+// decideSender keeps what a person said of the sender of d. A message without a
+// proper address decides nothing.
+func (q querier) decideSender(ctx context.Context, d domain.Delivery, important bool) error {
+	var raw string
+	if err := q.row(ctx, `SELECT from_address FROM message_contents WHERE id = ?`, d.ContentID).Scan(&raw); err != nil {
+		return notFound(err)
+	}
+	from, err := fromJSON[domain.EmailAddress](raw)
+	if err != nil || len(from) != 1 {
+		return err
+	}
+	address, _, err := domain.NormalizeAddress("from", from[0].Address)
+	if err != nil {
+		return nil //nolint:nilerr // no later mail can be matched to it
+	}
+	return q.exec(ctx, `INSERT INTO sender_importance (mailbox_id, address, is_important) VALUES (?, ?, ?)
+		ON CONFLICT (mailbox_id, address) DO UPDATE SET is_important = excluded.is_important`, d.MailboxID, address, important)
+}
+
+// Correspondence implements domain.DeliveryStore.
+func (s *Store) Correspondence(ctx context.Context, mailboxID, sender, threadKey string, references []string) (c domain.Correspondence, err error) {
+	q := s.reader()
+	if sender != "" {
+		var important bool
+		err := q.row(ctx, `SELECT is_important FROM sender_importance WHERE mailbox_id = ? AND address = ?`, mailboxID, sender).Scan(&important)
+		if err == nil {
+			c.SenderImportant = &important
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return c, err
+		}
+		// Only what a provider took has a delivery.
+		n, err := q.count(ctx, `SELECT 1 FROM submission_recipients r JOIN submissions s ON s.id = r.submission_id
+			WHERE r.address = ? AND s.mailbox_id = ? AND s.delivery_id <> '' LIMIT 1`, sender, mailboxID)
+		if err != nil {
+			return c, err
+		}
+		c.WroteToSender = n > 0
+	}
+	threads, args := `SELECT CAST(? AS TEXT)`, []any{mailboxID, threadKey}
+	if len(references) > 0 {
+		// The threads of the messages that it answers, whatever theirs start with.
+		threads += ` UNION SELECT a.thread_key FROM message_contents c JOIN deliveries a ON a.content_id = c.id
+			WHERE a.mailbox_id = ? AND c.message_id IN (?` + strings.Repeat(`, ?`, len(references)-1) + `)`
+		args = append(args, mailboxID)
+		for _, id := range references {
+			args = append(args, id)
+		}
+	}
+	n, err := q.count(ctx, `SELECT 1 FROM deliveries WHERE mailbox_id = ? AND direction = 'OUTBOUND' AND thread_key IN (`+threads+`) LIMIT 1`, args...)
+	c.WroteInThread = n > 0
+	return c, err
 }
 
 // ---- Drafts

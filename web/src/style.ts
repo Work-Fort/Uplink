@@ -110,6 +110,15 @@ const CSS = `
 .up-star { opacity: .45; }
 .up-star.up-on { color: var(--void-color-caution); opacity: 1; }
 
+/* The parts of the inbox. Each header lines up with the rows below it. */
+.uplink .up-section { border: 0; border-radius: 0; background: none; }
+.uplink .up-section > void-collapsible-trigger { justify-content: flex-start; min-height: 2.5rem; padding: var(--void-space-2) var(--void-space-5) var(--void-space-2) var(--void-space-3); border-bottom: 1px solid var(--void-color-border); border-radius: 0; background: var(--void-color-surface); font-weight: var(--void-weight-semibold); }
+.uplink .up-section > void-collapsible-trigger:hover { background: var(--void-color-bg-hover); }
+.uplink .up-section > void-collapsible-trigger::after { order: -1; transform: rotate(-90deg); }
+.uplink .up-section[open] > void-collapsible-trigger::after { transform: none; }
+.uplink .up-section > void-collapsible-content, .uplink .up-section[open] > void-collapsible-content { padding: 0; }
+.up-section .up-count { color: var(--void-color-text-muted); font-weight: var(--void-weight-normal); }
+
 /* Sheets */
 .up-sheet { position: absolute; z-index: 2; inset-block: var(--void-space-3); inset-inline-end: var(--void-space-3); width: min(var(--up-sheet), 50%); display: flex; flex-direction: column; overflow: clip; outline: none; border: 1px solid var(--void-color-border-strong); border-radius: var(--void-radius-xl); background: var(--void-color-bg-elevated); box-shadow: var(--void-shadow-xl), var(--void-shadow-lg); }
 .uplink[data-size="medium"] > .up-sheet { width: min(var(--up-sheet), 100% - 220px - var(--void-space-6)); }

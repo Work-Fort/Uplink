@@ -104,7 +104,11 @@ type DeliveryStore interface {
 	Delivery(ctx context.Context, mailboxID, id string) (Delivery, MessageContent, error)
 	// Deliveries are the newest first; the page starts before p.After.
 	Deliveries(ctx context.Context, f DeliveryFilter, p Page) ([]DeliverySummary, error)
+	// UpdateDelivery also keeps the SenderImportant that next sets, for the sender.
 	UpdateDelivery(ctx context.Context, mailboxID, id string, next func(Delivery) (Delivery, error)) (Delivery, error)
+	// Correspondence looks for mail that the mailbox sent to an address, which is
+	// normal or "", or in a thread: one with the key, or with one of the Message-IDs.
+	Correspondence(ctx context.Context, mailboxID, sender, threadKey string, references []string) (Correspondence, error)
 }
 
 // DraftStore keeps drafts and the uploads for them. A draft uses a sender and

@@ -102,7 +102,7 @@ func (m *Mail) Deliveries(ctx context.Context, by domain.Caller, f domain.Delive
 			return nil, "", err
 		}
 	}
-	b := m.pages.bind(by, "deliveries", r.Size, f.MailboxID, string(f.Folder), f.Label, fmt.Sprint(f.Unread), search)
+	b := m.pages.bind(by, "deliveries", r.Size, f.MailboxID, string(f.Folder), f.Label, fmt.Sprint(f.Unread, f.Starred, f.Important), search)
 	return page(m.pages, b, r, func(d domain.DeliverySummary) string { return d.ID }, func(p domain.Page) ([]domain.DeliverySummary, error) {
 		return m.stores.Deliveries.Deliveries(ctx, f, p)
 	})
@@ -116,11 +116,13 @@ func (m *Mail) Delivery(ctx context.Context, by domain.Caller, mailboxID, id str
 	return m.stores.Deliveries.Delivery(ctx, mailboxID, id)
 }
 
-// UpdateDelivery changes what belongs to the mailbox.
+// UpdateDelivery changes what belongs to the mailbox. What a person says of importance
+// also counts for later mail of the sender; an agent only sorts this message.
 func (m *Mail) UpdateDelivery(ctx context.Context, by domain.Caller, mailboxID, id string, p domain.DeliveryPatch) (d domain.Delivery, c domain.MessageContent, err error) {
 	if err := m.mayRead(ctx, by, mailboxID); err != nil {
 		return d, c, err
 	}
+	p.Remember = by.Kind == domain.KindUser
 	d, err = m.stores.Deliveries.UpdateDelivery(ctx, mailboxID, id, func(d domain.Delivery) (domain.Delivery, error) { return d.Patched(p) })
 	if err != nil {
 		return d, c, err
