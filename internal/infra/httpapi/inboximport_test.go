@@ -104,6 +104,11 @@ func loadImports(t *testing.T) (v importVectors) {
 	return v
 }
 
+// previewless are the requests of the vectors that lack what only a preview says. Uplink
+// takes them: a preview is there to look at, and nobody has to.
+var previewless = []string{"set-connection-revision-missing", "set-connection-revision-zero", "set-mailbox-revision-missing", "set-mailbox-revision-zero",
+	"set-fingerprint-missing", "set-digest-missing", "set-confirm-missing", "set-confirm-false", "set-acknowledges-missing", "set-acknowledges-false"}
+
 func TestImportRequests(t *testing.T) {
 	v := loadImports(t)
 	for _, c := range v.RefusedBodies {
@@ -128,8 +133,12 @@ func TestImportRequests(t *testing.T) {
 				}
 			}
 		}
-		if code(err) != c.Error {
-			t.Errorf("%s: %v, want %q", c.ID, err, c.Error)
+		want := c.Error
+		if slices.Contains(previewless, c.ID) {
+			want = ""
+		}
+		if code(err) != want {
+			t.Errorf("%s: %v, want %q", c.ID, err, want)
 		}
 	}
 	if len(v.RefusedBodies) < 13 || len(v.Requests) < 36 {
@@ -455,6 +464,63 @@ func TestImportRuns(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestInboxImportDirectStartWithoutPreviewCeremony(t *testing.T) {
+	t.Parallel()
+	v := loadImports(t)
+	dbtest.Each(t, func(t *testing.T, db string) {
+		r := newRun(t, db, v, []string{"ann"})
+		var boxes []string
+		for _, name := range v.Runs.Callers["ann"].Manages {
+			boxes = append(boxes, r.ids[name])
+		}
+		if len(boxes) < 2 {
+			t.Fatal("ann manages too few mailboxes")
+		}
+		set := func(want string, in *uplinkv1.SetInboxImportRequest) *uplinkv1.InboxImportBinding {
+			t.Helper()
+			out := &uplinkv1.InboxImportBinding{}
+			if got := r.call("ann", http.MethodPut, "", in, out); got != want {
+				t.Errorf("%v: %q, want %q", in, got, want)
+			}
+			return out
+		}
+		const newOnly, all = uplinkv1.InboxImportMode_INBOX_IMPORT_MODE_NEW_ONLY, uplinkv1.InboxImportMode_INBOX_IMPORT_MODE_INCLUDE_EXISTING
+
+		// A mailbox and a mode are enough, to start and to replace.
+		first := set("", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: newOnly})
+		if first.State != uplinkv1.InboxImportState_INBOX_IMPORT_STATE_ACTIVE || first.MailboxId != boxes[0] || first.ImportMode != newOnly || len(first.ConsentDigest) != 64 {
+			t.Errorf("%v", first)
+		}
+		second := set("", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[1], ImportMode: all})
+		if second.MailboxId != boxes[1] || second.ImportMode != all || second.Revision <= first.Revision {
+			t.Errorf("%v", second)
+		}
+		set("invalid_request", &uplinkv1.SetInboxImportRequest{ImportMode: all})
+		set("invalid_request", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0]})
+
+		// What the caller says they saw has to be so.
+		in := &uplinkv1.PreviewInboxImportRequest{MailboxId: boxes[0], ImportMode: all}
+		seen := &uplinkv1.PreviewInboxImportResponse{}
+		if got := r.call("ann", http.MethodPost, "/preview", in, seen); got != "" {
+			t.Fatal(got)
+		}
+		wrong := strings.Repeat("0", 64)
+		set("consent_conflict", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: all, ExpectedConsentDigest: wrong})
+		set("consent_conflict", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: all, ExpectedAccountFingerprint: wrong})
+		set("revision_conflict", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: all, ExpectedConnectionRevision: seen.ConnectionRevision + 1})
+		set("revision_conflict", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: all, ExpectedMailboxRevision: seen.MailboxRevision + 1})
+		set("revision_conflict", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: all, ExpectedBindingRevision: &first.Revision})
+		if now, err := r.LastInboxImport(t.Context(), r.conn.ID); err != nil || now.ID != second.Id {
+			t.Errorf("%+v, %v", now, err)
+		}
+		third := set("", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: all, ExpectedConsentDigest: seen.ConsentDigest})
+		if third.ConsentDigest != seen.ConsentDigest {
+			t.Errorf("%v", third)
+		}
+		set("consent_conflict", &uplinkv1.SetInboxImportRequest{MailboxId: boxes[0], ImportMode: all, ExpectedConsentDigest: seen.ConsentDigest}) // it works once
+	})
 }
 
 func (r *importRun) play(steps []runStep) {

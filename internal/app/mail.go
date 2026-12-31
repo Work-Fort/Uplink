@@ -329,8 +329,7 @@ func (m *Mail) DraftLink(ctx context.Context, by domain.Caller, mailboxID, draft
 // SubmitDraft is what a client sends to submit a draft.
 type SubmitDraft struct {
 	ExpectedRevision int64
-	SnapshotHash     string
-	Confirm          bool
+	SnapshotHash     string // may be "" for a draft that a person wrote
 	IdempotencyKey   string
 }
 
@@ -343,13 +342,14 @@ func (m *Mail) Submit(ctx context.Context, by domain.Caller, mailboxID, draftID 
 	if err != nil {
 		return domain.Submission{}, err
 	}
-	if !in.Confirm {
-		return domain.Submission{}, domain.ErrConfirmationRequired
-	}
 	hash := sha256.Sum256(fmt.Appendf(nil, "%d %s", in.ExpectedRevision, in.SnapshotHash))
 	request := domain.SubmitRequest{MailboxID: mailboxID, DraftID: draftID, By: by.Actor(), IdempotencyKey: in.IdempotencyKey, RequestHash: hex.EncodeToString(hash[:])}
 	return m.submit(ctx, request, func(s domain.SubmitState) (domain.Submission, error) {
-		return s.Submission(request.By, in.ExpectedRevision, in.SnapshotHash)
+		seen := in.SnapshotHash
+		if seen == "" && !s.Draft.NeedsApproval() {
+			seen = s.Draft.SnapshotHash() // the revision says which content that is
+		}
+		return s.Submission(request.By, in.ExpectedRevision, seen)
 	})
 }
 

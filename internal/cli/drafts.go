@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"mime"
 	netmail "net/mail"
@@ -347,16 +346,20 @@ func requestReview(c *connection) *cobra.Command {
 	return cmd
 }
 
+// unneeded is a flag that commands had to have once. Scripts may still give it.
+func unneeded(cmd *cobra.Command, name string) {
+	cmd.Flags().Bool(name, false, "not needed any more")
+	if err := cmd.Flags().MarkHidden(name); err != nil {
+		panic(err) // it was just added
+	}
+}
+
 func submit(c *connection) *cobra.Command {
 	var s shown
-	var confirm bool
 	var key, authorization string
 	var authorized int64
 	cmd := &cobra.Command{Use: "submit <mailbox-id> <draft-id>", Short: "Send a draft", Long: `Sends a draft, which can't be undone. Look at it with "uplink drafts get" first.
 An agent sends its own drafts with --authorization, which "uplink sending list" names.`, Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		if !confirm {
-			return errors.New("nothing was sent: add --confirm to send this draft")
-		}
 		api, err := c.open(cmd)
 		if err != nil {
 			return err
@@ -394,7 +397,7 @@ An agent sends its own drafts with --authorization, which "uplink sending list" 
 		return c.show(cmd, sent, func(p *page) { p.submission(sent) })
 	}}
 	s.addFlags(cmd)
-	cmd.Flags().BoolVar(&confirm, "confirm", false, "really send it")
+	unneeded(cmd, "confirm")
 	cmd.Flags().StringVar(&key, "idempotency-key", "", "the same key sends the same draft only once (default a new one)")
 	cmd.Flags().StringVar(&authorization, "authorization", "", "for agents: ID of the sending rule to send under")
 	cmd.Flags().Int64Var(&authorized, "authorization-revision", 0, "the revision of the rule that you looked at (default the current one)")

@@ -305,17 +305,8 @@ func TestCLIDraftLifecycleAndDirectAttachments(t *testing.T) {
 		if got = read[uplinkv1.Draft](writer, "drafts", "request-review", box, id); got.Status != uplinkv1.DraftStatus_DRAFT_STATUS_PENDING_REVIEW {
 			d.Errorf("%v", got)
 		}
-		writer.fails("nothing was sent: add --confirm", "drafts", "submit", box, id)
-		for _, m := range provider.Sent() { // also by the tests beside this one
-			if m.Body["subject"] == title {
-				d.Errorf("sent without --confirm: %v", m)
-			}
-		}
-		if l := read[uplinkv1.ListSubmissionsResponse](writer, "submissions", "list", box); len(l.Submissions) != 0 {
-			d.Errorf("sent without --confirm: %v", l)
-		}
-		writer.fails("snapshot_conflict, HTTP 409", "drafts", "submit", box, id, "--confirm", "--snapshot-hash", strings.Repeat("0", 64))
-		same := []string{"drafts", "submit", box, id, "--confirm", "--idempotency-key", "synthetic-key", "--revision", "7", "--snapshot-hash", got.SnapshotHash}
+		writer.fails("snapshot_conflict, HTTP 409", "drafts", "submit", box, id, "--snapshot-hash", strings.Repeat("0", 64))
+		same := []string{"drafts", "submit", box, id, "--idempotency-key", "synthetic-key", "--revision", "7", "--snapshot-hash", got.SnapshotHash}
 		if got.Revision != 7 {
 			d.Fatal(got.Revision)
 		}
@@ -375,7 +366,7 @@ func TestCLISubmissionsEventsAndStorage(t *testing.T) {
 		cursor := all.NextCursor
 		writer.fails(`"mailbox"`, "events", "list")
 
-		sent := read[uplinkv1.Submission](writer, "drafts", "submit", box, draft.Id, "--confirm")
+		sent := read[uplinkv1.Submission](writer, "drafts", "submit", box, draft.Id)
 		// What happened after the cursor comes at once, and then the command ends.
 		if e := read[uplinkv1.MailboxEvent](writer, "events", "watch", "--mailbox", box, "--after", cursor, "--once", "--timeout", "20s"); e.MailboxId != box || e.EventId == cursor {
 			d.Errorf("%v", e)
@@ -425,6 +416,47 @@ func TestCLISubmissionsEventsAndStorage(t *testing.T) {
 	})
 }
 
+func TestHumanDraftSendsDirectlyWithoutConfirmCeremony(t *testing.T) {
+	each(t, func(d *daemon) {
+		d.withFiles()
+		box, sender := d.sendable()
+		admin := d.person("admin")
+		dom := read[uplinkv1.ListDomainsResponse](admin, "domains", "list").Domains[0].Id
+		robots := read[uplinkv1.Mailbox](admin, "mailboxes", "create", "--name", "Robot", "--class", "agent", "--assigned-agent", "agt_1").Id
+		robot := read[uplinkv1.SenderIdentity](admin, "senders", "create", "--domain", dom, "--mailbox", robots, "--address", "robot@cli.example").Id
+		d.allow("writer", robots, "uplink:mailbox:read", "uplink:mailbox:draft", "uplink:mailbox:send")
+		d.allow("approver", robots, "uplink:mailbox:read", "uplink:mailbox:send", "uplink:mailbox:approve_send")
+		policy := d.admin("200", "GET", "/v1/policy/shared", nil)["snapshot"].(obj)["policy"].(obj)
+		scope := obj{"mailbox": robots}
+		policy["rules"] = append(policy["rules"].([]any), obj{"principals": []string{"agent:agt_1"}, "grants": []obj{{"permission": "uplink:mailbox:read", "scope": scope},
+			{"permission": "uplink:mailbox:draft", "scope": scope}}})
+		d.admin("200", "PUT", "/v1/policy/shared", obj{"draft": obj{"policy": policy}})
+		writer, approver, agent := d.person("writer"), d.person("approver"), d.agent(robots)
+		draft := func(by *person, box, sender string) string {
+			d.Helper()
+			return read[uplinkv1.Draft](by, "drafts", "create", box, "--from", sender, "--to", "kim@example.org", "--subject", "Plans", "--body", "Hello").Id
+		}
+
+		// A person's draft goes out with one command, and scripts may still confirm it.
+		for _, more := range [][]string{nil, {"--confirm"}} {
+			id := draft(writer, box, sender)
+			if s := read[uplinkv1.Submission](writer, append([]string{"drafts", "submit", box, id}, more...)...); s.DraftId != id || s.RecipientCount != 1 {
+				d.Errorf("%v", s)
+			}
+		}
+
+		// An agent's needs its review first, and then somebody who may approve it.
+		id := draft(agent, robots, robot)
+		approver.fails("state_conflict, HTTP 409", "drafts", "submit", robots, id, "--confirm")
+		read[uplinkv1.Draft](agent, "drafts", "request-review", robots, id)
+		agent.fails("permission_denied, HTTP 403", "drafts", "submit", robots, id)
+		writer.fails("permission_denied, HTTP 403", "drafts", "submit", robots, id)
+		if s := read[uplinkv1.Submission](approver, "drafts", "submit", robots, id); s.DraftId != id || s.ApprovedBy.GetSubject() != "approver" {
+			d.Errorf("%v", s)
+		}
+	})
+}
+
 func TestCLIPermissionAndErrorHandling(t *testing.T) {
 	each(t, func(d *daemon) {
 		box, _, sender := d.writable()
@@ -435,7 +467,7 @@ func TestCLIPermissionAndErrorHandling(t *testing.T) {
 		nobody.fails("not_found, HTTP 404", "mail", "list", id)
 		nobody.fails("not_found, HTTP 404", "drafts", "get", id, draft.Id, "--json")
 		writer.fails("revision_conflict, HTTP 409", "drafts", "update", id, draft.Id, "--subject", "x", "--revision", "5")
-		writer.fails("state_conflict, HTTP 409", "drafts", "submit", id, draft.Id, "--confirm") // its domain isn't verified
+		writer.fails("state_conflict, HTTP 409", "drafts", "submit", id, draft.Id) // its domain isn't verified
 		writer.fails("invalid_request, HTTP 400", "drafts", "create", id, "--from", "")
 		writer.fails("is not an ID", "mail", "get", id, "..")
 		writer.fails("unknown command", "mail", "burn")
@@ -467,7 +499,7 @@ func TestCLIPermissionAndErrorHandling(t *testing.T) {
 		link = `{"url":"https://user:synthetic@storage.example/file"}`
 		writer.fails("must be https://", "drafts", "download", "a", "b", "c", "--link-only")
 		// Who can't know if it was sent learns how to ask again.
-		writer.fails("--revision 3 --snapshot-hash abc --idempotency-key again", "drafts", "submit", "a", "b", "--confirm", "--revision", "3", "--snapshot-hash", "abc", "--idempotency-key", "again")
+		writer.fails("--revision 3 --snapshot-hash abc --idempotency-key again", "drafts", "submit", "a", "b", "--revision", "3", "--snapshot-hash", "abc", "--idempotency-key", "again")
 		proxy.Close()
 		writer.fails("Uplink doesn't answer", "health")
 	})

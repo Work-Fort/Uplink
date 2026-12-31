@@ -181,7 +181,7 @@ func (s *server) mailRoutes() {
 			return answer{}, err
 		}
 		sub, err := m.Submit(r.Context(), by, r.PathValue("id"), r.PathValue("draft"), app.SubmitDraft{ExpectedRevision: in.ExpectedRevision,
-			SnapshotHash: in.ExpectedSnapshotHash, Confirm: in.Confirm, IdempotencyKey: in.IdempotencyKey})
+			SnapshotHash: in.ExpectedSnapshotHash, IdempotencyKey: in.IdempotencyKey})
 		return answer{http.StatusAccepted, toSubmission(sub)}, err
 	})
 	s.handle("POST "+draft+"/submit-authorized", func(r *http.Request, by domain.Caller) (answer, error) {

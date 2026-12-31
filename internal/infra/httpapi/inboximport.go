@@ -66,7 +66,7 @@ func (s *server) inboxImportRoutes() {
 func fromSetImport(m *uplinkv1.SetInboxImportRequest) domain.SetInboxImport {
 	return domain.SetInboxImport{MailboxID: m.MailboxId, Mode: enumName[domain.ImportMode](m.ImportMode, prefixImportMode),
 		ExpectedConnectionRevision: m.ExpectedConnectionRevision, ExpectedMailboxRevision: m.ExpectedMailboxRevision, ExpectedBindingRevision: m.ExpectedBindingRevision,
-		ExpectedFingerprint: m.ExpectedAccountFingerprint, ExpectedDigest: m.ExpectedConsentDigest, Confirm: m.Confirm, AcknowledgesWholeInbox: m.AcknowledgesWholeInbox}
+		ExpectedFingerprint: m.ExpectedAccountFingerprint, ExpectedDigest: m.ExpectedConsentDigest}
 }
 
 func inboxProtocol(p domain.InboxProtocol) uplinkv1.InboxImportProtocol {

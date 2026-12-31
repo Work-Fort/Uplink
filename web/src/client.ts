@@ -36,8 +36,6 @@ import {
   ListSuppressionsResponseSchema,
   MailboxQuotaStatusSchema,
   MailboxSchema,
-  PreviewInboxImportRequestSchema,
-  PreviewInboxImportResponseSchema,
   ProblemSchema,
   ProviderConnectionSchema,
   ProviderQuotaStatusSchema,
@@ -352,8 +350,6 @@ export function createClient(apiBase: string) {
 
     // A whole inbox that goes to one mailbox.
     getInboxImport: (connectionId: string, signal?: AbortSignal) => ask(GetInboxImportResponseSchema, inbox(connectionId), signal),
-    previewInboxImport: (connectionId: string, m: MessageInitShape<typeof PreviewInboxImportRequestSchema>) =>
-      tell('POST', `${inbox(connectionId)}/preview`, PreviewInboxImportRequestSchema, m, PreviewInboxImportResponseSchema),
     setInboxImport: (connectionId: string, m: MessageInitShape<typeof SetInboxImportRequestSchema>) =>
       tell('PUT', inbox(connectionId), SetInboxImportRequestSchema, m, InboxImportBindingSchema),
     revokeInboxImport: (connectionId: string, m: MessageInitShape<typeof RevokeInboxImportRequestSchema>) =>

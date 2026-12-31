@@ -278,7 +278,7 @@ func (f *fort) draft(by domain.Caller, to ...string) domain.Draft {
 }
 
 func (f *fort) submit(d domain.Draft, key string) (domain.Submission, error) {
-	return f.mail.Submit(f.Context(), ann, f.box.ID, d.ID, app.SubmitDraft{ExpectedRevision: d.Revision, SnapshotHash: d.SnapshotHash(), Confirm: true, IdempotencyKey: key})
+	return f.mail.Submit(f.Context(), ann, f.box.ID, d.ID, app.SubmitDraft{ExpectedRevision: d.Revision, SnapshotHash: d.SnapshotHash(), IdempotencyKey: key})
 }
 
 func (f *fort) submitted(to ...string) domain.Submission {
@@ -505,7 +505,7 @@ func TestSubmitReplay(t *testing.T) {
 		}
 		_, err := f.submit(d, "two")
 		f.fails(err, domain.ErrStateConflict)
-		_, err = f.mail.Submit(f.Context(), ann, f.box.ID, d.ID, app.SubmitDraft{ExpectedRevision: 9, SnapshotHash: d.SnapshotHash(), Confirm: true, IdempotencyKey: "one"})
+		_, err = f.mail.Submit(f.Context(), ann, f.box.ID, d.ID, app.SubmitDraft{ExpectedRevision: 9, SnapshotHash: d.SnapshotHash(), IdempotencyKey: "one"})
 		f.fails(err, domain.ErrIdempotencyConflict)
 		f.dispatch(ids[0], domain.SubmissionAccepted, 1)
 		f.later(time.Hour)
