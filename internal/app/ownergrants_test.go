@@ -49,7 +49,7 @@ func TestBYOSMTPSendWithoutDomainVerification(t *testing.T) {
 			f.Helper()
 			d, err := f.mail.CreateDraft(ctx, ben, s.MailboxID, domain.DraftContent{SenderIdentityID: s.ID, Subject: "Plans", BodyText: "Hello", To: []domain.EmailAddress{{Address: "kim@example.org"}}})
 			f.ok(err)
-			return f.mail.Submit(ctx, ben, s.MailboxID, d.ID, app.SubmitDraft{ExpectedRevision: d.Revision, SnapshotHash: d.SnapshotHash(), Confirm: true, IdempotencyKey: "key"})
+			return f.mail.Submit(ctx, ben, s.MailboxID, d.ID, app.SubmitDraft{ExpectedRevision: d.Revision, SnapshotHash: d.SnapshotHash(), IdempotencyKey: "key"})
 		}
 
 		conn, own, sender := setUp(domain.AdapterIMAPSMTP, "own.example")
@@ -208,7 +208,7 @@ func TestHumanMailboxExplicitAgentGrantAndDenial(t *testing.T) {
 				_, err = f.sendAs(dev, d, domain.SendAuthorization{ID: "asa_none", Revision: 1}, "key")
 				f.fails(err, domain.ErrAuthorizationRequired)
 				f.access.allow(dev, f.box.ID, send)
-				_, err = f.mail.Submit(ctx, dev, f.box.ID, d.ID, app.SubmitDraft{ExpectedRevision: d.Revision, SnapshotHash: d.SnapshotHash(), Confirm: true, IdempotencyKey: "key"})
+				_, err = f.mail.Submit(ctx, dev, f.box.ID, d.ID, app.SubmitDraft{ExpectedRevision: d.Revision, SnapshotHash: d.SnapshotHash(), IdempotencyKey: "key"})
 				f.fails(err, domain.ErrPermissionDenied)
 
 				made := f.authorization(anyone, unlimited)

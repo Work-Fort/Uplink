@@ -151,7 +151,7 @@ describe('the module', () => {
 
   it('keeps the address, and follows it', async () => {
     await open();
-    el.querySelector<HTMLElement>('tbody a')!.click();
+    el.querySelector<HTMLElement>('.up-mail a')!.click();
     await settle();
     expect(window.location.pathname).toBe('/forts/home/uplink/mailboxes/mbx_support/inbox/dlv_order');
     expect(el.querySelector('h2')!.textContent).toBe('Question about my order');
@@ -171,10 +171,10 @@ describe('a folder', () => {
     answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (c.path.includes('page_token') ? { deliveries: [list.deliveries[1]] } : { ...list, next_page_token: 'p2' }) });
     await open();
     expect(calls.find((c) => c.path.includes('/deliveries'))!.path).toBe(`${BOX}/deliveries?folder=DELIVERY_FOLDER_INBOX&page_size=25`);
-    expect(el.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(el.querySelectorAll('.up-mail')).toHaveLength(2);
     await send(el.querySelector('void-pagination')!, 'void-change', { value: 2 });
     expect(calls.at(-1)!.path).toContain('page_token=p2');
-    expect(el.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(el.querySelectorAll('.up-mail')).toHaveLength(1);
     answer({ [`GET ${BOX}/deliveries`]: {} });
     await send(el.querySelector('void-input[type="search"]')!, 'void-input', { value: 'invoice' });
     expect(calls.at(-1)!.path).toContain('q=invoice');
@@ -183,13 +183,36 @@ describe('a folder', () => {
   });
 
   it('asks for mailboxes a page at a time', async () => {
-    const mailboxes = Array.from({ length: 50 }, (_, i) => ({ id: `mbx_${i}`, name: `Box ${i}`, unread_count: '0', mailbox_class: 'MAILBOX_CLASS_HUMAN' }));
-    answer({ 'GET /mailboxes': { mailboxes, next_page_token: 'more' } });
+    const page = (from: number) => Array.from({ length: 50 }, (_, i) => ({ id: `mbx_${from + i}`, name: `Box ${from + i}`, unread_count: '4', mailbox_class: 'MAILBOX_CLASS_HUMAN' }));
+    answer({ 'GET /mailboxes': (c: Call) => (c.path.includes('page_token=more') ? { mailboxes: page(50) } : { mailboxes: page(0), next_page_token: 'more' }) });
     await open(`${BOX}/inbox`);
+    const boxes = () => [...el.querySelectorAll('.up-mailboxes a')];
     expect(sent('GET', '/mailboxes')).toHaveLength(1);
-    expect(el.querySelector('select')!.options).toHaveLength(51); // and the one that is open
-    expect(el.querySelector('select')!.value).toBe('mbx_support');
-    expect(el.querySelector('void-pagination')!.getAttribute('aria-label')).toBe('Mailbox');
+    expect(boxes()).toHaveLength(9); // the first few, and the one that is open
+    expect(el.querySelector('.up-mailboxes a[aria-current]')!.textContent).toContain('Support');
+    expect(boxes()[1]!.textContent).toBe('Box 04');
+    await press('Show more');
+    expect(sent('GET', '/mailboxes').map((c) => c.path)).toEqual(['/mailboxes?page_size=50', '/mailboxes?page_size=50&page_token=more']);
+    expect(boxes()).toHaveLength(59);
+    await press('Show more');
+    expect(boxes()).toHaveLength(101);
+    expect(buttons('Show more')).toHaveLength(0);
+    expect(sent('GET', '/mailboxes')).toHaveLength(2);
+  });
+
+  it('shows only what is unread or starred when asked to', async () => {
+    const list = fixture('deliveries');
+    const [star, plain] = list.deliveries;
+    // The first starred one is on the second page.
+    answer({ [`GET ${BOX}/deliveries`]: (c: Call) => (!c.path.includes('page_size=100') ? list : c.path.includes('page_token') ? { deliveries: [star] } : { deliveries: [plain], next_page_token: 'p2' }) });
+    await open(`${BOX}/inbox`);
+    const filters = el.querySelector('void-segmented-control')!;
+    expect([...filters.children].map((c) => c.textContent)).toEqual(['All', 'Unread', 'Starred']);
+    await send(filters, 'void-change', { value: 'unread' });
+    expect(calls.at(-1)!.path).toContain('unread_only=true');
+    await send(filters, 'void-change', { value: 'starred' });
+    expect(calls.at(-1)!.path).toContain('page_token=p2');
+    expect([...el.querySelectorAll('.up-what')].map((s) => s.textContent)).toEqual(['Question about my order']);
   });
 
   it('says when there is nothing', async () => {
@@ -630,7 +653,7 @@ describe('quarantine', () => {
 });
 
 describe('settings', () => {
-  const nav = () => inRow('nav a', 'More views');
+  const nav = () => [...el.querySelectorAll(':is(.up-folders, .up-utilities) a .up-label')].map((e) => e.textContent);
   const tabs = () => inRow('void-tabs-trigger', 'More settings');
 
   it('are there only for those who may use them', async () => {
@@ -1177,8 +1200,8 @@ describe('inbox import', () => {
 
   it('is told on the messages that it brought in, and only on those', async () => {
     await open(`${BOX}/inbox`);
-    const rows = [...el.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('void-badge')].map((b) => b.textContent));
-    expect(rows).toEqual([['Unread', 'Attachments 1'], ['Imported']]);
+    const rows = [...el.querySelectorAll('.up-mail')].map((r) => [...r.querySelectorAll('[role="img"], void-badge')].map((b) => b.getAttribute('aria-label') ?? b.textContent));
+    expect(rows).toEqual([['Unread', 'Attachments 1', 'Starred'], ['Imported']]);
   });
 
   it.each([
@@ -1196,8 +1219,9 @@ describe('inbox import', () => {
 
   it('is not told in a message with a verified envelope', async () => {
     await open(`${BOX}/inbox/dlv_order`);
-    expect(text()).toContain('Sender checks');
-    expect(text()).not.toContain('Imported');
+    const message = el.querySelector('.up-sheet')!.textContent;
+    expect(message).toContain('Sender checks');
+    expect(message).not.toContain('Imported');
   });
 });
 

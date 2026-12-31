@@ -8,6 +8,20 @@ export function when(t: Timestamp | undefined): string {
   return t ? timestampDate(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : NONE;
 }
 
+/** As short as a list needs it: the time today, the day before that, and the year only when it is another. */
+export function brief(t: Timestamp | undefined, now = new Date()): string {
+  if (!t) return NONE;
+  const date = timestampDate(t);
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(now) - midnight(date)) / 86_400_000);
+  if (days === 0) return date.toLocaleTimeString(undefined, { timeStyle: 'short' });
+  if (days === 1) {
+    const text = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(-1, 'day');
+    return text.charAt(0).toLocaleUpperCase() + text.slice(1);
+  }
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
+
 const UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'] as const;
 
 export function size(bytes: bigint): string {
@@ -35,6 +49,15 @@ export function showAddress(a: Address | undefined): string {
   if (!name) return a.address;
   const plain = /^[^",;<>\\]*$/.test(name);
   return `${plain ? name : `"${name.replace(/["\\]/g, '\\$&')}"`} <${a.address}>`;
+}
+
+/** For a list, where there is room for one of them. The whole address is in the message. */
+export const showName = (a: Address | undefined): string => inLine(a?.displayName ?? '').trim() || a?.address || NONE;
+
+/** Up to two letters that stand for someone. */
+export function initials(name: string): string {
+  const words = name.replace(/@.*$/, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return words.slice(0, 2).map((w) => [...w][0]!.toLocaleUpperCase()).join('');
 }
 
 export const showAddresses = (list: readonly Address[]): string => list.map(showAddress).join(', ');

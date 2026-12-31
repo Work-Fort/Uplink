@@ -5,6 +5,7 @@ import { ReprocessOutcome, type QuarantinedItem } from '@workfort/proto';
 import { createKeys } from './client';
 import { COPY, named, QUARANTINED } from './copy';
 import { size, when } from './format';
+import { Pane } from './layout';
 import { useDesk } from './nav';
 import { ActionDialog, Badge, Button, createAction, createList, Facts, Failure, ListTable } from './ui';
 
@@ -30,7 +31,7 @@ export function Quarantine() {
   };
   const reason = (i: QuarantinedItem) => named(QUARANTINED, i.reason);
   return (
-    <void-stack>
+    <Pane title={COPY.nav.quarantine} padded>
       <Failure error={action.error()} />
       <ListTable
         list={list}
@@ -82,6 +83,6 @@ export function Quarantine() {
           </ActionDialog>
         )}
       </Show>
-    </void-stack>
+    </Pane>
   );
 }

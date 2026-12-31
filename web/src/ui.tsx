@@ -6,10 +6,11 @@ import type { MailboxEventKind } from '@workfort/proto';
 import { APIError, type Page, type PageRequest } from './client';
 import { COPY, FIELDS, NONE } from './copy';
 import { on } from './events';
+import { Icon } from './icons';
 import { useDesk } from './nav';
 import { createQuery, type Answer } from './query';
 
-export type Color = 'default' | 'error' | 'warning' | 'success' | 'info';
+export type Color = 'default' | 'error' | 'warning' | 'success' | 'info' | 'notice';
 
 export function Button(props: {
   onPress: () => void;
@@ -55,7 +56,8 @@ export function Menu(props: { label: string; items: readonly MenuItem[]; current
       <void-dropdown-menu>
         <void-dropdown-menu-trigger>
           <void-button variant={current() ? 'outline' : 'ghost'} aria-label={current() ? `${props.label}: ${current()}` : props.label}>
-            {current() ? `${current()} ⋯` : '⋯'}
+            {current()}
+            <Icon name="more" />
           </void-button>
         </void-dropdown-menu-trigger>
         <void-dropdown-menu-content>
@@ -293,6 +295,20 @@ export function useLive(kinds: readonly MailboxEventKind[], reload: () => void, 
   });
 }
 
+/** Asks again after something was changed here, which the live events may not tell. */
+export function useChanges(reload: () => void): void {
+  onCleanup(useDesk().onChanged(reload));
+}
+
+/** One of a few, all of them in sight. */
+export function Segments(props: { label: string; value: string; options: readonly Option[]; onChange: (value: string) => void }) {
+  return (
+    <void-segmented-control size="sm" class="up-filters" aria-label={props.label} prop:value={props.value} ref={on<{ value: string }>('void-change', (d) => props.onChange(d.value))}>
+      <For each={props.options}>{(o) => <void-segmented-control-item value={o.value}>{o.label}</void-segmented-control-item>}</For>
+    </void-segmented-control>
+  );
+}
+
 /**
  * A dialog that does one thing. It stays open with the reason when that fails,
  * and closes once it is done.
@@ -428,18 +444,21 @@ export function Badge(props: { color?: Color; filled?: boolean; children: string
 
 /** Labels and values. A pair without a value is left out. */
 export function Facts(props: { of: readonly (readonly [label: string, value: string])[] }) {
+  const known = () => props.of.filter(([, value]) => value !== '' && value !== NONE);
   return (
-    <void-description-list justify="start">
-      <dl>
-        <For each={props.of.filter(([, value]) => value !== '' && value !== NONE)}>
-          {([label, value]) => (
-            <div>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          )}
-        </For>
-      </dl>
-    </void-description-list>
+    <Show when={known().length > 0}>
+      <void-description-list justify="start">
+        <dl>
+          <For each={known()}>
+            {([label, value]) => (
+              <div>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            )}
+          </For>
+        </dl>
+      </void-description-list>
+    </Show>
   );
 }

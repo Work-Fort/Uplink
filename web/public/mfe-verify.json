@@ -251,7 +251,7 @@
         {
           "action": "expect_visible",
           "target": {
-            "role": "table",
+            "role": "list",
             "name": "Sent"
           }
         },
