@@ -338,9 +338,10 @@ describe('the mailboxes in the sidebar', () => {
     await vi.waitFor(() => expect(others()!.open).toBe(true));
     await settle();
   };
-  const search = async (value: string) => {
+  /** Searches, and waits until these are what is listed. */
+  const search = async (value: string, found: string[]) => {
     el.querySelector('.up-others void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
-    await new Promise((done) => setTimeout(done, 400));
+    await vi.waitFor(() => expect(texts(listed())).toEqual(found), { timeout: 4_000 });
   };
   /** The same on a computer and in the drawer of a phone. */
   const sizes = async (check: () => Promise<void>) => {
@@ -359,7 +360,7 @@ describe('the mailboxes in the sidebar', () => {
   };
 
   it('sidebar shows at most three mailboxes and opens others dropdown for more', async () => {
-    many(120);
+    many(101); // the fewest that take three pages
     await sizes(async () => {
       expect(inline()).toEqual(['Personal', 'Support', 'Vendors']);
       expect(names([opener()])).toEqual(['Others4+']); // unread ones, of those that are known
@@ -372,16 +373,15 @@ describe('the mailboxes in the sidebar', () => {
       expect(texts(listed()).slice(0, 3)).toEqual(['Billing4', 'Careers', 'Press']); // each with what is unread
       expect([listed().length, asked()]).toEqual([47, 1]);
       more()!.click();
-      await settle();
-      expect([listed().length, asked()]).toEqual([97, 2]);
+      await vi.waitFor(() => expect([listed().length, asked()]).toEqual([97, 2]), { timeout: 4_000 });
       expect(others()!.open).toBe(true);
       // One that no page had yet is found too.
-      await search('BOX119@');
-      expect([texts(listed()), asked()]).toEqual([['Team 119'], 3]);
+      await search('BOX100@', ['Team 100']);
+      expect(asked()).toBe(3);
       expect(more()).toBeUndefined();
-      await search('nobody');
+      await search('nobody', []);
       expect(el.querySelector('.up-found')!.textContent).toContain('No mailboxes available.');
-      await search('bill');
+      await search('bill', ['Billing4']);
       listed()[0]!.click();
       await settle();
       expect(place()).toBe('/uplink/mailboxes/mbx_3/inbox');
@@ -395,7 +395,7 @@ describe('the mailboxes in the sidebar', () => {
       await show();
       expect(texts(listed())[0]).toBe('Vendors3'); // it made room, and isn't lost
     });
-  });
+  }, 20_000); // both sizes, one after the other, with a hundred mailboxes
 
   it('sidebar omits others dropdown when three or fewer mailboxes exist', async () => {
     for (const total of [2, 3]) {
