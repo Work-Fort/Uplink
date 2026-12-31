@@ -132,12 +132,12 @@ it('max four controls per action row across views', async () => {
     expect(texts(tabRow().slice(0, -1))).toEqual(['Providers', 'Domains']);
     expect(trigger('More settings')).toBeDefined();
   }
-  for (const [route, ready] of [['/quarantine', 'table'], ['/quarantine/qrt_1', 'h2'], [`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, 'table'], [`${BOX}/drafts`, '.up-mail'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
+  for (const [route, ready] of [['/quarantine', 'table'], ['/quarantine/qrt_1', 'h2'], [`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, '.up-mail'], [`${BOX}/drafts`, '.up-mail'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
     await open(route, ready);
     narrow();
   }
   vi.stubGlobal('innerWidth', 390);
-  for (const [route, ready] of [[`${BOX}/inbox`, '.up-mail'], [`${BOX}/inbox/dlv_order`, 'h2'], [`${BOX}/drafts/new`, 'void-textarea'], ['/quarantine/qrt_1', 'h2'], ['/settings', 'table']] as const) {
+  for (const [route, ready] of [[`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, '.up-mail'], [`${BOX}/inbox/dlv_order`, 'h2'], [`${BOX}/drafts/new`, 'void-textarea'], ['/quarantine/qrt_1', 'h2'], ['/settings', 'table']] as const) {
     await open(route, ready, false);
     narrow();
   }
@@ -310,7 +310,7 @@ describe('every view is reachable from the sidebar, and every settings tab', () 
 });
 
 it('shows every status of sent mail by default, and says what is unread or starred', async () => {
-  await open(`${BOX}/sent`, 'table');
+  await open(`${BOX}/sent`, '.up-mail');
   const all = [...el.querySelectorAll('option')].find((o) => o.value === '0')!;
   expect([all.textContent, all.selected]).toEqual(['All statuses', true]);
   await open(`${BOX}/inbox`, '.up-mail');
@@ -339,19 +339,23 @@ describe('the mailboxes in the sidebar', () => {
     for (const m of all) instead[`GET /mailboxes/${m.id}`] = m;
   };
   const others = () => el.querySelector<HTMLElement & { open: boolean }>('.up-others');
-  const opener = () => others()!.querySelector<HTMLElement>('void-popover-trigger > void-button, void-collapsible-trigger')!;
+  const opener = () => others()!.querySelector<HTMLElement>('.up-others-row')!;
   const inline = () => texts([...el.querySelectorAll('.up-mailboxes .up-label')]);
   const listed = () => [...el.querySelectorAll<HTMLElement>('.up-found a')];
   const more = () => [...el.querySelectorAll<HTMLElement>('.up-found void-button')].find((b) => name(b) === 'Show more');
   const asked = () => calls.filter((c) => c.path.startsWith('/mailboxes?')).length;
+  const phone = () => window.innerWidth < 768;
+  /** What the others are listed in: beside their row, or a sheet of its own. */
+  const panel = () => el.querySelector<HTMLElement>(phone() ? 'void-drawer.up-panel' : '.up-others void-popover-content');
+  const isOpen = () => (phone() ? panel() !== null : others()!.open);
   const show = async () => {
     opener().click();
-    await vi.waitFor(() => expect(others()!.open).toBe(true));
+    await vi.waitFor(() => expect(isOpen()).toBe(true));
     await settle();
   };
   /** Searches, and waits until these are what is listed. */
   const search = async (value: string, found: string[]) => {
-    el.querySelector('.up-others void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
+    panel()!.querySelector('void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
     await vi.waitFor(() => expect(texts(listed())).toEqual(found), { timeout: 4_000 });
   };
   /** The same on a computer and in the drawer of a phone. */
@@ -377,15 +381,15 @@ describe('the mailboxes in the sidebar', () => {
       expect(names([opener()])).toEqual(['Others4+']); // unread ones, of those that are known
       expect(controls(opener().parentElement!)).toHaveLength(1);
       await show();
-      // The drawer has no room beside it, so there they unfold in it.
-      expect(others()!.localName).toBe(el.querySelector('void-drawer') ? 'void-collapsible' : 'void-popover');
-      const field = el.querySelector('.up-others void-input')!;
+      // The drawer has no room beside it, so a sheet takes its place.
+      expect(el.querySelectorAll('void-drawer')).toHaveLength(phone() ? 1 : 0);
+      const field = panel()!.querySelector('void-input')!;
       expect([name(field), field.getAttribute('placeholder')]).toEqual(['Find a mailbox', 'Find a mailbox']);
       expect(texts(listed()).slice(0, 3)).toEqual(['Billing4', 'Careers', 'Press']); // each with what is unread
       expect([listed().length, asked()]).toEqual([47, 1]);
       more()!.click();
       await vi.waitFor(() => expect([listed().length, asked()]).toEqual([97, 2]), { timeout: 4_000 });
-      expect(others()!.open).toBe(true);
+      expect(isOpen()).toBe(true);
       // One that no page had yet is found too.
       await search('BOX100@', ['Team 100']);
       expect(asked()).toBe(3);
@@ -400,13 +404,39 @@ describe('the mailboxes in the sidebar', () => {
         el.querySelector<HTMLElement>('void-button[aria-label="Menu"]')!.click(); // choosing closed the drawer
         await settle();
       }
-      expect(others()!.open).toBe(false);
+      expect(isOpen()).toBe(false);
       expect(inline()).toEqual(['Personal', 'Support', 'Billing']);
       expect(el.querySelector('.up-mailboxes a[aria-current]')!.textContent).toBe('Billing4');
       await show();
       expect(texts(listed())[0]).toBe('Vendors3'); // it made room, and isn't lost
     });
   }, 20_000); // both sizes, one after the other, with a hundred mailboxes
+
+  it('sidebar unread counts use blue, review uses red, and others sums hidden mailboxes', async () => {
+    many(6);
+    const NUMBERS = ['3', '2', '5', '1200', '7', '1']; // the last three are hidden
+    const all = instead['GET /mailboxes'] as (q: URLSearchParams) => { mailboxes: any[] };
+    let next: object = {};
+    instead['GET /mailboxes'] = (q: URLSearchParams) => ({ mailboxes: all(q).mailboxes.map((m, i) => ({ ...m, unread_count: NUMBERS[i] })), ...next });
+    instead['GET /mailboxes/mbx_support'] = 404;
+    const badge = (row: Element) => {
+      const b = row.querySelector('void-badge')!;
+      return [b.textContent, b.getAttribute('color')];
+    };
+    await sizes(async () => {
+      expect([...el.querySelectorAll('.up-mailboxes > a')].map(badge)).toEqual([['3', 'info'], ['2', 'info'], ['5', 'info']]);
+      expect(badge(opener())).toEqual(['1208', 'info']);
+      // The name first, then how many, then the dots: nothing before it, and no arrow.
+      expect([...opener().children].map((c) => c.className)).toEqual(['up-label', 'up-count', 'up-icon']);
+      const folder = (label: string) => [...el.querySelectorAll('.up-folders > a')].find((a) => a.querySelector('.up-label')!.textContent === label)!;
+      expect(badge(folder('Inbox'))).toEqual(['2', 'info']);
+      expect(badge(folder('Review'))).toEqual(['1', 'error']);
+    });
+    next = { next_page_token: '6' }; // there are more that nobody has counted
+    vi.stubGlobal('innerWidth', 1024);
+    await open(`${BOX}/inbox`, '.up-mail');
+    expect(badge(opener())).toEqual(['1208+', 'info']);
+  }, 20_000);
 
   it('sidebar omits others dropdown when three or fewer mailboxes exist', async () => {
     for (const total of [2, 3]) {

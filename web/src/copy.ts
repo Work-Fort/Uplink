@@ -137,6 +137,7 @@ export const COPY = {
   dailyLimit: 'Daily limit',
   monthlyLimit: 'Monthly limit',
   hourlyLimit: 'Hourly limit',
+  capHelp: 'Optional Uplink send cap. Leave blank for no Uplink limit.',
   capabilities: 'Capabilities',
   domain: 'Domain',
   sendingProvider: 'Sending provider',

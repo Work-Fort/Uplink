@@ -30,7 +30,8 @@
           "state": "SUBMISSION_RECIPIENT_STATE_DELIVERED",
           "updated_at": "2026-12-21T07:15:00Z"
         }
-      ]
+      ],
+      "delivery_id": "dlv_rule"
     },
     {
       "id": "sub_revoked",
@@ -92,7 +93,8 @@
           "state": "SUBMISSION_RECIPIENT_STATE_DELIVERED",
           "updated_at": "2026-12-21T07:15:00Z"
         }
-      ]
+      ],
+      "delivery_id": "dlv_approved"
     }
   ]
 }

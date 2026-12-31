@@ -106,6 +106,26 @@
       "path": "/v1/events",
       "status": 403,
       "file": "events-denied.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/deliveries?folder=DELIVERY_FOLDER_SENT&page_size=100",
+      "file": "sent-deliveries.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_helper/deliveries?folder=DELIVERY_FOLDER_SENT&page_size=100",
+      "file": "agent-sent-deliveries.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/drafts/drf_invoice",
+      "file": "draft-submitted.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/deliveries/dlv_shipped",
+      "file": "sent-delivery.json"
+    },
+    {
+      "path": "/v1/mailboxes/mbx_support/submissions/sub_1",
+      "file": "submission.json"
     }
   ],
   "journeys": [
@@ -262,8 +282,28 @@
         {
           "action": "expect_visible",
           "target": {
-            "role": "table",
+            "text": "Your order has shipped"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "combobox",
             "name": "Status"
+          }
+        },
+        {
+          "action": "click",
+          "target": {
+            "role": "link",
+            "name": "Your order has shipped"
+          }
+        },
+        {
+          "action": "expect_visible",
+          "target": {
+            "role": "heading",
+            "name": "Your order has shipped"
           }
         }
       ]
@@ -495,8 +535,8 @@
         {
           "action": "expect_visible",
           "target": {
-            "role": "table",
-            "name": "Status"
+            "role": "list",
+            "name": "Sent"
           }
         },
         {

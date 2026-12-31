@@ -1,0 +1,144 @@
+{
+  "deliveries": [
+    {
+      "id": "dlv_reorder",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_reorder",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": false,
+      "received_at": "2026-12-21T08:41:00Z",
+      "sent_at": "2026-12-21T08:41:00Z",
+      "revision": "1",
+      "from": {
+        "address": "support@example.com",
+        "display_name": "Example Support"
+      },
+      "to": [
+        {
+          "address": "stock@supplier.example",
+          "display_name": "Supplier Stock"
+        }
+      ],
+      "subject": "Reorder of A5 notebooks",
+      "attachment_count": 1
+    },
+    {
+      "id": "dlv_shipped",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_shipped",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": false,
+      "received_at": "2026-12-21T06:15:00Z",
+      "sent_at": "2026-12-21T06:15:00Z",
+      "revision": "1",
+      "from": {
+        "address": "support@example.com",
+        "display_name": "Example Support"
+      },
+      "to": [
+        {
+          "address": "ann@example.org",
+          "display_name": "Ann Example"
+        }
+      ],
+      "subject": "Your order has shipped"
+    },
+    {
+      "id": "dlv_welcome",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_welcome",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": true,
+      "received_at": "2026-12-20T15:30:00Z",
+      "sent_at": "2026-12-20T15:30:00Z",
+      "revision": "1",
+      "from": {
+        "address": "support@example.com",
+        "display_name": "Example Support"
+      },
+      "to": [
+        {
+          "address": "priya@example.net",
+          "display_name": "Priya Patel"
+        }
+      ],
+      "subject": "Welcome to Example Support"
+    },
+    {
+      "id": "dlv_return",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_return",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": false,
+      "received_at": "2026-12-20T10:12:00Z",
+      "sent_at": "2026-12-20T10:12:00Z",
+      "revision": "1",
+      "from": {
+        "address": "support@example.com",
+        "display_name": "Example Support"
+      },
+      "to": [
+        {
+          "address": "alex@example.org",
+          "display_name": "Alex Chen"
+        }
+      ],
+      "subject": "Your return label",
+      "attachment_count": 1
+    },
+    {
+      "id": "dlv_old",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_old",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": false,
+      "received_at": "2026-12-18T13:20:00Z",
+      "sent_at": "2026-12-18T13:20:00Z",
+      "revision": "1",
+      "from": {
+        "address": "support@example.com",
+        "display_name": "Example Support"
+      },
+      "to": [
+        {
+          "address": "bo@example.net",
+          "display_name": "Bo Example"
+        }
+      ],
+      "subject": "Refund for order 3977"
+    },
+    {
+      "id": "dlv_hours",
+      "mailbox_id": "mbx_support",
+      "thread_key": "thr_hours",
+      "direction": "MAIL_DIRECTION_OUTBOUND",
+      "folder": "DELIVERY_FOLDER_SENT",
+      "is_read": true,
+      "is_starred": true,
+      "received_at": "2026-12-17T09:00:00Z",
+      "sent_at": "2026-12-17T09:00:00Z",
+      "revision": "1",
+      "from": {
+        "address": "support@example.com",
+        "display_name": "Example Support"
+      },
+      "to": [
+        {
+          "address": "ann@example.org",
+          "display_name": "Ann Example"
+        }
+      ],
+      "subject": "Opening hours over the holidays"
+    }
+  ]
+}

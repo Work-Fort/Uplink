@@ -11,7 +11,7 @@ import { readable } from './mailboxes';
 import { Link, useDesk } from './nav';
 import type { Place, View } from './route';
 import { Avatar } from './rows';
-import { Button, createAction, createList, Empty, Failure, Loading, Search } from './ui';
+import { Button, createAction, createList, Empty, Failure, Loading, Search, type Color } from './ui';
 
 const PAGE = 50;
 /** How many are in the sidebar itself. The others are in a menu below them. */
@@ -54,10 +54,11 @@ export function createMailboxes(client: Client) {
 }
 type Mailboxes = ReturnType<typeof createMailboxes>;
 
-function Count(props: { n: number | bigint | string | undefined; strong?: boolean }) {
+/** What is unread is blue. What waits for a person is red. */
+function Count(props: { n: number | bigint | string | undefined; color?: Color; strong?: boolean }) {
   return (
     <Show when={props.n}>
-      <void-badge size="sm" class="up-count" color={props.strong ? 'info' : 'default'} variant={props.strong ? 'filled' : 'outline'}>
+      <void-badge size="sm" class="up-count" color={props.color ?? 'info'} variant={props.strong ? 'filled' : 'outline'}>
         {String(props.n)}
       </void-badge>
     </Show>
@@ -83,45 +84,35 @@ function Box(props: { of: Mailbox; to: Place; current: boolean }) {
   );
 }
 
-/** The mailboxes that aren't in the sidebar itself, some at a time. */
-function Others(props: { mailboxes: Mailboxes; inline: readonly Mailbox[]; mailbox: string; to: (mailbox: string) => Place }) {
-  const desk = useDesk();
-  const [open, setOpen] = createSignal(false, { ownedWrite: true });
+interface OthersProps {
+  mailboxes: Mailboxes;
+  /** Those that are in the sidebar itself. */
+  inline: readonly Mailbox[];
+  mailbox: string;
+  to: (mailbox: string) => Place;
+}
+
+const hidden = (props: Pick<OthersProps, 'mailboxes' | 'inline'>) => props.mailboxes.mine().filter((m) => !props.inline.some((i) => i.id === m.id));
+
+/** The mailboxes that aren't in the sidebar itself, some at a time. It is there only while it is open. */
+function OtherBoxes(props: OthersProps & { went?: () => void }) {
   const [query, setQuery] = createSignal('', { ownedWrite: true });
   const [limit, setLimit] = createSignal(PAGE, { ownedWrite: true });
-  let popover: (HTMLElement & { open: boolean }) | undefined;
-  const others = createMemo(() => props.mailboxes.mine().filter((m) => !props.inline.some((i) => i.id === m.id)));
   // The service can't search them. Someone who does may look for any of them.
   const found = createMemo(() => {
     const q = query().toLowerCase();
-    return q ? props.mailboxes.mine().filter((m) => [label(m), ...m.addresses].some((t) => t.toLowerCase().includes(q))) : others();
+    return q ? props.mailboxes.mine().filter((m) => [label(m), ...m.addresses].some((t) => t.toLowerCase().includes(q))) : hidden(props);
   });
-  const unread = () => {
-    const sum = others().reduce((n, m) => n + (m.unreadCount ?? 0n), 0n);
-    return sum ? `${sum}${props.mailboxes.next() ? '+' : ''}` : '';
-  };
-  // Any that aren't shown yet will do, but a search goes on. While it is closed, nothing is asked for.
-  const enough = () => !open() || found().length >= (query() ? limit() : limit() - PAGE + 1);
+  let gone = false;
+  onCleanup(() => {
+    gone = true;
+  });
+  // Any that aren't shown yet will do, but a search goes on. Once it is closed, nothing is asked for.
+  const enough = () => gone || found().length >= (query() ? limit() : limit() - PAGE + 1);
   const fill = () => props.mailboxes.fill(enough);
-  onCleanup(() => setOpen(false));
-  const opened = () => {
-    setOpen(true);
-    void fill();
-  };
-  const closed = () => {
-    setOpen(false);
-    setQuery('');
-    setLimit(PAGE);
-  };
-  const row = () => (
+  queueMicrotask(() => void fill());
+  return (
     <>
-      <Icon name="more" />
-      <span class="up-label">{COPY.others}</span>
-      <Count n={unread()} />
-    </>
-  );
-  const list = (went?: () => void) => (
-    <Show when={open()}>
       <span class="up-search">
         <Icon name="search" />
         <Search
@@ -138,7 +129,7 @@ function Others(props: { mailboxes: Mailboxes; inline: readonly Mailbox[]; mailb
       <div
         class="up-found"
         onClick={(e: MouseEvent) => {
-          if (e.defaultPrevented) went?.();
+          if (e.defaultPrevented) props.went?.();
         }}
       >
         <void-nav-links orientation="vertical" role="group" aria-label={COPY.others}>
@@ -165,7 +156,25 @@ function Others(props: { mailboxes: Mailboxes; inline: readonly Mailbox[]; mailb
           </Button>
         </Show>
       </div>
-    </Show>
+    </>
+  );
+}
+
+/** The row below the mailboxes, which opens the others: beside it, or on a phone in a sheet of their own. */
+function Others(props: OthersProps & { sheet: () => void }) {
+  const desk = useDesk();
+  const [open, setOpen] = createSignal(false, { ownedWrite: true });
+  let popover: (HTMLElement & { open: boolean }) | undefined;
+  const unread = () => {
+    const sum = hidden(props).reduce((n, m) => n + (m.unreadCount ?? 0n), 0n);
+    return sum ? `${sum}${props.mailboxes.next() ? '+' : ''}` : '';
+  };
+  const row = () => (
+    <>
+      <span class="up-label">{COPY.others}</span>
+      <Count n={unread()} />
+      <Icon name="more" />
+    </>
   );
   return (
     <Show
@@ -177,38 +186,46 @@ function Others(props: { mailboxes: Mailboxes; inline: readonly Mailbox[]; mailb
           align="start"
           ref={(el: HTMLElement) => {
             popover = el as typeof popover;
-            on('void-open', opened)(el);
-            on('void-close', closed)(el);
+            on('void-open', () => setOpen(true))(el);
+            on('void-close', () => setOpen(false))(el);
           }}
         >
           <void-popover-trigger>
-            <void-button variant="ghost">
-              {row()}
-              <Icon name="down" size={14} />
-            </void-button>
+            <void-button variant="ghost" class="up-others-row">{row()}</void-button>
           </void-popover-trigger>
           <void-popover-content>
-            {list(() => {
-              if (popover) popover.open = false;
-            })}
+            <Show when={open()}>
+              <OtherBoxes
+                mailboxes={props.mailboxes}
+                inline={props.inline}
+                mailbox={props.mailbox}
+                to={props.to}
+                went={() => {
+                  if (popover) popover.open = false;
+                }}
+              />
+            </Show>
           </void-popover-content>
         </void-popover>
       }
     >
-      {/* A drawer has no room beside it: they unfold in it. Choosing one closes the drawer. */}
-      <void-collapsible
-        class="up-others"
-        ref={(el: HTMLElement) => {
-          on('void-open', opened)(el);
-          on('void-close', closed)(el);
-        }}
-      >
-        <void-collapsible-trigger>{row()}</void-collapsible-trigger>
-        <void-collapsible-content>
-          <div class="up-unfolded">{list()}</div>
-        </void-collapsible-content>
-      </void-collapsible>
+      <div class="up-others">
+        <void-button variant="ghost" class="up-others-row" aria-haspopup="dialog" ref={on('void-click', () => props.sheet())}>
+          {row()}
+        </void-button>
+      </div>
     </Show>
+  );
+}
+
+/** The others on a phone, over the page. Choosing one closes it. */
+export function OthersSheet(props: OthersProps & { onClose: () => void }) {
+  return (
+    <void-drawer side="bottom" class="up-panel" hide-close aria-label={COPY.others} prop:open={true} ref={on('void-close', () => props.onClose())}>
+      <void-drawer-body>
+        <OtherBoxes mailboxes={props.mailboxes} inline={props.inline} mailbox={props.mailbox} to={props.to} />
+      </void-drawer-body>
+    </void-drawer>
   );
 }
 
@@ -222,6 +239,8 @@ export function Navigation(props: {
   /** How many drafts wait for review. */
   waiting?: string;
   to: (view: View, mailbox?: string) => Place;
+  /** Opens the other mailboxes on a phone, given those that are here. */
+  others: (inline: readonly Mailbox[]) => void;
   compose?: () => void;
 }) {
   // One of the others that is opened takes the last place, and keeps it until another one does.
@@ -253,7 +272,7 @@ export function Navigation(props: {
             <Count n={unread()} strong />
           </Show>
           <Show when={v === 'review'}>
-            <Count n={props.waiting} />
+            <Count n={props.waiting} color="error" />
           </Show>
         </Link>
       )}
@@ -275,7 +294,7 @@ export function Navigation(props: {
             </For>
           </void-nav-links>
           <Show when={more()}>
-            <Others mailboxes={props.mailboxes} inline={boxes()} mailbox={mail() ? props.mailbox : ''} to={toBox} />
+            <Others mailboxes={props.mailboxes} inline={boxes()} mailbox={mail() ? props.mailbox : ''} to={toBox} sheet={() => props.others(boxes())} />
           </Show>
         </div>
         <void-divider />
