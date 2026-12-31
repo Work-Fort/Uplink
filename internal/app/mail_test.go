@@ -779,6 +779,56 @@ func TestReceive(t *testing.T) {
 	})
 }
 
+// Mail that isn't addressed to the mailbox is important only when it wrote to the
+// sender, or in the thread, before.
+func TestImportanceOfCorrespondence(t *testing.T) {
+	each(t, func(f *fort) {
+		ctx, other := f.Context(), f.mailbox("Books", "books@example.com")
+		n := 0
+		arrives := func(mailbox domain.Mailbox, m domain.InboundMessage) domain.DeliverySummary {
+			f.Helper()
+			n++
+			m.ProviderMessageID, m.Files = fmt.Sprint("msg-", n), nil
+			f.ok(f.in.Receive(ctx, f.conn.ID, m))
+			got, err := f.Deliveries(ctx, domain.DeliveryFilter{MailboxID: mailbox.ID}, domain.Page{Limit: 1})
+			f.ok(err)
+			return got[0]
+		}
+		is := func(what string, got domain.DeliverySummary, want bool) {
+			f.Helper()
+			if got.Important != want {
+				f.Errorf("%s: important is %v, want %v", what, got.Important, want)
+			}
+		}
+		from := func(sender, envelope, thread string, answers ...string) domain.InboundMessage {
+			m := inbound(envelope)
+			m.Content.From.Address, m.ThreadID, m.References = sender, thread, answers
+			return m
+		}
+		first := from("kim@example.org", "team@example.com", "<start@example.org>")
+		first.Content.MessageID = "<second@example.org>"
+		asked := arrives(f.box, first)
+		is("a stranger", asked, false)
+
+		// The mailbox answers it.
+		d, err := f.mail.CreateDraft(ctx, ann, f.box.ID, domain.DraftContent{SenderIdentityID: f.sender.ID, To: []domain.EmailAddress{{Address: "kim@example.org"}}, Subject: "Re", BodyText: "Yes", InReplyTo: asked.ID})
+		f.ok(err)
+		sub, err := f.submit(d, "answer")
+		f.ok(err)
+		is("before it was sent", arrives(f.box, from("kim@example.org", "team@example.com", "")), false)
+		f.dispatch(sub.ID, domain.SubmissionAccepted, 1)
+
+		is("who it wrote to", arrives(f.box, from("Kim@Example.org", "team@example.com", "")), true)
+		is("someone else in the thread", arrives(f.box, from("lee@example.org", "team@example.com", "<start@example.org>")), true)
+		is("an answer that names only the last message", arrives(f.box, from("lee@example.org", "team@example.com", "<second@example.org>", "<second@example.org>")), true)
+		is("someone else in another thread", arrives(f.box, from("lee@example.org", "team@example.com", "<other@example.org>", "<other@example.org>")), false)
+		bulk := from("kim@example.org", "team@example.com", "")
+		bulk.Automated = true
+		is("in bulk", arrives(f.box, bulk), false)
+		is("in another mailbox", arrives(other, from("kim@example.org", "books@example.com", "<start@example.org>", "<second@example.org>")), false)
+	})
+}
+
 func TestQuarantine(t *testing.T) {
 	each(t, func(f *fort) {
 		ctx := f.Context()
