@@ -146,3 +146,10 @@ func DecodeBlocks(raw []byte) []BodyBlock {
 type HTMLReader interface {
 	ReadHTML(html string) (text string, blocks []BodyBlock)
 }
+
+// HTMLSanitizer also makes HTML that is safe to send from what somebody wrote. The
+// result is "" when it shows nothing, and stays the same when sanitized again.
+type HTMLSanitizer interface {
+	HTMLReader
+	SanitizeHTML(html string) (string, error)
+}

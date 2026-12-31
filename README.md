@@ -279,6 +279,7 @@ uplink mailboxes list
 uplink mail list <mailbox-id> --folder inbox --query invoice
 uplink drafts create <mailbox-id> --from <sender-identity-id> --to kim@example.org \
   --subject Plans --body-file plans.txt
+uplink drafts update <mailbox-id> <draft-id> --html-file plans.html
 uplink drafts attach <mailbox-id> <draft-id> plans.pdf
 uplink drafts submit <mailbox-id> <draft-id>
 uplink events watch --mailbox <mailbox-id>
@@ -313,6 +314,10 @@ uplink policy set --file policy.hujson
   the one that you looked at. Then a newer one is a conflict.
 - **Attachments** go directly to and from the bucket, without your sign-in. If its
   certificate is from an authority of your own, name that with `--storage-ca-cert`.
+- **Formatted mail:** `--html` or `--html-file` gives a draft an HTML body. Uplink keeps
+  only simple formatting and links (`http`, `https`, `mailto`), and sends it with a
+  plain text part: the one of `--body`, or else one that it makes from the HTML. A new
+  `--body` alone makes the draft plain text again.
 - **Secrets** never go on the command line. `--credential-ref` is the name of one,
   which also has the servers, regions and other settings of the provider.
 - **An inbox import** starts with `inbox-import set`. With the `--preview-token` of

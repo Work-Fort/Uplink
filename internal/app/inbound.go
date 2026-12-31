@@ -278,7 +278,7 @@ func (i *Inbound) clean(m domain.InboundMessage) (domain.MessageContent, error) 
 	c.ReplyTo, c.To, c.Cc = plainAddresses(c.ReplyTo), plainAddresses(c.To), plainAddresses(c.Cc)
 	c.Subject, c.BodyText, c.MessageID = plain(c.Subject, false), plain(c.BodyText, true), plain(c.MessageID, false)
 	c.SPF, c.DKIM, c.DMARC = plain(c.SPF, false), plain(c.DKIM, false), plain(c.DMARC, false)
-	c.Blocks, c.Attachments, c.HasHTML = nil, nil, m.HTML != ""
+	c.Blocks, c.Attachments, c.BodyHTML, c.HasHTML = nil, nil, "", m.HTML != ""
 	if c.HasHTML {
 		text, blocks := i.html.ReadHTML(m.HTML)
 		if c.BodyText == "" {

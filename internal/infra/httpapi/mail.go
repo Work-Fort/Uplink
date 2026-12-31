@@ -411,17 +411,22 @@ func draftContent(m interface {
 	GetBcc() []*uplinkv1.EmailAddress
 	GetSubject() string
 	GetBodyText() string
+	GetBodyHtml() string
 	GetInReplyToDeliveryId() string
 }) domain.DraftContent {
 	return domain.DraftContent{SenderIdentityID: m.GetSenderIdentityId(), ReplyTo: addresses(m.GetReplyTo()), To: addresses(m.GetTo()), Cc: addresses(m.GetCc()),
-		Bcc: addresses(m.GetBcc()), Subject: m.GetSubject(), BodyText: m.GetBodyText(), InReplyTo: m.GetInReplyToDeliveryId()}
+		Bcc: addresses(m.GetBcc()), Subject: m.GetSubject(), BodyText: m.GetBodyText(), BodyHTML: m.GetBodyHtml(), InReplyTo: m.GetInReplyToDeliveryId()}
 }
 
 func toDraft(d domain.Draft) *uplinkv1.Draft {
-	return &uplinkv1.Draft{Id: d.ID, MailboxId: d.MailboxID, Author: toActor(d.Author), SenderIdentityId: d.SenderIdentityID, From: toAddress(d.From),
+	out := &uplinkv1.Draft{Id: d.ID, MailboxId: d.MailboxID, Author: toActor(d.Author), SenderIdentityId: d.SenderIdentityID, From: toAddress(d.From),
 		ReplyTo: toAddresses(d.ResolvedReplyTo()), To: toAddresses(d.To), Cc: toAddresses(d.Cc), Bcc: toAddresses(d.Bcc), Subject: d.Subject, BodyText: d.BodyText,
 		InReplyToDeliveryId: d.InReplyTo, Attachments: toFiles(d.Attachments), Status: enum[uplinkv1.DraftStatus](uplinkv1.DraftStatus_value, prefixDraft, string(d.Status)),
 		Revision: d.Revision, SnapshotHash: d.SnapshotHash(), CreatedAt: stamp(d.CreatedAt), UpdatedAt: stamp(d.UpdatedAt)}
+	if d.BodyHTML != "" {
+		out.BodyHtml = &d.BodyHTML
+	}
+	return out
 }
 
 func toSubmission(s domain.Submission) *uplinkv1.Submission {

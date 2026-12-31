@@ -70,6 +70,12 @@ const dialog = () => el.querySelector('void-dialog')!;
 const submit = () => send(dialog().querySelector('form')!, 'submit');
 const field = (label: string) => el.querySelector(`void-field[label="${label}"]`)!.querySelector('void-input, void-textarea, select')!;
 const type = (label: string, value: string) => send(field(label), 'void-input', { value });
+/** Writes the message, a block for each line as a browser does. */
+const write = (value: string) => {
+  const area = el.querySelector('.up-editor')!;
+  area.replaceChildren(...value.split('\n').map((line) => Object.assign(document.createElement('div'), { textContent: line })));
+  return send(area, 'input');
+};
 const problem = (status: number, code: string, detail = code) => [status, { status, code, detail }];
 const event = (kind: string, resource: string, revision = '9', id = `evt_${kind}_${revision}`) => ({
   event_id: id,
@@ -479,7 +485,7 @@ describe('a draft', () => {
     await press('Compose');
     await type('To', '"Example, Ann" <ann@example.org>; bo@example.net');
     await type('Subject', 'Hi');
-    await type('Message', 'One\nTwo');
+    await write('One\nTwo');
     await press('Save draft');
     expect(sent('POST', `${BOX}/drafts`)[0]!.body).toEqual({
       sender_identity_id: 'snd_support',
@@ -505,6 +511,20 @@ describe('a draft', () => {
       subject: 'Re: Question about my order',
       in_reply_to_delivery_id: 'dlv_order',
     });
+  });
+
+  it('is reviewed with its formatting, and never as markup', async () => {
+    const html = '<p>Hello <b>Ann</b><img src=x onerror=alert(1)></p><p><a href="https://example.org/t">Track it</a> <a href="javascript:x()">not this</a></p>';
+    const show = async (body_text: string) => {
+      unmount(el);
+      answer({ [`GET ${BOX}/drafts/drf_answer`]: { ...fixture('draft-review'), body_html: html, body_text } });
+      await open(`${BOX}/review/drf_answer`);
+      return [...el.querySelectorAll('.up-message void-prose')].map((e) => e.innerHTML);
+    };
+    const formatted = '<p>Hello <b>Ann</b></p><p><a href="https://example.org/t" target="_blank" rel="noopener noreferrer">Track it</a> (https://example.org/t) not this</p>';
+    expect(await show('Hello Ann\n\nTrack it (https://example.org/t) not this')).toEqual([formatted]);
+    // The plain part goes out too, so what only it says is shown.
+    expect(await show('Hello Ann, pay 100')).toEqual([formatted, 'Hello Ann, pay 100']);
   });
 
   it('gets files one after the other, straight to the storage', async () => {

@@ -46,6 +46,7 @@ type email struct {
 	ReplyTo     []string          `json:"reply_to,omitempty"`
 	Subject     string            `json:"subject"`
 	Text        string            `json:"text"`
+	HTML        string            `json:"html,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
 	Attachments []attachment      `json:"attachments,omitempty"`
 	Tags        []tag             `json:"tags,omitempty"`
@@ -71,7 +72,7 @@ func address(a domain.EmailAddress) string {
 // refuse the repeat.
 func compose(ctx context.Context, m domain.OutgoingMessage) (email, error) {
 	c := m.Content
-	e := email{From: address(c.From), Subject: c.Subject, Text: c.BodyText}
+	e := email{From: address(c.From), Subject: c.Subject, Text: c.BodyText, HTML: c.BodyHTML}
 	if e.Text == "" {
 		e.Text = "\n" // a message needs a body
 	}

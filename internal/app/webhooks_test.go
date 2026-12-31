@@ -17,6 +17,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/app"
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/dbtest"
+	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 	"github.com/Work-Fort/Uplink/internal/infra/resend"
 	"github.com/Work-Fort/Uplink/internal/infra/resendtest"
 )
@@ -38,7 +39,7 @@ type wired struct {
 
 func (f *fort) wire(s *resendtest.Server, adapter domain.EmailProvider, store domain.WebhookStore) *wired {
 	adapters := domain.ProviderRegistry{domain.AdapterResend: adapter}
-	f.send = app.NewDispatcher(f.Store, f.auth, adapters, secrets{}, f.objects, f.now)
+	f.send = app.NewDispatcher(f.Store, f.auth, adapters, secrets{}, f.objects, mailhtml.Reader{}, f.now)
 	return &wired{fort: f, resend: s, hooks: app.NewWebhooks(f.Store, store, f.Store, adapters, secrets{}, f.in, f.send, f.now)}
 }
 

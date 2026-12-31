@@ -619,3 +619,52 @@ func (d *daemon) agent(mine string) *person {
 	}
 	return agent
 }
+
+func TestCLIDraftHTMLFlags(t *testing.T) {
+	each(t, func(d *daemon) {
+		box, sender := d.sendable()
+		writer := d.person("writer")
+		const html, other = `<p>Hello <b>Kim</b></p>`, `<p>See <a href="https://example.org/">this</a></p>`
+		made := read[uplinkv1.Draft](writer, "drafts", "create", box, "--from", sender, "--html", `<p onclick="x()">Hello <b>Kim</b><script>x()</script></p>`)
+		if made.GetBodyHtml() != html || made.BodyText != "Hello Kim" {
+			d.Errorf("%v", made)
+		}
+		update := func(flags ...string) *uplinkv1.Draft {
+			d.Helper()
+			return read[uplinkv1.Draft](writer, append([]string{"drafts", "update", box, made.Id}, flags...)...)
+		}
+		same := func(got *uplinkv1.Draft, html, text string) {
+			d.Helper()
+			if got.GetBodyHtml() != html || got.BodyText != text {
+				d.Errorf("%q and %q, want %q and %q", got.GetBodyHtml(), got.BodyText, html, text)
+			}
+			if again := read[uplinkv1.Draft](writer, "drafts", "get", box, made.Id); again.GetBodyHtml() != html || again.BodyText != text {
+				d.Errorf("then it is %v", again)
+			}
+		}
+		same(update("--subject", "Plans"), html, "Hello Kim")
+		writer.has([]string{"HTML:", "yes", "Hello Kim"}, "drafts", "get", box, made.Id)
+		file := filepath.Join(d.TempDir(), "a.html")
+		must(d.T, os.WriteFile(file, []byte(other), 0o600))
+		same(update("--html-file", file), other, "See this (https://example.org/)")
+		same(update("--html", html, "--body", "Own text"), html, "Own text")
+		same(update("--body", "Only text"), "", "Only text") // the HTML said something else
+		if got := writer.ok("drafts", "get", box, made.Id); strings.Contains(got, "HTML:") {
+			d.Error(got)
+		}
+		same(update("--html", html), html, "Hello Kim")
+		same(update("--html", ""), "", "Hello Kim")
+
+		out, errs, code := writer.run(other, "drafts", "create", box, "--from", sender, "--html-file", "-", "--json")
+		var piped uplinkv1.Draft
+		if code != 0 {
+			d.Fatal(errs)
+		}
+		must(d.T, wire.Unmarshal([]byte(out), &piped))
+		if piped.GetBodyHtml() != other {
+			d.Errorf("%v", &piped)
+		}
+		writer.fails("html html-file", "drafts", "update", box, made.Id, "--html", html, "--html-file", file)
+		writer.fails("standard input", "drafts", "create", box, "--from", sender, "--body-file", "-", "--html-file", "-")
+	})
+}

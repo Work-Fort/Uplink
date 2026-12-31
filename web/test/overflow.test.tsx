@@ -7,6 +7,8 @@ import '@voidable/ui/components/collapsible';
 import '@voidable/ui/components/dropdown-menu';
 import '@voidable/ui/components/popover';
 import '@voidable/ui/components/tabs';
+import '@voidable/ui/components/toggle';
+import '@voidable/ui/components/toolbar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, unmount } from '../src/index';
 
@@ -61,7 +63,16 @@ async function open(route: string, ready: string, navigation = true) {
   });
   await settle();
 }
-const settle = () => new Promise((done) => setTimeout(done, 50));
+/** Waits until a frame passes in which nothing on the page changes: answers and what a closed menu runs come before it. */
+const settle = () =>
+  vi.waitFor(
+    async () => {
+      const before = el.innerHTML;
+      await new Promise((done) => requestAnimationFrame(done));
+      expect(el.innerHTML === before, 'the page is still changing').toBe(true);
+    },
+    { timeout: 5_000, interval: 5 },
+  );
 
 const name = (e: Element) => e.getAttribute('aria-label') ?? e.textContent!.trim();
 const trigger = (label: string) =>
@@ -92,11 +103,11 @@ async function type(label: string, item: string) {
   await settle();
 }
 
-const CONTROLS = 'void-button, a, select, void-input, void-segmented-control, void-tabs-trigger, void-collapsible-trigger, void-switch, void-checkbox';
+const CONTROLS = 'void-button, void-toggle, a, select, void-input, void-segmented-control, void-tabs-trigger, void-collapsible-trigger, void-switch, void-checkbox';
 /** What can be pressed in a row while its menus are closed. */
 const controls = (row: Element) => [...row.querySelectorAll(CONTROLS)].filter((c) => !c.closest('void-dropdown-menu-content'));
 // The navigation isn't one: it is a column, with one link in each row.
-const rows = () => [...el.querySelectorAll('header, footer, .up-head, .up-mail, .up-attach, .up-mailboxes > a, .up-folders > a, .up-utilities > a, void-actions, void-dialog-actions, void-alert-actions, void-tabs-list')];
+const rows = () => [...el.querySelectorAll('header, footer, void-toolbar, .up-head, .up-mail, .up-attach, .up-mailboxes > a, .up-folders > a, .up-utilities > a, void-actions, void-dialog-actions, void-alert-actions, void-tabs-list')];
 /** The row of tabs with the menu next to it. */
 const tabRow = () => [...controls(el.querySelector('void-tabs-list')!), trigger('More settings')!];
 const texts = (of: Element[]) => of.map((e) => e.textContent!.trim());
@@ -112,16 +123,16 @@ const narrow = () => {
 };
 
 it('max four controls per action row across views', async () => {
-  await open(`${BOX}/inbox/dlv_order`, 'h2');
+  await open(`${BOX}/inbox/dlv_order`, 'h2', false);
   narrow();
   expect(primary()).toEqual(['Reply', 'Archive', 'More actions']);
   expect(name(trigger('More actions')!)).toBe('More actions');
   expect(names(controls(el.querySelector('.up-sheet header')!))).toEqual(['Reply', 'Archive', 'More actions', 'Close']);
   el.querySelector<HTMLElement>('.up-sheet header void-button')!.click(); // Reply
-  await vi.waitFor(() => expect(el.querySelector('.up-reply void-textarea')).not.toBeNull());
+  await vi.waitFor(() => expect(el.querySelector('.up-reply .up-editor')).not.toBeNull());
   narrow();
 
-  await open(`${BOX}/drafts/drf_mine`, 'void-textarea');
+  await open(`${BOX}/drafts/drf_mine`, '.up-editor');
   narrow();
   expect(primary()).toEqual(['Send message', 'Save draft', 'More actions']);
   expect(trigger('More actions')).toBeDefined();
@@ -137,7 +148,7 @@ it('max four controls per action row across views', async () => {
     narrow();
   }
   vi.stubGlobal('innerWidth', 390);
-  for (const [route, ready] of [[`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, '.up-mail'], [`${BOX}/inbox/dlv_order`, 'h2'], [`${BOX}/drafts/new`, 'void-textarea'], ['/quarantine/qrt_1', 'h2'], ['/settings', 'table']] as const) {
+  for (const [route, ready] of [[`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, '.up-mail'], [`${BOX}/inbox/dlv_order`, 'h2'], [`${BOX}/drafts/new`, '.up-editor'], ['/quarantine/qrt_1', 'h2'], ['/settings', 'table']] as const) {
     await open(route, ready, false);
     narrow();
   }
@@ -207,12 +218,134 @@ describe('reader overflow menu actions remain reachable', () => {
   });
 });
 
+/** Commands of the browser that jsdom doesn't have, on all of the text. */
+function commands() {
+  const done: string[] = [];
+  const wrap = (tag: string, href?: string) => {
+    const area = el.querySelector('.up-editor')!;
+    for (const line of area.children) {
+      const inside = document.createElement(tag);
+      if (href) inside.setAttribute('href', href);
+      inside.append(...line.childNodes);
+      line.append(inside);
+    }
+  };
+  const tags: Record<string, string> = { bold: 'b', italic: 'i', underline: 'u' };
+  Object.assign(document, {
+    execCommand: (name: string, _: boolean, value?: string) => {
+      done.push(value ? `${name} ${value}` : name);
+      if (tags[name]) wrap(tags[name]);
+      if (name === 'createLink') wrap('a', value);
+      return true;
+    },
+    queryCommandState: () => false,
+  });
+  return done;
+}
+
+it('composer rich text formatting bar stays at most four controls and sends bodyHtml', async () => {
+  const done = commands();
+  const write = (text: string) => {
+    const area = el.querySelector('.up-editor')!;
+    area.replaceChildren(...text.split('\n').map((line) => Object.assign(document.createElement('div'), { textContent: line })));
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const toolbar = () => el.querySelector('void-toolbar')!;
+  const press = (label: string) => [...toolbar().querySelectorAll<HTMLElement>('void-toggle, void-button')].find((b) => name(b) === label)!.click();
+  const save = async () => {
+    const sent = () => calls.filter((c) => c.method === 'POST');
+    const before = sent().length;
+    [...el.querySelectorAll<HTMLElement>('.up-foot void-button')].find((b) => name(b) === 'Save draft')!.click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(before + 1));
+    await settle();
+    return sent().at(-1)!.body;
+  };
+  instead[`POST ${BOX}/drafts`] = fixture('draft-editing');
+  const drawer = () => open(`${BOX}/drafts/new`, '.up-composer .up-editor', false);
+  const reply = async () => {
+    await open(`${BOX}/inbox/dlv_order`, 'h2', false);
+    [...el.querySelectorAll<HTMLElement>('.up-sheet header void-button')].find((b) => name(b) === 'Reply')!.click();
+    await vi.waitFor(() => expect(el.querySelector('.up-reply .up-editor')).not.toBeNull());
+    await settle();
+  };
+  try {
+    for (const width of [1440, 390]) {
+      vi.stubGlobal('innerWidth', width);
+      for (const show of [drawer, reply]) {
+        await show();
+        narrow();
+        expect(names(controls(toolbar()))).toEqual(['Bold', 'Italic', 'Insert link', 'Formatting']);
+        expect(labels('Formatting')).toEqual(['Underline', 'Bulleted list', 'Numbered list', 'Clear formatting']);
+
+        write('Hello Ann\n<b>not markup</b>');
+        press('Bold');
+        await vi.waitFor(() => expect(el.querySelectorAll('.up-editor b')).toHaveLength(2));
+        expect(await save()).toMatchObject({
+          body_text: 'Hello Ann\n<b>not markup</b>',
+          body_html: '<div><b>Hello Ann</b></div><div><b>&lt;b&gt;not markup&lt;/b&gt;</b></div>',
+        });
+      }
+    }
+    await reply();
+    write('One');
+    done.length = 0;
+    for (const [item, last] of [
+      ['Bulleted list', 'insertUnorderedList'],
+      ['Numbered list', 'insertOrderedList'],
+      ['Clear formatting', 'unlink'],
+      ['Underline', 'underline'],
+    ] as const) {
+      await click('Formatting', item);
+      await vi.waitFor(() => expect(done.at(-1)).toBe(last));
+    }
+    expect(done.filter((c) => !/^(styleWithCSS|defaultParagraphSeparator) /.test(c))).toEqual(['insertUnorderedList', 'insertOrderedList', 'removeFormat', 'unlink', 'underline']);
+    expect(await save()).toMatchObject({ body_text: 'One', body_html: '<div><u>One</u></div>' });
+
+    // A link goes only where a message may link to.
+    await reply();
+    write('our plans');
+    const area = el.querySelector('.up-editor')!;
+    document.getSelection()!.selectAllChildren(area);
+    document.dispatchEvent(new Event('selectionchange'));
+    press('Insert link');
+    const dialog = () => el.querySelector('.up-text void-dialog');
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    const address = async (value: string) => {
+      dialog()!.querySelector('void-field[label="Link address"] void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
+      await settle();
+    };
+    const submit = async () => {
+      dialog()!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await settle();
+    };
+    for (const bad of ['', 'javascript:alert(1)', 'data:text/html,x', 'plans']) {
+      await address(bad);
+      await submit();
+      expect(dialog(), bad).not.toBeNull();
+    }
+    await address('https://example.org/plans');
+    await submit();
+    await vi.waitFor(() => expect([dialog(), area.querySelector('a')?.getAttribute('href')]).toEqual([null, 'https://example.org/plans']));
+    expect(await save()).toMatchObject({ body_text: 'our plans (https://example.org/plans)', body_html: '<div><a href="https://example.org/plans">our plans</a></div>' });
+
+    // Plain text stays that, line for line.
+    await drawer();
+    write('One\n\n  two');
+    const plain = await save();
+    expect(plain.body_text).toBe('One\n\n  two');
+    expect(plain).not.toHaveProperty('body_html');
+  } finally {
+    Reflect.deleteProperty(document, 'execCommand');
+    Reflect.deleteProperty(document, 'queryCommandState');
+  }
+}, 20_000); // both editors at both sizes, one after the other
+
 describe('draft editor overflow menu actions remain reachable', () => {
   const show = (more: object = {}) => {
     instead[`GET ${DRAFT}`] = { ...fixture('draft-editing'), ...more };
     instead[`POST ${DRAFT}/request-review`] = { ...fixture('draft-editing'), revision: '3', status: 'DRAFT_STATUS_PENDING_REVIEW' };
     instead[`DELETE ${DRAFT}`] = 204;
-    return open(`${BOX}/drafts/drf_mine`, 'void-textarea');
+    return open(`${BOX}/drafts/drf_mine`, '.up-editor');
   };
 
   it.each([
@@ -246,7 +379,7 @@ describe('draft editor overflow menu actions remain reachable', () => {
   });
 
   it('when it is not saved yet', async () => {
-    await open(`${BOX}/drafts/new`, 'void-textarea');
+    await open(`${BOX}/drafts/new`, '.up-editor');
     expect(labels('More actions')).toEqual(['Add file', 'Request review']);
   });
 });
@@ -295,7 +428,7 @@ describe('every view is reachable from the sidebar, and every settings tab', () 
     expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')!.textContent).toBe('Domains');
     expect(texts([...el.querySelectorAll('void-tabs-content void-button')])).toContain('Add domain');
     expect(name(trigger('More settings')!)).toBe('More settings');
-  });
+  }, 20_000); // it opens every view, one after the other
 
   it('only for those who may use them', async () => {
     instead = { 'GET /providers': 403, 'GET /quarantine': 403, 'GET /mailboxes/mbx_helper/send-authorizations': 403 };
@@ -451,5 +584,5 @@ describe('the mailboxes in the sidebar', () => {
     vi.stubGlobal('innerWidth', 1024);
     await open(`${BOX}/inbox`, '.up-mail');
     expect(others()).not.toBeNull();
-  });
+  }, 20_000); // two numbers of mailboxes at both sizes
 });

@@ -27,6 +27,7 @@ type DraftContent struct {
 	Bcc              []EmailAddress
 	Subject          string
 	BodyText         string
+	BodyHTML         string // "" for plain text only
 	InReplyTo        string
 }
 
@@ -67,22 +68,40 @@ func (c *DraftContent) Validate() error {
 	if !utf8.ValidString(c.BodyText) || strings.ContainsRune(c.BodyText, 0) {
 		return Invalid("body_text", "it isn't plain text")
 	}
+	if !utf8.ValidString(c.BodyHTML) || strings.ContainsRune(c.BodyHTML, 0) {
+		return Invalid("body_html", "it isn't text")
+	}
+	return nil
+}
+
+// Format sanitizes the HTML. What has no text beside it gets that of the HTML, so
+// that everybody can read the message.
+func (c *DraftContent) Format(with HTMLSanitizer) (err error) {
+	if c.BodyHTML == "" {
+		return nil
+	}
+	if c.BodyHTML, err = with.SanitizeHTML(c.BodyHTML); err != nil || c.BodyHTML == "" {
+		return err
+	}
+	if strings.TrimSpace(c.BodyText) == "" {
+		c.BodyText, _ = with.ReadHTML(c.BodyHTML)
+	}
 	return nil
 }
 
 func (d Draft) content() DraftContent {
-	return DraftContent{d.SenderIdentityID, d.ReplyTo, d.To, d.Cc, d.Bcc, d.Subject, d.BodyText, d.InReplyTo}
+	return DraftContent{d.SenderIdentityID, d.ReplyTo, d.To, d.Cc, d.Bcc, d.Subject, d.BodyText, d.BodyHTML, d.InReplyTo}
 }
 
 func (c DraftContent) equal(o DraftContent) bool {
-	return c.SenderIdentityID == o.SenderIdentityID && c.Subject == o.Subject && c.BodyText == o.BodyText && c.InReplyTo == o.InReplyTo &&
+	return c.SenderIdentityID == o.SenderIdentityID && c.Subject == o.Subject && c.BodyText == o.BodyText && c.BodyHTML == o.BodyHTML && c.InReplyTo == o.InReplyTo &&
 		slices.Equal(c.ReplyTo, o.ReplyTo) && slices.Equal(c.To, o.To) && slices.Equal(c.Cc, o.Cc) && slices.Equal(c.Bcc, o.Bcc)
 }
 
 // With returns the draft with a valid content, unchanged otherwise.
 func (d Draft) With(c DraftContent) Draft {
 	d.SenderIdentityID, d.ReplyTo, d.To, d.Cc, d.Bcc = c.SenderIdentityID, c.ReplyTo, c.To, c.Cc, c.Bcc
-	d.Subject, d.BodyText, d.InReplyTo = c.Subject, c.BodyText, c.InReplyTo
+	d.Subject, d.BodyText, d.BodyHTML, d.InReplyTo = c.Subject, c.BodyText, c.BodyHTML, c.InReplyTo
 	return d
 }
 
@@ -175,7 +194,11 @@ func (d Draft) SnapshotHash() string {
 		files = append(files, file{a.Filename, a.MediaType, a.SHA256, a.ObjectKey, a.ObjectVersion})
 	}
 	list := func(l []EmailAddress) []EmailAddress { return append([]EmailAddress{}, l...) }
-	raw, err := json.Marshal([]any{"uplink draft 1", d.From, list(d.ResolvedReplyTo()), list(d.To), list(d.Cc), list(d.Bcc), d.Subject, d.BodyText, d.InReplyTo, files})
+	all := []any{"uplink draft 1", d.From, list(d.ResolvedReplyTo()), list(d.To), list(d.Cc), list(d.Bcc), d.Subject, d.BodyText, d.InReplyTo, files}
+	if d.BodyHTML != "" { // a draft without it keeps the hash that it always had
+		all = append(all, d.BodyHTML)
+	}
+	raw, err := json.Marshal(all)
 	if err != nil {
 		panic(err) // only plain values get here
 	}

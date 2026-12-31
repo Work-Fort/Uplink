@@ -42,10 +42,6 @@ func readBody(r *http.Request, m proto.Message) error {
 		// The cause quotes the request, which can have a secret in the wrong place.
 		return domain.Invalid("body", "it is no %s: a field, a value or its type is unknown", m.ProtoReflect().Descriptor().Name())
 	}
-	// The contract has rich text, which isn't supported here: refused rather than lost.
-	if rich, ok := m.(interface{ GetBodyHtml() string }); ok && rich.GetBodyHtml() != "" {
-		return domain.Invalid("body_html", "it is not supported")
-	}
 	return checkEnums("", m.ProtoReflect())
 }
 

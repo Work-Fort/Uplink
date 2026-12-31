@@ -147,19 +147,32 @@ const CSS = `
 .up-fields > * { flex: none; }
 .up-fields > :is(void-alert, void-skeleton, void-actions) { margin-top: var(--void-space-4); }
 .up-by { padding-top: var(--void-space-4); }
-.uplink .up-fields void-field:not(.up-text) { flex-direction: row; align-items: center; gap: var(--void-space-2); min-height: 3rem; border-bottom: 1px solid var(--void-color-border); }
-.uplink .up-fields void-field:not(.up-text):focus-within { border-color: var(--void-color-border-focus); box-shadow: 0 1px 0 var(--void-color-border-focus); }
-.uplink .up-fields .void-field-label { flex: none; width: 4.5rem; color: var(--void-color-text-muted); font-size: var(--void-text-base); font-weight: var(--void-weight-normal); }
-.uplink .up-fields .void-field-control { flex: 1; min-width: 0; }
-.uplink .up-fields :is(input, select, textarea), .uplink .up-fields :is(input, select, textarea):is(:hover, :focus) { border-color: transparent; background: transparent; box-shadow: none; padding-inline-start: 0; }
+.uplink .up-fields void-field:not(void-dialog *) { flex-direction: row; align-items: center; gap: var(--void-space-2); min-height: 3rem; border-bottom: 1px solid var(--void-color-border); }
+.uplink .up-fields void-field:not(void-dialog *):focus-within { border-color: var(--void-color-border-focus); box-shadow: 0 1px 0 var(--void-color-border-focus); }
+.uplink .up-fields .void-field-label:not(void-dialog *) { flex: none; width: 4.5rem; color: var(--void-color-text-muted); font-size: var(--void-text-base); font-weight: var(--void-weight-normal); }
+.uplink .up-fields .void-field-control:not(void-dialog *) { flex: 1; min-width: 0; }
+.uplink .up-fields :is(input, select, textarea):not(void-dialog *), .uplink .up-fields :is(input, select, textarea):not(void-dialog *):is(:hover, :focus) { border-color: transparent; background: transparent; box-shadow: none; padding-inline-start: 0; }
 .uplink .up-fields void-select::after { inset-inline-end: 2px; }
 .uplink .up-fields select option { background: var(--void-color-bg-elevated); color: var(--void-color-text); }
 .uplink .up-rare { border: 0; border-radius: 0; background: none; }
 .uplink .up-rare > void-collapsible-trigger { min-height: 2.5rem; padding: 0; border-bottom: 1px solid var(--void-color-border); border-radius: 0; color: var(--void-color-text-muted); font-weight: var(--void-weight-normal); }
 .uplink .up-rare > void-collapsible-content, .uplink .up-rare > void-collapsible-content > * { padding: 0; }
-.uplink .up-text { flex: 1 0 auto; padding-top: var(--void-space-3); }
-.uplink .up-text > .void-field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.uplink .up-text textarea { min-height: 12rem; padding-inline: 0; resize: none; font-size: 0.9375rem; line-height: 1.65; }
+.up-text { flex: 1 0 auto; display: flex; flex-direction: column; }
+/* It stays in sight above a long text. */
+.up-format { position: sticky; z-index: 1; top: 0; padding: var(--void-space-2) 0; border-bottom: 1px solid var(--void-color-border); background: var(--void-color-bg-elevated); }
+.uplink .up-format { flex-wrap: nowrap; }
+.uplink .up-format void-toggle:not([pressed]) { border-color: transparent; background: transparent; }
+.up-editor { flex: 1; min-height: 12rem; padding: var(--void-space-3) 0; outline: none; font-size: 0.9375rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.up-text:focus-within > .up-format { border-color: var(--void-color-border-focus); }
+.up-editor > :first-child { margin-top: 0; }
+.uplink .up-editor :is(p, pre, blockquote, ul, ol) { margin: 0 0 var(--void-space-2); }
+.uplink .up-editor :is(ul, ol) { padding-inline-start: 1.5rem; }
+.uplink .up-editor ul { list-style: disc; }
+.uplink .up-editor ol { list-style: decimal; }
+.uplink .up-editor blockquote { padding-inline-start: var(--void-space-3); border-inline-start: 2px solid var(--void-color-border-strong); color: var(--void-color-text-secondary); }
+.uplink .up-editor :is(code, pre) { font-family: var(--void-font-mono); font-size: 0.875em; }
+.uplink .up-editor a { color: var(--void-color-info); text-decoration: underline; }
+.uplink .up-editor :is(h1, h2, h3) { margin: 0 0 var(--void-space-2); }
 .up-fields > .up-files { padding-top: var(--void-space-3); }
 .up-attach { padding-top: var(--void-space-3); }
 .up-foot { flex: none; display: flex; flex-direction: column; gap: var(--void-space-3); padding: var(--void-space-4) var(--void-space-6); border-top: 1px solid var(--void-color-border); }
@@ -184,9 +197,10 @@ const CSS = `
 .uplink[data-size="phone"] .up-bar { min-height: 3.75rem; padding: 0 var(--void-space-4); }
 .uplink[data-size="phone"] .up-message { padding: var(--void-space-5) var(--void-space-4); }
 .uplink[data-size="phone"] .up-composer .up-fields { padding-inline: var(--void-space-4); }
+.uplink[data-size="phone"] .up-composer .up-format { background: var(--void-color-bg); }
 .uplink[data-size="phone"] .up-composer .up-foot { padding: var(--void-space-3) var(--void-space-4); }
 /* Smaller text makes a phone zoom in on the field. */
-.uplink[data-size="phone"] :is(input, select, textarea) { font-size: 1rem; }
+.uplink[data-size="phone"] :is(input, select, textarea, .up-editor) { font-size: 1rem; }
 .up-drawer .up-nav { min-height: 100%; }
 /* Why a message failed needs a line of its own here, or it leaves no room for the subject. */
 .uplink[data-size="phone"] .up-mail:has(.up-status > void-badge) { height: auto; min-height: 4.375rem; }
