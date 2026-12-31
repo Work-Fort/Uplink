@@ -60,6 +60,7 @@ func TestDraftFiles(t *testing.T) {
 		if rich["body_html"] != "<b>x</b>" || rich["body_text"] != "x" {
 			d.Errorf("%v", rich)
 		}
+		d.as("writer", "204", "DELETE", box+"/drafts/"+rich["id"].(string)+"?expected_revision=1", nil)
 		if _, there := draft["body_html"]; there {
 			d.Error("a plain draft has HTML")
 		}
