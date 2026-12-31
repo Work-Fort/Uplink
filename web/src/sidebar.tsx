@@ -104,80 +104,111 @@ function Others(props: { mailboxes: Mailboxes; inline: readonly Mailbox[]; mailb
   const enough = () => !open() || found().length >= (query() ? limit() : limit() - PAGE + 1);
   const fill = () => props.mailboxes.fill(enough);
   onCleanup(() => setOpen(false));
-  return (
-    <void-popover
-      class="up-others"
-      side={desk.phone() ? 'bottom' : 'right'}
-      align="start"
-      ref={(el: HTMLElement) => {
-        popover = el as typeof popover;
-        on('void-open', () => {
-          setOpen(true);
-          void fill();
-        })(el);
-        on('void-close', () => {
-          setOpen(false);
-          setQuery('');
-          setLimit(PAGE);
-        })(el);
-      }}
-    >
-      <void-popover-trigger>
-        <void-button variant="ghost">
-          <Icon name="more" />
-          <span class="up-label">{COPY.others}</span>
-          <Count n={unread()} />
-          <Icon name="down" size={14} />
-        </void-button>
-      </void-popover-trigger>
-      <void-popover-content>
-        <Show when={open()}>
-          <span class="up-search">
-            <Icon name="search" />
-            <Search
-              label={COPY.mailbox}
-              placeholder={COPY.mailbox}
-              value={query()}
-              onSearch={(q) => {
-                setQuery(q);
-                setLimit(PAGE);
-                void fill();
-              }}
-            />
-          </span>
-          <div
-            class="up-found"
-            onClick={(e: MouseEvent) => {
-              if (e.defaultPrevented && popover) popover.open = false; // it went there
+  const opened = () => {
+    setOpen(true);
+    void fill();
+  };
+  const closed = () => {
+    setOpen(false);
+    setQuery('');
+    setLimit(PAGE);
+  };
+  const row = () => (
+    <>
+      <Icon name="more" />
+      <span class="up-label">{COPY.others}</span>
+      <Count n={unread()} />
+    </>
+  );
+  const list = (went?: () => void) => (
+    <Show when={open()}>
+      <span class="up-search">
+        <Icon name="search" />
+        <Search
+          label={COPY.findMailbox}
+          placeholder={COPY.findMailbox}
+          value={query()}
+          onSearch={(q) => {
+            setQuery(q);
+            setLimit(PAGE);
+            void fill();
+          }}
+        />
+      </span>
+      <div
+        class="up-found"
+        onClick={(e: MouseEvent) => {
+          if (e.defaultPrevented) went?.();
+        }}
+      >
+        <void-nav-links orientation="vertical" role="group" aria-label={COPY.others}>
+          <For each={found().slice(0, limit())} keyed={(m: Mailbox) => m.id}>
+            {(m) => <Box of={m()} to={props.to(m().id)} current={m().id === props.mailbox} />}
+          </For>
+        </void-nav-links>
+        <Show when={found().length === 0}>
+          <Show when={props.mailboxes.busy()} fallback={<Show when={!props.mailboxes.next()}><Empty>{COPY.noMailboxes}</Empty></Show>}>
+            <Loading />
+          </Show>
+        </Show>
+        <Failure error={props.mailboxes.error()} />
+        <Show when={found().length > limit() || props.mailboxes.next()}>
+          <Button
+            size="sm"
+            disabled={props.mailboxes.busy()}
+            onPress={() => {
+              setLimit((n) => n + PAGE);
+              void fill();
             }}
           >
-            <void-nav-links orientation="vertical" role="group" aria-label={COPY.others}>
-              <For each={found().slice(0, limit())} keyed={(m: Mailbox) => m.id}>
-                {(m) => <Box of={m()} to={props.to(m().id)} current={m().id === props.mailbox} />}
-              </For>
-            </void-nav-links>
-            <Show when={found().length === 0}>
-              <Show when={props.mailboxes.busy()} fallback={<Show when={!props.mailboxes.next()}><Empty>{COPY.noMailboxes}</Empty></Show>}>
-                <Loading />
-              </Show>
-            </Show>
-            <Failure error={props.mailboxes.error()} />
-            <Show when={found().length > limit() || props.mailboxes.next()}>
-              <Button
-                size="sm"
-                disabled={props.mailboxes.busy()}
-                onPress={() => {
-                  setLimit((n) => n + PAGE);
-                  void fill();
-                }}
-              >
-                {COPY.showMore}
-              </Button>
-            </Show>
-          </div>
+            {COPY.showMore}
+          </Button>
         </Show>
-      </void-popover-content>
-    </void-popover>
+      </div>
+    </Show>
+  );
+  return (
+    <Show
+      when={desk.phone()}
+      fallback={
+        <void-popover
+          class="up-others"
+          side="right"
+          align="start"
+          ref={(el: HTMLElement) => {
+            popover = el as typeof popover;
+            on('void-open', opened)(el);
+            on('void-close', closed)(el);
+          }}
+        >
+          <void-popover-trigger>
+            <void-button variant="ghost">
+              {row()}
+              <Icon name="down" size={14} />
+            </void-button>
+          </void-popover-trigger>
+          <void-popover-content>
+            {list(() => {
+              if (popover) popover.open = false;
+            })}
+          </void-popover-content>
+        </void-popover>
+      }
+    >
+      {/* A drawer has no room beside it: they unfold in it. Choosing one closes the drawer. */}
+      <void-collapsible
+        class="up-others"
+        ref={(el: HTMLElement) => {
+          on('void-open', opened)(el);
+          on('void-close', closed)(el);
+        }}
+      >
+        <void-collapsible-trigger>{row()}</void-collapsible-trigger>
+        <void-collapsible-content>
+          <div class="up-unfolded">{list()}</div>
+        </void-collapsible-content>
+      </void-collapsible>
+    </Show>
   );
 }
 

@@ -3,6 +3,7 @@
 // tabs are loaded here, so that they open and answer to keys. jsdom can't run the
 // fields and dialogs.
 import '@voidable/ui/components/button';
+import '@voidable/ui/components/collapsible';
 import '@voidable/ui/components/dropdown-menu';
 import '@voidable/ui/components/popover';
 import '@voidable/ui/components/tabs';
@@ -91,7 +92,7 @@ async function type(label: string, item: string) {
   await settle();
 }
 
-const CONTROLS = 'void-button, a, select, void-input, void-segmented-control, void-tabs-trigger, void-switch, void-checkbox';
+const CONTROLS = 'void-button, a, select, void-input, void-segmented-control, void-tabs-trigger, void-collapsible-trigger, void-switch, void-checkbox';
 /** What can be pressed in a row while its menus are closed. */
 const controls = (row: Element) => [...row.querySelectorAll(CONTROLS)].filter((c) => !c.closest('void-dropdown-menu-content'));
 // The navigation isn't one: it is a column, with one link in each row.
@@ -327,7 +328,7 @@ describe('the mailboxes in the sidebar', () => {
     for (const m of all) instead[`GET /mailboxes/${m.id}`] = m;
   };
   const others = () => el.querySelector<HTMLElement & { open: boolean }>('.up-others');
-  const opener = () => others()!.querySelector<HTMLElement>('void-popover-trigger > void-button')!;
+  const opener = () => others()!.querySelector<HTMLElement>('void-popover-trigger > void-button, void-collapsible-trigger')!;
   const inline = () => texts([...el.querySelectorAll('.up-mailboxes .up-label')]);
   const listed = () => [...el.querySelectorAll<HTMLElement>('.up-found a')];
   const more = () => [...el.querySelectorAll<HTMLElement>('.up-found void-button')].find((b) => name(b) === 'Show more');
@@ -364,6 +365,10 @@ describe('the mailboxes in the sidebar', () => {
       expect(names([opener()])).toEqual(['Others4+']); // unread ones, of those that are known
       expect(controls(opener().parentElement!)).toHaveLength(1);
       await show();
+      // The drawer has no room beside it, so there they unfold in it.
+      expect(others()!.localName).toBe(el.querySelector('void-drawer') ? 'void-collapsible' : 'void-popover');
+      const field = el.querySelector('.up-others void-input')!;
+      expect([name(field), field.getAttribute('placeholder')]).toEqual(['Find a mailbox', 'Find a mailbox']);
       expect(texts(listed()).slice(0, 3)).toEqual(['Billing4', 'Careers', 'Press']); // each with what is unread
       expect([listed().length, asked()]).toEqual([47, 1]);
       more()!.click();

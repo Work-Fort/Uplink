@@ -34,11 +34,20 @@ const CSS = `
 .uplink .up-others > void-popover-trigger .up-icon:first-child { justify-content: center; width: 1.75rem; /* as an avatar */ }
 .uplink .up-others > void-popover-content { width: 18.75rem; padding: var(--void-space-2); }
 .uplink .up-others > void-popover-content:popover-open { display: flex; flex-direction: column; gap: var(--void-space-2); max-height: min(26rem, 100dvh - var(--void-space-8)); overflow: hidden; }
+/* In a drawer they unfold in the row's place, no wider than it. */
+.uplink void-collapsible.up-others { min-width: 0; border: 0; border-radius: 0; }
+.uplink .up-others > void-collapsible-trigger { gap: var(--void-space-3); min-height: 0; height: 2.125rem; padding: 0 var(--void-space-2); border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); font-size: inherit; font-weight: var(--void-weight-normal); }
+.uplink .up-others > void-collapsible-trigger:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
+.uplink .up-others[open] > void-collapsible-trigger { background: var(--void-color-bg-active); color: var(--void-color-text); }
+.uplink .up-others > void-collapsible-trigger::after { width: 14px; height: 14px; }
+.uplink .up-others > void-collapsible-trigger .up-icon:first-child { justify-content: center; width: 1.75rem; }
+.uplink .up-others > void-collapsible-content { min-width: 0; padding: 0; }
+.up-unfolded { display: flex; flex-direction: column; gap: var(--void-space-2); max-height: 22rem; padding-top: var(--void-space-2); }
 .up-others .up-search { flex: none; }
 .up-found { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--void-space-2); }
 .up-found > * { flex: none; }
 .up-found > void-button { align-self: flex-start; margin: 0 0 var(--void-space-1) var(--void-space-2); }
-.up-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-label { flex: 1; min-width: 0; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .up-count { flex: none; font-variant-numeric: tabular-nums; }
 .up-sensitive { display: inline-flex; color: var(--void-color-warning); }
 
