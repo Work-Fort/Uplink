@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
-import { MailboxEventKind, type Mailbox } from '@workfort/proto';
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js';
+import { DraftStatus, MailboxEventKind, type Mailbox } from '@workfort/proto';
 import { APIError, type Client } from './client';
 import { COPY } from './copy';
-import { Composer, DraftList, Review } from './drafts';
+import { Compose, DraftList, Review } from './drafts';
+import { Icon } from './icons';
+import { createRoom, Pane } from './layout';
+import { on } from './events';
 import { createLive } from './live';
 import { Folder, FOLDERS, Reader, type FolderView } from './mail';
-import { MailboxPicker, readable } from './mailboxes';
-import { DeskContext, Link, type Desk } from './nav';
+import { readable } from './mailboxes';
+import { DeskContext, type Desk } from './nav';
 import { Quarantine } from './quarantine';
 import { createQuery } from './query';
-import { IN_ROW, NEW, parsePlace, place, placeHref, TABS, VIEWS, type Place, type Tab, type View } from './route';
+import { NEW, parsePlace, place, placeHref, TABS, VIEWS, type Place, type Tab, type View } from './route';
 import { Settings } from './settings';
-import { Button, createList, Empty, Loading, Menu, Notice, Trouble } from './ui';
+import { createMailboxes, Navigation } from './sidebar';
+import { adoptStyle } from './style';
+import { Button, Empty, Loading, Notice, Trouble } from './ui';
 
 const isFolder = (view: View): view is FolderView => Object.hasOwn(FOLDERS, view);
+/** So many drafts that wait are counted. */
+const COUNTED = 100;
 const fortWide = (view: View): boolean => view === 'quarantine' || view === 'settings';
 
 /** Whether the service lets the caller do this. An answer other than no isn't known to be one. */
@@ -31,10 +38,27 @@ const allowed = (ask: (signal: AbortSignal) => Promise<unknown>) => async (_: st
 export function App(props: { client: Client; fort?: string; route?: string }) {
   const client = props.client;
   const first = parsePlace(props.route);
-  const [at, setAt] = createSignal<Place & { visit: number }>({ ...first, visit: 0 }, { ownedWrite: true });
+  /** The list that is shown, also under what is open: a new draft leaves the one that was there. */
+  const listOf = (next: Place, before?: View): View => {
+    if (next.view !== 'drafts' || next.item !== NEW) return next.view;
+    return before && !fortWide(before) ? before : 'inbox';
+  };
+  let now = { ...first, visit: 0, list: listOf(first), listVisit: 0 };
+  const [at, setAt] = createSignal(now, { ownedWrite: true });
   let visits = 0;
-  // Every visit gets a new view, also of the same place.
-  const show = (next: Place) => setAt({ ...next, visit: ++visits });
+  // Every visit gets a new view, also of the same place. Only the list stays as it is
+  // while something in it is opened or closed.
+  const show = (next: Place) => {
+    const list = listOf(next, now.list);
+    const stays = list === now.list && (next.item !== '' || now.item !== '') && (!next.mailbox || next.mailbox === untrack(mailbox));
+    now = { ...next, visit: ++visits, list, listVisit: stays ? now.listVisit : visits };
+    setAt(now);
+    setMenu(false);
+  };
+  const [menu, setMenu] = createSignal(false, { ownedWrite: true });
+  const room = createRoom();
+  onCleanup(adoptStyle());
+  const listeners = new Set<() => void>();
   const live = createLive(client);
   let toasts: HTMLElement | undefined;
 
@@ -53,6 +77,18 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
       toast.append(description);
       toasts?.append(toast);
     },
+    close: () => desk.go(place(now.list, { mailbox: untrack(mailbox) })),
+    changed: () => {
+      for (const listener of [...listeners]) listener();
+    },
+    onChanged(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    senders: () => ({ answer: senders.answer(), reload: senders.reload }),
+    phone: room.phone,
+    menu: () => setMenu(true),
+    isOpen: (view, item) => at().view === view && at().item === item,
   };
 
   const home = `${props.fort ? `/forts/${encodeURIComponent(props.fort)}` : ''}/uplink`;
@@ -72,15 +108,11 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
     live.follow('');
   });
 
-  const mailboxes = createList(
-    () => 'mailboxes',
-    (page, signal) => client.mailboxes(page, signal),
-    50,
-  );
-  // The one that is shown stays, also while the picker turns its pages.
+  const mailboxes = createMailboxes(client);
+  // The one that is shown stays, also while more are asked for.
   let last = first.mailbox;
   const mailbox = createMemo(() => {
-    const found = mailboxes.answer().data?.items.find(readable)?.id ?? '';
+    const found = mailboxes.mine()[0]?.id ?? '';
     return (last = at().mailbox || last || found);
   });
   const chosen = createQuery(mailbox, async (id, signal) => (id ? client.mailbox(id, signal) : undefined));
@@ -88,6 +120,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
     if (event) chosen.reload();
   });
   onCleanup(off);
+  onCleanup(desk.onChanged(chosen.reload));
   createEffect(mailbox, (id) => live.follow(id));
 
   // Those that it can send from now. None: the caller doesn't write here.
@@ -100,17 +133,24 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
       throw err;
     }
   });
+  const waiting = createQuery(mailbox, async (id, signal) => {
+    if (!id) return '';
+    const { items, next } = await client.drafts(id, DraftStatus.PENDING_REVIEW, { token: '', size: COUNTED }, signal);
+    return items.length ? `${items.length}${next ? '+' : ''}` : '';
+  });
+  onCleanup(desk.onChanged(waiting.reload));
+  onCleanup(live.on([MailboxEventKind.DRAFT_CREATED, MailboxEventKind.DRAFT_UPDATED, MailboxEventKind.DRAFT_DELETED], waiting.reload));
   const canDraft = () => (senders.answer().data?.length ?? 0) > 0;
 
   const providers = createQuery(() => 'providers', allowed((signal) => client.providers({ token: '', size: 1 }, signal)));
   const quarantine = createQuery(() => 'quarantine', allowed((signal) => client.quarantine({ token: '', size: 1 }, signal)));
   // It doesn't say either who may let agents send. That can differ between mailboxes,
-  // so this looks for one: the mailbox that is open, or one on this page of the picker.
+  // so this looks for one: the mailbox that is open, or one of those that are known.
   const [sendable, setSendable] = createSignal('', { ownedWrite: true });
   let found = '';
   const candidates = createMemo(() => {
     const open = chosen.answer().data;
-    const ids = [...(open ? [open] : []), ...(mailboxes.answer().data?.items ?? [])].filter(readable).map((m: Mailbox) => m.id);
+    const ids = [...(open ? [open] : []), ...mailboxes.known()].filter(readable).map((m: Mailbox) => m.id);
     return JSON.stringify([...new Set(ids)]);
   });
   const sending = createQuery(candidates, async (key, signal) => {
@@ -135,97 +175,101 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
   const tabs = createMemo<readonly Tab[]>(() => {
     const may = sendable() !== '';
     if (providers.answer().data) return TABS.filter((t) => t !== 'sending' || may);
-    return [...(mailboxes.answer().data?.items.some((m) => !readable(m)) ? (['mailboxes'] as const) : []), ...(may ? (['sending'] as const) : [])];
+    return [...(mailboxes.known().some((m) => !readable(m)) ? (['mailboxes'] as const) : []), ...(may ? (['sending'] as const) : [])];
   });
   const views = () => VIEWS.filter((v) => (v === 'quarantine' ? quarantine.answer().data : v === 'settings' ? tabs().length > 0 : true));
 
-  const view = () => at().view;
-  const to = (v: View) => place(v, { mailbox: fortWide(v) ? '' : mailbox() });
-  const key = createMemo(() => {
-    const { visit, item, reply } = at();
-    return view() === 'settings' ? 'settings' : JSON.stringify([visit, view(), mailbox(), item, reply]);
+  const to = (v: View, box = mailbox()) => place(v, { mailbox: fortWide(v) ? '' : box });
+  const listKey = createMemo(() => (at().list === 'settings' ? 'settings' : JSON.stringify([at().listVisit, at().list, mailbox()])));
+  const openKey = createMemo(() => {
+    const { visit, view, item, reply } = at();
+    return item && mailbox() ? JSON.stringify([visit, view, mailbox(), item, reply]) : '';
   });
-  const none = () => {
-    const data = mailboxes.answer().data;
-    return !mailbox() && data !== undefined && !data.next && !data.items.some(readable);
-  };
+  const none = () => mailboxes.answer().data !== undefined && !mailbox() && !mailboxes.next();
 
-  const main = () => {
+  const list = () => {
     // Another place gets another view, so these stay as they are for this one.
-    const { item, reply, view: v } = untrack(at);
+    const v = untrack(at).list;
     const box = untrack(mailbox);
     if (v === 'settings') {
       return (
-        <Show when={tabs().length > 0} fallback={<Show when={providers.answer().loading || mailboxes.answer().loading || sending.answer().loading} fallback={<Notice color="warning">{COPY.denied}</Notice>}><Loading /></Show>}>
-          <Settings tab={at().tab} tabs={tabs()} sending={sendable()} go={(tab) => desk.go(place('settings', { tab }))} />
-        </Show>
+        <Pane title={COPY.nav.settings} padded>
+          <Show when={tabs().length > 0} fallback={<Show when={providers.answer().loading || mailboxes.answer().loading || sending.answer().loading} fallback={<Notice color="warning">{COPY.denied}</Notice>}><Loading /></Show>}>
+            <Settings tab={at().tab} tabs={tabs()} sending={sendable()} go={(tab) => desk.go(place('settings', { tab }))} />
+          </Show>
+        </Pane>
       );
     }
     if (v === 'quarantine') return <Quarantine />;
-    if (!box) return <Show when={none()}>{<Empty>{COPY.noMailboxes}</Empty>}</Show>;
-    if (isFolder(v)) return item ? <Reader mailbox={box} view={v} delivery={item} canDraft={canDraft()} /> : <Folder mailbox={box} view={v} />;
-    if (!item) return <DraftList mailbox={box} view={v as 'drafts' | 'review'} />;
-    if (v === 'review') return <Review mailbox={box} id={item} canDraft={canDraft()} />;
-    return (
-      <>
-        <Trouble answer={senders.answer()} reload={senders.reload} />
-        <Show when={senders.answer().data} fallback={<Loading />}>
-          <Composer mailbox={box} id={item} reply={reply} senders={senders.answer().data!} />
-        </Show>
-      </>
-    );
+    if (!box) return <Pane title={COPY.nav[v]} padded><Show when={none()}>{<Empty>{COPY.noMailboxes}</Empty>}</Show></Pane>;
+    if (isFolder(v)) return <Folder mailbox={box} view={v} />;
+    return <DraftList mailbox={box} view={v as 'drafts' | 'review'} />;
   };
+  const opened = () => {
+    const { item, reply, view: v } = untrack(at);
+    const box = untrack(mailbox);
+    if (isFolder(v)) return <Reader mailbox={box} view={v} delivery={item} canDraft={canDraft()} />;
+    if (v === 'review') return <Review mailbox={box} id={item} canDraft={canDraft()} />;
+    return <Compose mailbox={box} id={item} reply={reply} senders={desk.senders} />;
+  };
+  const compose = () => desk.go(place('drafts', { mailbox: mailbox(), item: NEW }));
+  const navigation = () => (
+    <Navigation
+      mailboxes={mailboxes}
+      mailbox={mailbox()}
+      chosen={chosen.answer().data}
+      views={views()}
+      view={at().list}
+      waiting={waiting.answer().data}
+      to={to}
+      compose={canDraft() ? compose : undefined}
+    />
+  );
 
   return (
     <DeskContext value={desk}>
-      <void-page width="wide">
-        <void-page-head>
-          <h1>{COPY.app}</h1>
-          <Show when={canDraft()}>
-            <void-actions>
-              <Button variant="filled" onPress={() => desk.go(place('drafts', { mailbox: mailbox(), item: NEW }))}>
+      <div
+        class="uplink"
+        data-size={room.size()}
+        ref={room.fill}
+      >
+        <Show when={!room.phone()}>
+          <void-sidebar aria-label={COPY.app}>
+            <div class="up-brand">{COPY.app}</div>
+            {navigation()}
+          </void-sidebar>
+        </Show>
+        <section class="up-pane" inert={room.phone() && openKey() !== ''}>
+          <Show when={live.lost() || mailboxes.answer().error}>
+            <div class="up-note">
+              <Show when={live.lost()}>
+                <void-alert color="warning">
+                  <void-alert-description>{COPY.reconnecting}</void-alert-description>
+                </void-alert>
+              </Show>
+              <Trouble answer={mailboxes.answer()} reload={mailboxes.reload} />
+            </div>
+          </Show>
+          <Show when={listKey()} keyed>
+            {(_: string) => list()}
+          </Show>
+          <Show when={room.phone() && canDraft() && !fortWide(at().list)}>
+            <div class="up-float">
+              <Button variant="filled" onPress={compose}>
+                <Icon name="compose" />
                 {COPY.compose}
               </Button>
-            </void-actions>
+            </div>
           </Show>
-        </void-page-head>
-        <Show when={live.lost()}>
-          <void-alert color="warning">
-            <void-alert-description>{COPY.reconnecting}</void-alert-description>
-          </void-alert>
+        </section>
+        <Show when={openKey()} keyed>
+          {(_: string) => opened()}
         </Show>
-        <Trouble answer={mailboxes.answer()} reload={mailboxes.reload} />
-        <Show when={!fortWide(view()) && (mailbox() !== '' || mailboxes.pages() > 1)}>
-          <MailboxPicker
-            list={mailboxes}
-            value={mailbox()}
-            chosen={chosen.answer().data}
-            only={readable}
-            onChange={(id) => desk.go(place(view(), { mailbox: id }))}
-          />
-        </Show>
-        <nav aria-label={COPY.app}>
-          <void-cluster>
-            <void-nav-links>
-              <For each={views().slice(0, IN_ROW)}>
-                {(v) => (
-                  <Link to={to(v)} current={view() === v}>
-                    {COPY.nav[v]}
-                  </Link>
-                )}
-              </For>
-            </void-nav-links>
-            <Menu
-              label={COPY.moreViews}
-              current={view()}
-              items={views()
-                .slice(IN_ROW)
-                .map((v) => ({ value: v, label: COPY.nav[v], run: () => desk.go(to(v)) }))}
-            />
-          </void-cluster>
-        </nav>
-        <Show when={key()} keyed>
-          {(_: string) => main()}
+        <Show when={room.phone() && menu()}>
+          <void-drawer side="start" size="sm" class="up-drawer" prop:open={true} ref={on('void-close', () => setMenu(false))}>
+            <void-drawer-title>{COPY.app}</void-drawer-title>
+            <void-drawer-body>{navigation()}</void-drawer-body>
+          </void-drawer>
         </Show>
         <void-toast-container
           placement="bottom-right"
@@ -233,7 +277,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
             toasts = el;
           }}
         />
-      </void-page>
+      </div>
     </DeskContext>
   );
 }

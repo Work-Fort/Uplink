@@ -8,12 +8,17 @@ import { APIError, createKeys } from './client';
 import { COPY, DRAFT, named, NONE } from './copy';
 import { on } from './events';
 import { Files } from './files';
-import { inLine, readAddresses, showAddress, showAddresses, when } from './format';
-import { Link, useDesk } from './nav';
-import { createQuery } from './query';
+import { inLine, readAddresses, showAddress, showAddresses, showName } from './format';
+import { Icon } from './icons';
+import { Pane, Sheet } from './layout';
+import { useDesk } from './nav';
+import { createQuery, type Answer } from './query';
 import { NEW, place } from './route';
-import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, ListTable, Loading, Menu, Notice, Text, Trouble, useLive } from './ui';
+import { MailList, MailRow } from './rows';
+import { ActionDialog, Badge, Button, Choice, createAction, createList, Facts, Failure, Loading, Menu, Notice, Text, Trouble, useChanges, useLive } from './ui';
 
+/** More than fits in a row. */
+const PREVIEW = 200;
 const DRAFT_EVENTS = [Kind.DRAFT_CREATED, Kind.DRAFT_UPDATED, Kind.DRAFT_DELETED];
 
 /** Only a draft that a user created goes out without approval. */
@@ -29,29 +34,25 @@ export function DraftList(props: { mailbox: string; view: 'drafts' | 'review' })
     (page, signal) => desk.client.drafts(props.mailbox, status(), page, signal),
   );
   useLive(DRAFT_EVENTS, list.reload);
+  useChanges(list.reload);
   return (
-    <ListTable
-      list={list}
-      label={COPY.nav[props.view]}
-      empty={props.view === 'review' ? COPY.emptyReview : COPY.emptyDrafts}
-      columns={[COPY.subject, COPY.from, COPY.to, COPY.updated]}
-    >
-      {(d) => (
-        <tr>
-          <td>
-            <void-cluster>
-              <Link to={place(props.view, { mailbox: props.mailbox, item: d.id })}>{inLine(d.subject).trim() || NONE}</Link>
-              <Show when={byAgent(d)}>
-                <Badge color="info">{COPY.byAgent}</Badge>
-              </Show>
-            </void-cluster>
-          </td>
-          <td>{showAddress(d.from)}</td>
-          <td>{showAddresses(d.to) || NONE}</td>
-          <td>{when(d.updatedAt)}</td>
-        </tr>
-      )}
-    </ListTable>
+    <Pane title={COPY.nav[props.view]}>
+      <MailList list={list} label={COPY.nav[props.view]} empty={props.view === 'review' ? COPY.emptyReview : COPY.emptyDrafts}>
+        {(d) => (
+          <MailRow
+            to={place(props.view, { mailbox: props.mailbox, item: d.id })}
+            open={desk.isOpen(props.view, d.id)}
+            who={d.to.map(showName).join(', ') || NONE}
+            address={showAddresses(d.to)}
+            subject={inLine(d.subject).trim() || NONE}
+            preview={inLine(d.bodyText.slice(0, PREVIEW)).replace(/\s+/g, ' ').trim()}
+            at={d.updatedAt}
+            files={d.attachments.length}
+            byAgent={byAgent(d)}
+          />
+        )}
+      </MailList>
+    </Pane>
   );
 }
 
@@ -171,54 +172,58 @@ export function Review(props: { mailbox: string; id: string; canDraft: boolean }
         return stale.refuse();
       }
       if (!gone) desk.go(place('sent', { mailbox: d.mailboxId }));
+      desk.changed();
     });
   const blocked = () => stale.is() || action.busy();
   const waiting = () => draft()?.status === DraftStatus.PENDING_REVIEW;
+  const bar = () => (
+    <Show when={waiting()}>
+      <void-actions>
+        <Button variant="filled" disabled={blocked()} onPress={() => void send(draft()!)}>
+          {byUser(draft()) ? COPY.send : COPY.approve}
+        </Button>
+        <Show when={props.canDraft}>
+          <Button color="error" disabled={blocked()} onPress={() => setDeleting(true)}>
+            {COPY.deleteDraft}
+          </Button>
+        </Show>
+      </void-actions>
+    </Show>
+  );
   return (
-    <void-stack>
-      <div>
-        <Link to={place('review', { mailbox: props.mailbox })}>{COPY.back}</Link>
-      </div>
-      <Show when={stale.is()}>
-        <StaleNotice reload={again} />
-      </Show>
-      <Trouble answer={answer()} reload={again} />
-      <Show when={!draft() && answer().loading}>
-        <Loading />
-      </Show>
-      <Show when={draft()}>
-        <h2>{inLine(draft()!.subject).trim() || NONE}</h2>
-        <void-cluster>
-          <Badge>{named(DRAFT, draft()!.status)}</Badge>
-          <Show when={byAgent(draft()!)}>
-            <Badge color="info">{COPY.byAgent}</Badge>
-          </Show>
-        </void-cluster>
-        <void-card variant="bordered">
-          <void-card-body>
-            <void-stack>
-              <Snapshot draft={draft()!} />
-            </void-stack>
-          </void-card-body>
-        </void-card>
+    <Sheet kind="reading" label={COPY.nav.review} bar={bar()} onClose={desk.close}>
+      <div class="up-message">
+        <Show when={stale.is()}>
+          <StaleNotice reload={again} />
+        </Show>
+        <Trouble answer={answer()} reload={again} />
         <Failure error={action.error()} />
-        <Show when={waiting()}>
-          <void-actions>
-            <Button variant="filled" disabled={blocked()} onPress={() => void send(draft()!)}>
-              {byUser(draft()) ? COPY.send : COPY.approve}
-            </Button>
-            <Show when={props.canDraft}>
-              <Button color="error" disabled={blocked()} onPress={() => setDeleting(true)}>
-                {COPY.deleteDraft}
-              </Button>
+        <Show when={!draft() && answer().loading}>
+          <Loading />
+        </Show>
+        <Show when={draft()}>
+          <h2>{inLine(draft()!.subject).trim() || NONE}</h2>
+          <void-cluster>
+            <Badge>{named(DRAFT, draft()!.status)}</Badge>
+            <Show when={byAgent(draft()!)}>
+              <Badge color="notice">{COPY.byAgent}</Badge>
             </Show>
-          </void-actions>
+          </void-cluster>
+          <Snapshot draft={draft()!} />
+          <Show when={deleting()}>
+            <DeleteDraft
+              draft={draft()!}
+              onStale={stale.refuse}
+              onClose={() => setDeleting(false)}
+              done={() => {
+                desk.close();
+                desk.changed();
+              }}
+            />
+          </Show>
         </Show>
-        <Show when={deleting()}>
-          <DeleteDraft draft={draft()!} onStale={stale.refuse} onClose={() => setDeleting(false)} done={() => desk.go(place('review', { mailbox: props.mailbox }))} />
-        </Show>
-      </Show>
-    </void-stack>
+      </div>
+    </Sheet>
   );
 }
 
@@ -248,13 +253,57 @@ function answerTo(d: Delivery, from: string): Form {
   };
 }
 
+/** Those that a mailbox can send from now. */
+export type Senders = () => { answer: Answer<SenderIdentity[]>; reload: () => void };
+
+/** Writes in a sheet of its own, beside the list. */
+export function Compose(props: { mailbox: string; id: string; reply: string; senders: Senders }) {
+  const desk = useDesk();
+  return (
+    <Sheet kind="composer" label={COPY.compose} bar={<h2>{COPY.compose}</h2>} onClose={desk.close}>
+      <Writing {...props} onDeleted={desk.close} />
+    </Sheet>
+  );
+}
+
+/** Answers a message right under it. */
+export function Answering(props: { mailbox: string; reply: string; onClose: () => void }) {
+  const desk = useDesk();
+  return (
+    <section class="up-reply" aria-label={COPY.reply}>
+      <Writing mailbox={props.mailbox} id={NEW} reply={props.reply} senders={desk.senders} inline onDeleted={props.onClose} />
+    </section>
+  );
+}
+
+function Writing(props: { mailbox: string; id: string; reply: string; senders: Senders; inline?: boolean; onDeleted: () => void }) {
+  const senders = () => props.senders().answer;
+  return (
+    <>
+      <Show when={!senders().data}>
+        <div class="up-note">
+          <Trouble answer={senders()} reload={props.senders().reload} />
+          <Show when={senders().loading}>
+            <Loading />
+          </Show>
+        </div>
+      </Show>
+      <Show when={senders().data}>
+        <Composer mailbox={props.mailbox} id={props.id} reply={props.reply} senders={senders().data!} inline={props.inline} onDeleted={props.onDeleted} />
+      </Show>
+    </>
+  );
+}
+
 /** Writes a new draft, an answer, or a draft that is there already. */
-export function Composer(props: { mailbox: string; id: string; reply: string; senders: readonly SenderIdentity[] }) {
+function Composer(props: { mailbox: string; id: string; reply: string; senders: readonly SenderIdentity[]; inline?: boolean; onDeleted: () => void }) {
   const desk = useDesk();
   const [draft, setDraft] = createSignal<Draft | undefined>(undefined, { ownedWrite: true });
   const [form, setForm] = createSignal<Form>(BLANK, { ownedWrite: true });
   const [ready, setReady] = createSignal(false, { ownedWrite: true });
   const [deleting, setDeleting] = createSignal(false, { ownedWrite: true });
+  /** Whether the fields that most mail doesn't need are shown from the start. */
+  const [rare, setRare] = createSignal(false, { ownedWrite: true });
   const [paused, setPaused] = createSignal(false, { ownedWrite: true });
   const loading = createAction();
   const action = createAction();
@@ -307,6 +356,7 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
       } else {
         write({ ...BLANK, from: first });
       }
+      setRare([written.cc, written.bcc, written.replyTo].some(Boolean));
       setReady(true);
     });
   const reload = () => {
@@ -346,7 +396,7 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
     keep(d);
     saved = now;
     // The address of the draft, without leaving what is being written.
-    if (isNew && !gone) window.history.replaceState(null, '', desk.href(place('drafts', { mailbox: props.mailbox, item: d.id })));
+    if (isNew && !gone && !props.inline) window.history.replaceState(null, '', desk.href(place('drafts', { mailbox: props.mailbox, item: d.id })));
     return d;
   }
   /** Runs a change of the draft. Someone else's change in between isn't overwritten. */
@@ -354,6 +404,7 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
     action.run(async () => {
       try {
         await what();
+        desk.changed();
       } catch (err) {
         if (!conflict(err)) throw err;
         stale.refuse();
@@ -384,70 +435,109 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
     // The sender of an older draft may not be usable any more.
     return d && !known.some((o) => o.value === d.senderIdentityId) ? [{ value: d.senderIdentityId, label: showAddress(d.from) }, ...known] : known;
   };
+  const pick = () => picker?.click();
+  // Where the writing starts: an answer has its recipient, and its text goes above what it quotes.
+  let writing: HTMLElement | undefined;
+  createEffect(ready, (is) => {
+    if (!is || props.id !== NEW) return;
+    requestAnimationFrame(() => {
+      if (gone) return;
+      if (props.reply) {
+        if (props.inline) writing?.scrollIntoView?.({ block: 'start' });
+        const text = writing?.querySelector('textarea');
+        text?.setSelectionRange(0, 0);
+        text?.focus({ preventScroll: true });
+        if (text) text.scrollTop = 0;
+      } else writing?.querySelector<HTMLElement>('void-input input')?.focus({ preventScroll: true });
+    });
+  });
   return (
-    <void-stack>
-      <Show when={paused()}>
-        <Notice color="warning">{COPY.quota}</Notice>
-      </Show>
-      <Show when={loading.error()}>
-        <Failure error={loading.error()} />
-        <void-actions>
-          <Button onPress={reload}>{COPY.reload}</Button>
-        </void-actions>
-      </Show>
-      <Show when={!ready() && loading.busy()}>
-        <Loading />
-      </Show>
-      <Show when={ready()}>
-        <Show when={stale.is()}>
-          <StaleNotice reload={reload} />
+    <div
+      class="up-writing"
+      ref={(el: HTMLElement) => {
+        writing = el;
+      }}
+    >
+      <div class="up-fields">
+        <Show when={paused()}>
+          <Notice color="warning">{COPY.quota}</Notice>
         </Show>
-        <Show when={draft() && byAgent(draft()!)}>
-          <div>
-            <Badge color="info">{COPY.byAgent}</Badge>
+        <Show when={loading.error()}>
+          <Failure error={loading.error()} />
+          <void-actions>
+            <Button onPress={reload}>{COPY.reload}</Button>
+          </void-actions>
+        </Show>
+        <Show when={!ready() && loading.busy()}>
+          <Loading />
+        </Show>
+        <Show when={ready()}>
+          <Show when={stale.is()}>
+            <StaleNotice reload={reload} />
+          </Show>
+          <Show when={draft() && byAgent(draft()!)}>
+            <div class="up-by">
+              <Badge color="notice">{COPY.byAgent}</Badge>
+            </div>
+          </Show>
+          <Choice label={COPY.from} value={form().from} options={options()} onChange={set('from')} />
+          <Text label={COPY.to} value={form().to} onInput={set('to')} />
+          <void-collapsible class="up-rare" prop:open={rare()}>
+            <void-collapsible-trigger>{[COPY.cc, COPY.bcc, COPY.replyTo].join(' · ')}</void-collapsible-trigger>
+            <void-collapsible-content>
+              <Text label={COPY.cc} value={form().cc} onInput={set('cc')} />
+              <Text label={COPY.bcc} value={form().bcc} onInput={set('bcc')} />
+              <Text label={COPY.replyTo} value={form().replyTo} onInput={set('replyTo')} />
+            </void-collapsible-content>
+          </void-collapsible>
+          <Text label={COPY.subject} value={form().subject} onInput={set('subject')} />
+          <void-field label={COPY.message} class="up-text">
+            <void-textarea autosize rows={props.inline ? 6 : 10} prop:value={form().message} ref={on<{ value: string }>('void-input', (d) => set('message')(d.value))} />
+          </void-field>
+          <Files
+            files={draft()?.attachments ?? []}
+            link={(id) => desk.client.draftLink(current!, id)}
+            busy={blocked()}
+            remove={(id) => void act(async () => keep(await desk.client.detach(await save(), id)))}
+          />
+          <div class="up-attach">
+            <Button size="sm" disabled={blocked()} onPress={pick}>
+              <Icon name="clip" size={14} />
+              {COPY.attach}
+            </Button>
           </div>
         </Show>
-        <Choice label={COPY.from} value={form().from} options={options()} onChange={set('from')} />
-        <Text label={COPY.to} value={form().to} onInput={set('to')} />
-        <Text label={COPY.cc} value={form().cc} onInput={set('cc')} />
-        <Text label={COPY.bcc} value={form().bcc} onInput={set('bcc')} />
-        <Text label={COPY.replyTo} value={form().replyTo} onInput={set('replyTo')} />
-        <Text label={COPY.subject} value={form().subject} onInput={set('subject')} />
-        <void-field label={COPY.message}>
-          <void-textarea autosize rows={10} prop:value={form().message} ref={on<{ value: string }>('void-input', (d) => set('message')(d.value))} />
-        </void-field>
-        <Files
-          files={draft()?.attachments ?? []}
-          link={(id) => desk.client.draftLink(current!, id)}
-          busy={blocked()}
-          remove={(id) => void act(async () => keep(await desk.client.detach(await save(), id)))}
-        />
-        <Failure error={action.error()} />
-        <void-actions>
-          <Show
-            when={sendable()}
-            fallback={
-              <Button variant="filled" disabled={blocked()} onPress={() => void review()}>
-                {COPY.requestReview}
+      </div>
+      <Show when={ready()}>
+        <footer class="up-foot">
+          <Failure error={action.error()} />
+          <void-actions>
+            <Show
+              when={sendable()}
+              fallback={
+                <Button variant="filled" disabled={blocked()} onPress={() => void review()}>
+                  {COPY.requestReview}
+                </Button>
+              }
+            >
+              <Button variant="filled" disabled={blocked()} onPress={() => void send()}>
+                <Icon name="sent" />
+                {COPY.send}
               </Button>
-            }
-          >
-            <Button variant="filled" disabled={blocked()} onPress={() => void send()}>
-              {COPY.send}
+            </Show>
+            <Button disabled={blocked()} onPress={() => void act(save)}>
+              {COPY.saveDraft}
             </Button>
-          </Show>
-          <Button disabled={blocked()} onPress={() => void act(save)}>
-            {COPY.saveDraft}
-          </Button>
-          <Menu
-            label={COPY.moreActions}
-            items={[
-              { value: 'file', label: COPY.addFile, disabled: blocked(), run: () => picker?.click() },
-              ...(sendable() ? [{ value: 'review', label: COPY.requestReview, disabled: blocked(), run: () => void review() }] : []),
-              ...(draft() ? [{ value: 'delete', label: COPY.deleteDraft, disabled: blocked(), destructive: true, run: () => setDeleting(true) }] : []),
-            ]}
-          />
-        </void-actions>
+            <Menu
+              label={COPY.moreActions}
+              items={[
+                { value: 'file', label: COPY.addFile, disabled: blocked(), run: pick },
+                ...(sendable() ? [{ value: 'review', label: COPY.requestReview, disabled: blocked(), run: () => void review() }] : []),
+                ...(draft() ? [{ value: 'delete', label: COPY.deleteDraft, disabled: blocked(), destructive: true, run: () => setDeleting(true) }] : []),
+              ]}
+            />
+          </void-actions>
+        </footer>
         <input
           type="file"
           multiple
@@ -464,9 +554,17 @@ export function Composer(props: { mailbox: string; id: string; reply: string; se
           }}
         />
         <Show when={deleting() && draft()}>
-          <DeleteDraft draft={draft()!} onStale={stale.refuse} onClose={() => setDeleting(false)} done={() => desk.go(place('drafts', { mailbox: props.mailbox }))} />
+          <DeleteDraft
+            draft={draft()!}
+            onStale={stale.refuse}
+            onClose={() => setDeleting(false)}
+            done={() => {
+              props.onDeleted();
+              desk.changed();
+            }}
+          />
         </Show>
       </Show>
-    </void-stack>
+    </div>
   );
 }

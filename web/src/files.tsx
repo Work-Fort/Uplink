@@ -4,6 +4,7 @@ import { timestampDate } from '@bufbuild/protobuf/wkt';
 import type { AttachmentDownloadLink, AttachmentRef } from '@workfort/proto';
 import { COPY } from './copy';
 import { inLine, size } from './format';
+import { Icon } from './icons';
 import { Button, createAction, Failure, Notice } from './ui';
 
 /** Gives a link of the storage to the browser, which has no sign-in of the Fort there. */
@@ -31,11 +32,16 @@ function FileRow(props: { file: AttachmentRef; link: (id: string) => Promise<Att
   const name = () => inLine(props.file.filename);
   return (
     <>
-      <void-row>
-        <void-row-text>
-          <span>{name()}</span>
+      <div class={props.file.removed ? 'up-file up-gone' : 'up-file'}>
+        <span class="up-tile">
+          <Icon name="file" size={20} />
+        </span>
+        <div class="up-lines">
+          <span class="up-filename" title={name()}>
+            {name()}
+          </span>
           <span data-void-type="caption">{props.file.removed ? COPY.removed : size(props.file.sizeBytes)}</span>
-        </void-row-text>
+        </div>
         <void-actions>
           <Show when={!props.file.removed}>
             <Button size="sm" label={`${COPY.download} ${name()}`} disabled={action.busy()} onPress={download}>
@@ -43,12 +49,12 @@ function FileRow(props: { file: AttachmentRef; link: (id: string) => Promise<Att
             </Button>
           </Show>
           <Show when={props.remove}>
-            <Button size="sm" variant="ghost" label={`${COPY.remove} ${name()}`} disabled={props.busy} onPress={() => props.remove?.(props.file.id)}>
+            <Button size="sm" label={`${COPY.remove} ${name()}`} disabled={props.busy} onPress={() => props.remove?.(props.file.id)}>
               {COPY.remove}
             </Button>
           </Show>
         </void-actions>
-      </void-row>
+      </div>
       <Show when={expired()}>
         <Notice
           color="warning"
@@ -74,14 +80,11 @@ export function Files(props: {
 }) {
   return (
     <Show when={props.files.length > 0}>
-      <void-section>
-        <h2>{COPY.attachments}</h2>
-        <void-rows>
-          <For each={props.files} keyed={(f: AttachmentRef) => f.id}>
-            {(f) => <FileRow file={f()} link={props.link} remove={props.remove} busy={props.busy} />}
-          </For>
-        </void-rows>
-      </void-section>
+      <section class="up-files" aria-label={COPY.attachments}>
+        <For each={props.files} keyed={(f: AttachmentRef) => f.id}>
+          {(f) => <FileRow file={f()} link={props.link} remove={props.remove} busy={props.busy} />}
+        </For>
+      </section>
     </Show>
   );
 }

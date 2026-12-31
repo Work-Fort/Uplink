@@ -49,12 +49,12 @@ afterEach(() => {
 });
 
 /** Shows an address, once what the caller may do is known too. */
-async function open(route: string, ready: string) {
+async function open(route: string, ready: string, navigation = true) {
   unmount(el);
   mount(el, { apiBase: '', connected: true, route: `/uplink${route}` });
   await vi.waitFor(() => {
     expect(el.querySelector(ready), ready).not.toBeNull();
-    expect(menu('More views')).toBeDefined();
+    if (navigation) expect(el.querySelector('.up-utilities a, .up-folders a')).not.toBeNull();
   });
   await settle();
 }
@@ -89,14 +89,17 @@ async function type(label: string, item: string) {
   await settle();
 }
 
-const CONTROLS = 'void-button, a, select, void-input, void-tabs-trigger, void-switch, void-checkbox';
+const CONTROLS = 'void-button, a, select, void-input, void-segmented-control, void-tabs-trigger, void-switch, void-checkbox';
 /** What can be pressed in a row while its menus are closed. */
 const controls = (row: Element) => [...row.querySelectorAll(CONTROLS)].filter((c) => !c.closest('void-dropdown-menu-content'));
-const rows = () => [...el.querySelectorAll('void-actions, void-dialog-actions, void-alert-actions, nav, void-nav-links, void-tabs-list')];
+// The navigation isn't one: it is a column, with one link in each row.
+const rows = () => [...el.querySelectorAll('header, footer, .up-head, .up-mail, .up-attach, .up-mailboxes > a, .up-folders > a, .up-utilities > a, void-actions, void-dialog-actions, void-alert-actions, void-tabs-list')];
 /** The row of tabs with the menu next to it. */
 const tabRow = () => [...controls(el.querySelector('void-tabs-list')!), trigger('More settings')!];
 const texts = (of: Element[]) => of.map((e) => e.textContent!.trim());
-const primary = () => texts([...trigger('More actions')!.closest('void-actions')!.querySelectorAll('void-button')]);
+/** What they are called: some are only a picture. */
+const names = (of: Element[]) => of.map(name);
+const primary = () => names([...trigger('More actions')!.closest('void-actions')!.querySelectorAll('void-button')]);
 const patches = () => calls.filter((c) => c.method === 'PATCH').map((c) => c.body);
 const place = () => window.location.pathname + window.location.search;
 
@@ -108,14 +111,16 @@ const narrow = () => {
 it('max four controls per action row across views', async () => {
   await open(`${BOX}/inbox/dlv_order`, 'h2');
   narrow();
-  expect(primary()).toEqual(['Reply', 'Archive', '⋯']);
+  expect(primary()).toEqual(['Reply', 'Archive', 'More actions']);
   expect(name(trigger('More actions')!)).toBe('More actions');
-  expect(texts(controls(el.querySelector('nav')!))).toEqual(['Inbox', 'Sent', 'Drafts', '⋯']);
-  expect(name(trigger('More views')!)).toBe('More views');
+  expect(names(controls(el.querySelector('.up-sheet header')!))).toEqual(['Reply', 'Archive', 'More actions', 'Close']);
+  el.querySelector<HTMLElement>('.up-sheet header void-button')!.click(); // Reply
+  await vi.waitFor(() => expect(el.querySelector('.up-reply void-textarea')).not.toBeNull());
+  narrow();
 
   await open(`${BOX}/drafts/drf_mine`, 'void-textarea');
   narrow();
-  expect(primary()).toEqual(['Send message', 'Save draft', '⋯']);
+  expect(primary()).toEqual(['Send message', 'Save draft', 'More actions']);
   expect(trigger('More actions')).toBeDefined();
 
   for (const tab of ['providers', 'domains', 'senders', 'mailboxes', 'suppressions', 'sending']) {
@@ -124,8 +129,13 @@ it('max four controls per action row across views', async () => {
     expect(texts(tabRow().slice(0, -1))).toEqual(['Providers', 'Domains']);
     expect(trigger('More settings')).toBeDefined();
   }
-  for (const [route, ready] of [['/quarantine', 'table'], [`${BOX}/sent`, 'table'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
+  for (const [route, ready] of [['/quarantine', 'table'], [`${BOX}/inbox`, '.up-mail'], [`${BOX}/sent`, 'table'], [`${BOX}/drafts`, '.up-mail'], [`${BOX}/review/drf_answer`, 'h2']] as const) {
     await open(route, ready);
+    narrow();
+  }
+  vi.stubGlobal('innerWidth', 390);
+  for (const [route, ready] of [[`${BOX}/inbox`, '.up-mail'], [`${BOX}/inbox/dlv_order`, 'h2'], [`${BOX}/drafts/new`, 'void-textarea'], ['/settings', 'table']] as const) {
+    await open(route, ready, false);
     narrow();
   }
 });
@@ -173,7 +183,7 @@ describe('reader overflow menu actions remain reachable', () => {
     ['ARCHIVE', 'OUTBOUND', undefined, ['Move to trash']],
   ])('from %s when it is %s', async (folder, direction, first, rest) => {
     await show({ folder: `DELIVERY_FOLDER_${folder}`, direction: `MAIL_DIRECTION_${direction}` });
-    expect(primary()).toEqual(['Reply', ...(first ? [first] : []), '⋯']);
+    expect(primary()).toEqual(['Reply', ...(first ? [first] : []), 'More actions']);
     expect(labels('More actions').slice(2)).toEqual(rest);
     const last = items('More actions').at(-1) as HTMLElement & { destructive: boolean };
     expect(last.destructive).toBe(folder !== 'TRASH');
@@ -196,7 +206,7 @@ describe('draft editor overflow menu actions remain reachable', () => {
     ['keys', type],
   ])('with %s, when a person wrote it', async (_, choose) => {
     await show();
-    expect(primary()).toEqual(['Send message', 'Save draft', '⋯']);
+    expect(primary()).toEqual(['Send message', 'Save draft', 'More actions']);
     expect(labels('More actions')).toEqual(['Add file', 'Request review', 'Delete draft']);
     expect((items('More actions').at(-1) as any).destructive).toBe(true);
     const picker = vi.spyOn(el.querySelector<HTMLInputElement>('input[type="file"]')!, 'click').mockImplementation(() => {});
@@ -215,7 +225,7 @@ describe('draft editor overflow menu actions remain reachable', () => {
 
   it('when an agent wrote it', async () => {
     await show({ author: { kind: 'agent', id: 'agt_helper' } });
-    expect(primary()).toEqual(['Request review', 'Save draft', '⋯']);
+    expect(primary()).toEqual(['Request review', 'Save draft', 'More actions']);
     expect(labels('More actions')).toEqual(['Add file', 'Delete draft']);
     await click('More actions', 'Delete draft');
     expect(el.querySelector('void-dialog-title')!.textContent).toBe('Delete draft');
@@ -227,26 +237,30 @@ describe('draft editor overflow menu actions remain reachable', () => {
   });
 });
 
-describe('secondary nav and settings views remain reachable via overflow menu', () => {
+describe('every view is reachable from the sidebar, and every settings tab', () => {
+  const link = (label: string) => [...el.querySelectorAll<HTMLElement>('nav a')].find((a) => a.querySelector('.up-label')!.textContent === label);
+  const views = () => texts([...el.querySelectorAll(':is(.up-folders, .up-utilities) .up-label')]);
+
   it.each([
     ['a click', click],
     ['keys', type],
   ])('with %s', async (_, choose) => {
-    await open(`${BOX}/inbox`, 'table');
-    expect(labels('More views')).toEqual(['Review', 'Archive', 'Trash', 'Quarantine', 'Settings']);
+    await open(`${BOX}/inbox`, '.up-mail');
+    expect(views()).toEqual(['Inbox', 'Sent', 'Drafts', 'Review', 'Archive', 'Trash', 'Quarantine', 'Settings']);
     for (const [label, path] of [
+      ['Sent', `${BOX}/sent`],
+      ['Drafts', `${BOX}/drafts`],
       ['Review', `${BOX}/review`],
       ['Archive', `${BOX}/archive`],
       ['Trash', `${BOX}/trash`],
       ['Quarantine', '/quarantine'],
       ['Settings', '/settings'],
     ] as const) {
-      await choose('More views', label);
+      link(label)!.click();
+      await settle();
       expect(place()).toBe(`/uplink${path}`);
-      // Which one it is can be seen without opening the menu.
-      expect([texts([trigger('More views')!]), name(trigger('More views')!)]).toEqual([[`${label} ⋯`], `More views: ${label}`]);
-      expect(texts(items('More views').filter((i) => i.getAttribute('aria-current') === 'page'))).toEqual([label]);
-      expect(el.querySelector('nav a[aria-current]')).toBeNull();
+      expect([...el.querySelectorAll('nav a[aria-current="page"]')]).toEqual([link(label)]);
+      expect(el.querySelector('h1')!.textContent).toBe(label);
     }
     expect(labels('More settings')).toEqual(['Senders', 'Mailboxes', 'Suppressions', 'Agent sending']);
     for (const [label, tab, add] of [
@@ -267,18 +281,15 @@ describe('secondary nav and settings views remain reachable via overflow menu', 
     expect(el.querySelector('void-tabs-trigger[aria-selected="true"]')!.textContent).toBe('Domains');
     expect(texts([...el.querySelectorAll('void-tabs-content void-button')])).toContain('Add domain');
     expect(name(trigger('More settings')!)).toBe('More settings');
-    el.querySelector<HTMLElement>('nav a')!.click();
-    await settle();
-    expect(name(trigger('More views')!)).toBe('More views');
   });
 
   it('only for those who may use them', async () => {
     instead = { 'GET /providers': 403, 'GET /quarantine': 403, 'GET /mailboxes/mbx_helper/send-authorizations': 403 };
-    await open(`${BOX}/inbox`, 'table');
-    expect(labels('More views')).toEqual(['Review', 'Archive', 'Trash']);
+    await open(`${BOX}/inbox`, '.up-mail');
+    expect(views()).toEqual(['Inbox', 'Sent', 'Drafts', 'Review', 'Archive', 'Trash']);
     delete instead['GET /mailboxes/mbx_helper/send-authorizations'];
     await open('/settings?tab=providers', 'void-tabs-trigger');
-    expect(labels('More views')).toEqual(['Review', 'Archive', 'Trash', 'Settings']);
+    expect(views()).toEqual(['Inbox', 'Sent', 'Drafts', 'Review', 'Archive', 'Trash', 'Settings']);
     expect(texts([...el.querySelectorAll('void-tabs-trigger')])).toEqual(['Agent sending']);
     expect(trigger('More settings')).toBeUndefined();
   });
@@ -288,10 +299,9 @@ it('shows every status of sent mail by default, and says what is unread or starr
   await open(`${BOX}/sent`, 'table');
   const all = [...el.querySelectorAll('option')].find((o) => o.value === '0')!;
   expect([all.textContent, all.selected]).toEqual(['All statuses', true]);
-  await open(`${BOX}/inbox`, 'table');
-  const [unread, seen] = el.querySelectorAll('tbody tr');
-  expect(texts([...unread!.querySelectorAll('void-badge')])).toContain('Unread');
-  expect(unread!.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe('Starred');
-  expect(seen!.textContent).not.toContain('Unread');
-  expect(seen!.querySelector('[role="img"], strong')).toBeNull();
+  await open(`${BOX}/inbox`, '.up-mail');
+  const [unread, seen] = el.querySelectorAll('.up-mail');
+  const marks = (row: Element) => [...row.querySelectorAll('[role="img"]')].map(name);
+  expect(marks(unread!)).toEqual(['Unread', 'Attachments 1', 'Starred']);
+  expect(marks(seen!)).toEqual([]);
 });
