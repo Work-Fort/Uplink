@@ -186,18 +186,17 @@ describe('a folder', () => {
     const page = (from: number) => Array.from({ length: 50 }, (_, i) => ({ id: `mbx_${from + i}`, name: `Box ${from + i}`, unread_count: '4', mailbox_class: 'MAILBOX_CLASS_HUMAN' }));
     answer({ 'GET /mailboxes': (c: Call) => (c.path.includes('page_token=more') ? { mailboxes: page(50) } : { mailboxes: page(0), next_page_token: 'more' }) });
     await open(`${BOX}/inbox`);
-    const boxes = () => [...el.querySelectorAll('.up-mailboxes a')];
+    const boxes = (of: string) => [...el.querySelectorAll(`${of} a`)];
     expect(sent('GET', '/mailboxes')).toHaveLength(1);
-    expect(boxes()).toHaveLength(9); // the first few, and the one that is open
+    expect(boxes('.up-mailboxes').map((b) => b.textContent)).toEqual(['Box 04', 'Box 14', 'Support2']); // the one that is open has a place
     expect(el.querySelector('.up-mailboxes a[aria-current]')!.textContent).toContain('Support');
-    expect(boxes()[1]!.textContent).toBe('Box 04');
+    await send(el.querySelector('.up-others')!, 'void-open');
+    expect(boxes('.up-found')).toHaveLength(48);
+    expect(sent('GET', '/mailboxes')).toHaveLength(1); // no more than are needed
     await press('Show more');
     expect(sent('GET', '/mailboxes').map((c) => c.path)).toEqual(['/mailboxes?page_size=50', '/mailboxes?page_size=50&page_token=more']);
-    expect(boxes()).toHaveLength(59);
-    await press('Show more');
-    expect(boxes()).toHaveLength(101);
+    expect(boxes('.up-found')).toHaveLength(98);
     expect(buttons('Show more')).toHaveLength(0);
-    expect(sent('GET', '/mailboxes')).toHaveLength(2);
   });
 
   it('shows only what is unread or starred when asked to', async () => {

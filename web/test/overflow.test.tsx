@@ -4,6 +4,7 @@
 // fields and dialogs.
 import '@voidable/ui/components/button';
 import '@voidable/ui/components/dropdown-menu';
+import '@voidable/ui/components/popover';
 import '@voidable/ui/components/tabs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, unmount } from '../src/index';
@@ -20,7 +21,7 @@ const MOST = 4;
 
 let el: HTMLElement;
 let calls: { method: string; path: string; body: any }[];
-/** What a test answers instead of a fixture, by method and path: a body, or a status. */
+/** What a test answers instead of a fixture, by method and path: a body, a status, or what makes a body of the query. */
 let instead: Record<string, unknown>;
 
 beforeEach(() => {
@@ -34,6 +35,7 @@ beforeEach(() => {
     const bare = path.split('?')[0]!;
     const known = declared.fixtures.find((f) => f.path === url) ?? declared.fixtures.find((f) => f.path === `/v1${bare}`);
     const said = instead[`${method} ${bare}`];
+    if (typeof said === 'function') return new Response(JSON.stringify(said(new URLSearchParams(path.split('?')[1]))));
     if (typeof said === 'number') return new Response(said === 204 ? null : JSON.stringify({ status: said, code: 'refused' }), { status: said });
     if (said) return new Response(JSON.stringify(said));
     if (method !== 'GET' || !known) return new Response(JSON.stringify({ status: 404, code: 'not_found' }), { status: 404 });
@@ -304,4 +306,104 @@ it('shows every status of sent mail by default, and says what is unread or starr
   const marks = (row: Element) => [...row.querySelectorAll('[role="img"]')].map(name);
   expect(marks(unread!)).toEqual(['Unread', 'Attachments 1', 'Starred']);
   expect(marks(seen!)).toEqual([]);
+});
+
+describe('the mailboxes in the sidebar', () => {
+  const NAMES = ['Personal', 'Support', 'Vendors', 'Billing', 'Careers', 'Press'];
+  /** So many mailboxes, in the pages that are asked for. */
+  const many = (total: number) => {
+    const all = Array.from({ length: total }, (_, i) => ({
+      id: i === 1 ? 'mbx_support' : `mbx_${i}`,
+      name: NAMES[i] ?? `Team ${i}`,
+      addresses: [`box${i}@example.com`],
+      mailbox_class: 'MAILBOX_CLASS_HUMAN',
+      unread_count: String(i < 4 ? i + 1 : 0),
+    }));
+    instead['GET /mailboxes'] = (q: URLSearchParams) => {
+      const from = Number(q.get('page_token') ?? 0);
+      const to = from + Number(q.get('page_size'));
+      return { mailboxes: all.slice(from, to), ...(to < total ? { next_page_token: String(to) } : {}) };
+    };
+    for (const m of all) instead[`GET /mailboxes/${m.id}`] = m;
+  };
+  const others = () => el.querySelector<HTMLElement & { open: boolean }>('.up-others');
+  const opener = () => others()!.querySelector<HTMLElement>('void-popover-trigger > void-button')!;
+  const inline = () => texts([...el.querySelectorAll('.up-mailboxes .up-label')]);
+  const listed = () => [...el.querySelectorAll<HTMLElement>('.up-found a')];
+  const more = () => [...el.querySelectorAll<HTMLElement>('.up-found void-button')].find((b) => name(b) === 'Show more');
+  const asked = () => calls.filter((c) => c.path.startsWith('/mailboxes?')).length;
+  const show = async () => {
+    opener().click();
+    await vi.waitFor(() => expect(others()!.open).toBe(true));
+    await settle();
+  };
+  const search = async (value: string) => {
+    el.querySelector('.up-others void-input')!.dispatchEvent(new CustomEvent('void-input', { detail: { value } }));
+    await new Promise((done) => setTimeout(done, 400));
+  };
+  /** The same on a computer and in the drawer of a phone. */
+  const sizes = async (check: () => Promise<void>) => {
+    await open(`${BOX}/inbox`, '.up-mail');
+    await check();
+    calls = [];
+    vi.stubGlobal('innerWidth', 390);
+    const drawer = async () => {
+      el.querySelector<HTMLElement>('void-button[aria-label="Menu"]')!.click();
+      await settle();
+      expect(el.querySelector('void-drawer .up-mailboxes')).not.toBeNull();
+    };
+    await open(`${BOX}/inbox`, '.up-mail', false);
+    await drawer();
+    await check();
+  };
+
+  it('sidebar shows at most three mailboxes and opens others dropdown for more', async () => {
+    many(120);
+    await sizes(async () => {
+      expect(inline()).toEqual(['Personal', 'Support', 'Vendors']);
+      expect(names([opener()])).toEqual(['Others4+']); // unread ones, of those that are known
+      expect(controls(opener().parentElement!)).toHaveLength(1);
+      await show();
+      expect(texts(listed()).slice(0, 3)).toEqual(['Billing4', 'Careers', 'Press']); // each with what is unread
+      expect([listed().length, asked()]).toEqual([47, 1]);
+      more()!.click();
+      await settle();
+      expect([listed().length, asked()]).toEqual([97, 2]);
+      expect(others()!.open).toBe(true);
+      // One that no page had yet is found too.
+      await search('BOX119@');
+      expect([texts(listed()), asked()]).toEqual([['Team 119'], 3]);
+      expect(more()).toBeUndefined();
+      await search('nobody');
+      expect(el.querySelector('.up-found')!.textContent).toContain('No mailboxes available.');
+      await search('bill');
+      listed()[0]!.click();
+      await settle();
+      expect(place()).toBe('/uplink/mailboxes/mbx_3/inbox');
+      if (!el.querySelector('.up-mailboxes')) {
+        el.querySelector<HTMLElement>('void-button[aria-label="Menu"]')!.click(); // choosing closed the drawer
+        await settle();
+      }
+      expect(others()!.open).toBe(false);
+      expect(inline()).toEqual(['Personal', 'Support', 'Billing']);
+      expect(el.querySelector('.up-mailboxes a[aria-current]')!.textContent).toBe('Billing4');
+      await show();
+      expect(texts(listed())[0]).toBe('Vendors3'); // it made room, and isn't lost
+    });
+  });
+
+  it('sidebar omits others dropdown when three or fewer mailboxes exist', async () => {
+    for (const total of [2, 3]) {
+      many(total);
+      vi.stubGlobal('innerWidth', 1024);
+      await sizes(async () => {
+        expect(inline()).toEqual(NAMES.slice(0, total));
+        expect(others()).toBeNull();
+      });
+    }
+    many(4);
+    vi.stubGlobal('innerWidth', 1024);
+    await open(`${BOX}/inbox`, '.up-mail');
+    expect(others()).not.toBeNull();
+  });
 });

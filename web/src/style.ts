@@ -20,14 +20,24 @@ const CSS = `
 .up-nav > * { flex: none; }
 .up-nav > .up-grow { flex: 1; }
 .up-nav > void-button { width: 100%; }
-.up-boxes { display: flex; flex-direction: column; gap: var(--void-space-2); }
-.up-boxes > void-button { align-self: flex-start; margin-inline-start: var(--void-space-2); }
-.uplink .up-mailboxes { max-height: 20rem; overflow-y: auto; }
+.up-boxes { display: flex; flex-direction: column; gap: 2px; }
 .uplink .up-nav void-nav-links { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 2px; }
 .uplink .up-nav void-nav-links > a { display: flex; flex: none; align-items: center; gap: var(--void-space-3); height: 2.125rem; padding: 0 var(--void-space-2); border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); text-decoration: none; }
 .uplink .up-nav void-nav-links > a:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
 .uplink .up-nav void-nav-links > a[aria-current] { color: var(--void-color-text); font-weight: var(--void-weight-medium); }
 .uplink .up-nav .up-folders > a[aria-current], .uplink .up-nav .up-utilities > a[aria-current] { background: var(--void-color-bg-active); }
+/* A row like those above it, which opens the others. */
+.uplink .up-others, .uplink .up-others > void-popover-trigger { display: block; width: 100%; }
+.uplink .up-others > void-popover-trigger > void-button { display: flex; justify-content: flex-start; gap: var(--void-space-3); width: 100%; height: 2.125rem; margin: 0; padding: 0 var(--void-space-2); border: 0; border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); font-weight: var(--void-weight-normal); text-align: start; }
+.uplink .up-others > void-popover-trigger > void-button:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
+.uplink .up-others[open] > void-popover-trigger > void-button { background: var(--void-color-bg-active); color: var(--void-color-text); }
+.uplink .up-others > void-popover-trigger .up-icon:first-child { justify-content: center; width: 1.75rem; /* as an avatar */ }
+.uplink .up-others > void-popover-content { width: 18.75rem; padding: var(--void-space-2); }
+.uplink .up-others > void-popover-content:popover-open { display: flex; flex-direction: column; gap: var(--void-space-2); max-height: min(26rem, 100dvh - var(--void-space-8)); overflow: hidden; }
+.up-others .up-search { flex: none; }
+.up-found { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--void-space-2); }
+.up-found > * { flex: none; }
+.up-found > void-button { align-self: flex-start; margin: 0 0 var(--void-space-1) var(--void-space-2); }
 .up-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .up-count { flex: none; font-variant-numeric: tabular-nums; }
 .up-sensitive { display: inline-flex; color: var(--void-color-warning); }
