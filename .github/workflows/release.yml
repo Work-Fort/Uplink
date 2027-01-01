@@ -29,7 +29,7 @@ jobs:
       changelog: ${{ steps.tag_version.outputs.changelog }}
       should_release: ${{ steps.check_tag.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -73,11 +73,11 @@ jobs:
     needs: tag
     if: needs.tag.outputs.should_release == 'true'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.tag.outputs.new_tag }}
 
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
 
       - name: Build release binary
         env:
@@ -93,7 +93,7 @@ jobs:
           sha256sum uplink-linux-amd64.xz > SHA256SUMS
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: uplink-linux-amd64-${{ needs.tag.outputs.new_tag }}
           path: |
@@ -107,18 +107,18 @@ jobs:
     needs: tag
     if: needs.tag.outputs.should_release == 'true'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.tag.outputs.new_tag }}
 
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
 
       - name: Verify arm64 cross-compiled binary architecture
         run: |
           GOOS=linux GOARCH=arm64 OUT=/tmp/uplink-arm64 mise run build:release
           file /tmp/uplink-arm64 | grep "ARM aarch64" | grep "statically linked"
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
 
       - uses: docker/setup-buildx-action@v4
 
@@ -146,7 +146,7 @@ jobs:
     if: needs.tag.outputs.should_release == 'true'
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: uplink-linux-amd64-${{ needs.tag.outputs.new_tag }}
           path: release-artifacts
@@ -183,7 +183,7 @@ jobs:
           EOF
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.tag.outputs.new_tag }}
           name: Release ${{ needs.tag.outputs.new_tag }}
