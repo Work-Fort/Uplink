@@ -163,7 +163,8 @@ func TestEvents(t *testing.T) {
 		conn, _, err := d.stream("writer", "mailbox_id="+id+"&after_cursor="+cursor)
 		must(d.T, err)
 		defer conn.CloseNow() //nolint:errcheck // test cleanup
-		quiet, _, err := d.stream("admin", "mailbox_id="+id)
+		d.allow("manager", "", "uplink:mailbox:manage")
+		quiet, _, err := d.stream("manager", "mailbox_id="+id)
 		if err == nil { // who only manages it doesn't read it
 			_ = quiet.CloseNow()
 			d.Error("a stream without the right to read")

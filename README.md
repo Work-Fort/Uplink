@@ -36,7 +36,9 @@ Every flag of `uplink daemon --help` is also an environment variable
   mail. The two refs are names of secrets. Without them messages have no files.
 
 `--bootstrap-admin` gives the first people the right to administer Uplink. It is
-read once for each database, and doesn't let them read mail.
+read once for each database. Their `uplink:policy:admin` covers every permission,
+also ones that later versions add, except those that a rule must name: reading
+sensitive mailboxes, sending, approving and authorizing mail, and the quarantine.
 
 ### The bucket
 

@@ -443,9 +443,6 @@ func TestMailboxes(t *testing.T) {
 			return d.admin(want, "POST", "/v1/mailboxes", body)
 		}
 		open := create("201", "Open", obj{"addresses": []string{"open@example.com"}})
-		if open["unread_count"] != nil {
-			d.Errorf("who only manages sees the unread count: %v", open)
-		}
 		create("409 address_in_use", "Twice", obj{"addresses": []string{"OPEN@example.com"}})
 		agent := obj{"mailbox_class": "MAILBOX_CLASS_AGENT"}
 		create("400 invalid_request", "Agent", agent)
@@ -458,6 +455,9 @@ func TestMailboxes(t *testing.T) {
 		path := "/v1/mailboxes/" + id
 		d.allow("manager", "", "uplink:mailbox:manage")
 		d.allow("reader", id, "uplink:mailbox:read")
+		if got := d.as("manager", "200", "GET", path, nil); got["unread_count"] != nil {
+			d.Errorf("who only manages sees the unread count: %v", got)
+		}
 		d.as("manager", "403 permission_denied", "PATCH", path, obj{"expected_revision": "1", "sensitive": true})
 		d.as("reader", "403 permission_denied", "PATCH", path, obj{"expected_revision": "1", "name": "Mine"})
 		if got := d.as("reader", "200", "GET", path, nil); got["unread_count"] != "0" {
@@ -516,6 +516,48 @@ func TestPolicy(t *testing.T) {
 			d.Errorf("%v", back)
 		}
 		d.as("teammate", "403 permission_denied", "POST", "/v1/mailboxes", obj{"name": "Team", "mailbox_class": "MAILBOX_CLASS_HUMAN"})
+	})
+}
+
+// uplink:policy:admin alone is enough for all that no rule has to name.
+func TestPolicyAdminAlone(t *testing.T) {
+	each(t, func(d *daemon) {
+		d.allow("boss", "", "uplink:policy:admin")
+		boss := func(want, method, path string, body any) obj {
+			d.Helper()
+			return d.as("boss", want, method, path, body)
+		}
+		const base = "/v1/policy/shared"
+		if got := boss("200", "GET", base, nil); got["can_replace"] != true {
+			d.Errorf("%v", got)
+		}
+		boss("200", "GET", base+"/capabilities", nil)
+		eval := boss("200", "POST", base+"/eval", obj{"principal": "user:boss"})
+		decisions := eval["decisions"].([]any)
+		if len(decisions) != len(domain.Capabilities) {
+			d.Errorf("%d decisions", len(decisions))
+		}
+		for _, one := range decisions {
+			one := one.(obj)
+			c, _ := domain.CapabilityNamed(one["permission"].(string))
+			if allowed := one["allowed"] == true; allowed == c.ExplicitOnly {
+				d.Errorf("%s: allowed is %v", c.Name, allowed)
+			}
+		}
+		boss("200", "GET", "/v1/providers", nil)
+
+		open := boss("201", "POST", "/v1/mailboxes", obj{"name": "Open", "mailbox_class": "MAILBOX_CLASS_HUMAN"})["id"].(string)
+		closed := boss("201", "POST", "/v1/mailboxes", obj{"name": "Closed", "mailbox_class": "MAILBOX_CLASS_HUMAN", "sensitive": true})["id"].(string)
+		boss("200", "GET", "/v1/mailboxes/"+open+"/deliveries", nil)
+		// Who manages a mailbox knows that it is there, so this isn't a 404.
+		boss("403 permission_denied", "GET", "/v1/mailboxes/"+closed+"/deliveries", nil)
+		boss("403 permission_denied", "GET", "/v1/events?mailbox_id="+closed, nil)
+		boss("403 permission_denied", "GET", "/v1/quarantine", nil)
+
+		usage := boss("200", "GET", "/v1/storage/usage", nil)
+		if totals, _ := usage["fort_totals"].(obj); totals == nil || usage["fort_totals_withheld"] == true {
+			d.Errorf("%v", usage)
+		}
 	})
 }
 

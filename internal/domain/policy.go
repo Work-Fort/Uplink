@@ -242,7 +242,7 @@ func (a Access) userSources(c Caller, want Capability, on Target) (out []GrantSo
 					case !g.givesInBundle(want, s.Scope, on):
 					case by == "":
 						why = DeniedTeamUnknown
-					case want.Privileged && !a.Directory.BundlesFresh:
+					case (want.Privileged || g.isPolicyAdmin()) && !a.Directory.BundlesFresh:
 						why = DeniedStale
 					default:
 						out = append(out, GrantSource{Kind: "bundle", Bundle: b.Name, BundleAssignment: id(i, s),
@@ -313,6 +313,13 @@ func (g Grant) matches(want Capability) bool {
 		(have[1] == need[1] || have[1] == "*" && !want.Privileged)
 }
 
+// isPolicyAdmin reports whether the grant makes someone a policy admin. Without a
+// scope that gives every permission that isn't ExplicitOnly, also ones that a later
+// version adds.
+func (g Grant) isPolicyAdmin() bool {
+	return g.Permission == PermPolicyAdmin || g.Permission == "*:policy:admin"
+}
+
 // exactly reports whether the scope is this one mailbox and nothing else.
 func (g Grant) exactly(m *Mailbox) bool {
 	return m != nil && m.ID != "" && len(g.Scope) == 1 && g.Scope[ScopeMailbox] == m.ID
@@ -323,6 +330,8 @@ func (g Grant) gives(want Capability, on Target) bool {
 	switch {
 	case g.Permission == anyPermission:
 		return !want.ExplicitOnly && len(g.Scope) == 0
+	case g.isPolicyAdmin() && len(g.Scope) == 0:
+		return !want.ExplicitOnly
 	case !g.matches(want):
 		return false
 	case want.ExplicitOnly && want.ByMailbox:
@@ -339,6 +348,9 @@ func (g Grant) gives(want Capability, on Target) bool {
 // givesInBundle is for a grant in a bundle: a privileged one counts only
 // without any scope.
 func (g Grant) givesInBundle(want Capability, assigned map[string]string, on Target) bool {
+	if g.isPolicyAdmin() && len(g.Scope)+len(assigned) == 0 {
+		return !want.ExplicitOnly
+	}
 	if g.Permission == anyPermission || !g.matches(want) || want.Privileged && len(g.Scope)+len(assigned) > 0 {
 		return false
 	}
