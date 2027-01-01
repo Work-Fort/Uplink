@@ -72,7 +72,10 @@ func (r Report) Valid() bool {
 }
 
 // Bootstrap saves the first policy of a new database, by which the given callers
-// administer Uplink. They get no mail by it. It does nothing once there is one.
+// administer Uplink. uplink:policy:admin covers every permission that isn't
+// ExplicitOnly, ordinary mailboxes included. Sensitive mailboxes, sending, approving
+// and authorizing mail, and the quarantine still need a rule that names them. It does
+// nothing once there is a policy.
 func (p *Policy) Bootstrap(ctx context.Context, admins []domain.Caller) error {
 	if _, err := p.store.CurrentPolicy(ctx); !errors.Is(err, domain.ErrNotFound) {
 		return err
