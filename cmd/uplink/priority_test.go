@@ -20,6 +20,7 @@ import (
 // direct grant, can change that, by the API and by the commands.
 func TestPriorityInboxSignalsAndAgentTriage(t *testing.T) {
 	each(t, func(d *daemon) {
+		d.withFiles() // mail in quarantine is stored there
 		secret := cfworkertest.Secret(d.cfg.DB)
 		must(d.T, os.WriteFile(filepath.Join(d.cfg.SecretsDir, "cf-main"), []byte(secret), 0o600))
 		in := d.admin("201", "POST", "/v1/providers", obj{"name": "In", "adapter_kind": "PROVIDER_ADAPTER_KIND_CLOUDFLARE_EMAIL_WORKER", "credential_ref": "cf-main", "enabled": true})["id"].(string)
@@ -43,7 +44,14 @@ func TestPriorityInboxSignalsAndAgentTriage(t *testing.T) {
 				d.Fatal(got)
 			}
 		}
-		send("kim@example.org", "To: team@example.com", "Proof")
+		send("kim@example.org", "To: team@example.com", "Proof") // which proves that the domain receives
+		// Once the domain is verified, this one would be delivered too.
+		d.allow("keeper", "", "uplink:quarantine:manage")
+		for deadline := time.Now().Add(15 * time.Second); len(d.as("keeper", "200", "GET", "/v1/quarantine", nil)) == 0; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				d.Fatal("the mail isn't quarantined")
+			}
+		}
 		current := d.admin("200", "GET", "/v1/domains/"+dom, nil)
 		d.admin("200", "POST", "/v1/domains/"+dom+"/verify", obj{"direction": "MAIL_DIRECTION_INBOUND", "expected_revision": current["revision"]})
 
