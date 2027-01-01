@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 name = "uplink-email"
 main = "worker.mjs"
-compatibility_date = "2026-01-01"
+compatibility_date = "2027-01-01"
 workers_dev = false
 
 # UPLINK_WEBHOOK_URL and UPLINK_WEBHOOK_SECRET are both set as secrets, so that
