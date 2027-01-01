@@ -139,7 +139,7 @@ afterEach(() => {
 
 describe('the module', () => {
   it('says the same as /ui/health', () => {
-    expect(manifest).toEqual({ name: 'uplink', label: 'Uplink', route: '/uplink', display: 'nav', icon: 'mail' });
+    expect(manifest).toEqual({ name: 'uplink', label: 'Email', route: '/uplink', display: 'nav', icon: 'mail' });
   });
 
   it('leaves nothing behind', async () => {
@@ -965,7 +965,7 @@ describe('settings', () => {
     expect(shown('Sent today')!.textContent).toBe('1,000 / 2,400');
     expect(bar('Sent today')!.slice(0, 2)).toEqual(['1000', '2400']);
     expect(shown('Sent this month')!.textContent).toBe('12,000');
-    for (const label of ['Daily limit', 'Monthly limit']) expect(el.querySelector(`void-field[label="${label}"] void-field-helper`)!.textContent).toBe('Optional Uplink send cap. Leave blank for no Uplink limit.');
+    for (const label of ['Daily limit', 'Monthly limit']) expect(el.querySelector(`void-field[label="${label}"] void-field-helper`)!.textContent).toBe('Optional sending limit. Leave blank for no limit.');
   });
 
   it('verify one direction at a time', async () => {
@@ -1034,7 +1034,7 @@ describe('agent sending', () => {
     const rows = [...el.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map((d) => d.textContent));
     expect(rows).toEqual([
       ['helper@example.com', 'agt_helper', 'helper@example.com', 'ann@example.org, bo@example.net', 'Hourly limit: 10Daily limit: 50', 'Active', 'ann', 'Revoke rule'],
-      ['helper@example.com', 'agt_helper', 'helper@example.com', 'Any recipient', 'No Uplink limit', 'Revoked', 'ann', ''],
+      ['helper@example.com', 'agt_helper', 'helper@example.com', 'Any recipient', 'No sending limit', 'Revoked', 'ann', ''],
     ]);
   });
 
@@ -1056,7 +1056,7 @@ describe('agent sending', () => {
     expect([...box.options].map((o) => o.value)).toContain('mbx_support');
     await press('Allow agent sending');
     await pick('Recipients', 'Any recipient');
-    await pick('Sending limits', 'No Uplink limit');
+    await pick('Sending limits', 'No sending limit');
     if (!(field('Sender') as HTMLSelectElement).value) await pick('Sender', (field('Sender') as HTMLSelectElement).options[1]!.textContent!);
     expect(blocked()).toBe(true); // nobody is named yet
     await type('Agent', ' agt_writer ');
@@ -1128,7 +1128,7 @@ describe('agent sending', () => {
     expect([...(field('Sender') as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(expect.arrayContaining(['helper-1@example.com', 'helper-2@example.com', 'helper-3@example.com']));
     await pick('Sender', 'helper-3@example.com');
     await pick('Recipients', 'Any recipient');
-    await pick('Sending limits', 'No Uplink limit');
+    await pick('Sending limits', 'No sending limit');
     rules = [rule({ sender_identity_id: 'snd_3' })];
     await submit();
     expect(sent('POST', RULES)[0]!.body).toMatchObject({ sender_identity_id: 'snd_3', reply_to_address: 'helper-3@example.com' });
@@ -1165,7 +1165,7 @@ describe('agent sending', () => {
     await pick('Recipients', 'Any recipient');
     expect(dialog().textContent).toContain(ADVICE);
     expect(has('Approved addresses')).toBe(false);
-    await pick('Sending limits', 'No Uplink limit');
+    await pick('Sending limits', 'No sending limit');
     expect(has('Hourly limit')).toBe(false);
     expect(blocked()).toBe(false);
     await submit();
@@ -1177,7 +1177,7 @@ describe('agent sending', () => {
     // And the same for a rule that is there.
     await press('helper@example.com');
     await pick('Recipients', 'Any recipient');
-    await pick('Sending limits', 'No Uplink limit');
+    await pick('Sending limits', 'No sending limit');
     await submit();
     expect(sent('PUT', `${RULES}/asa_now`)[0]!.body).toEqual({
       expected_revision: '3',

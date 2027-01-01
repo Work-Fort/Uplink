@@ -291,7 +291,7 @@ func (s *server) uiRoutes() {
 			code, status = http.StatusServiceUnavailable, "unhealthy"
 		}
 		write(w, code, "application/json", &commonv1.ServiceManifest{
-			Name: domain.ServiceName, Label: "Uplink", Route: "/uplink", Display: "nav", Icon: "mail",
+			Name: domain.ServiceName, Label: "Email", Route: "/uplink", Display: "nav", Icon: "mail",
 			Version: &s.Version, Status: &status, UiHash: &hash, WsPaths: []string{streamPath},
 			Capabilities: []string{policyContract}, CapabilityBasePaths: map[string]string{policyContract: policyBase},
 		})

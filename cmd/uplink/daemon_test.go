@@ -295,7 +295,7 @@ func TestManifest(t *testing.T) {
 		delete(m, "version")
 		got, _ := json.Marshal(m)
 		want := `{"capabilities":["workfort.policy.v1"],"capability_base_paths":{"workfort.policy.v1":"/v1/policy/shared"},"display":"nav","icon":"mail",` +
-			`"label":"Uplink","name":"uplink","route":"/uplink","status":"ok","ws_paths":["/v1/events/stream"]}`
+			`"label":"Email","name":"uplink","route":"/uplink","status":"ok","ws_paths":["/v1/events/stream"]}`
 		if res.code != 200 || string(got) != want || hash == "" {
 			d.Errorf("%d %s, hash %q", res.code, got, hash)
 		}
