@@ -14,7 +14,7 @@ export interface MountProps {
 /** The same as in the service's /ui/health. */
 export const manifest = {
   name: 'uplink',
-  label: 'Uplink',
+  label: 'Email',
   route: '/uplink',
   display: 'nav',
   icon: 'mail',

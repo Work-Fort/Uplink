@@ -44,9 +44,9 @@ type Capability struct {
 // Capabilities are all of them, in the order that they are listed.
 var Capabilities = []Capability{
 	{Name: PermPolicyRead, Category: "Access", Label: "View access rules",
-		Description: "View Uplink permissions and who has access."},
+		Description: "View Email permissions and who has access."},
 	{Name: PermPolicyAdmin, Category: "Access", Label: "Manage access rules",
-		Description: "Change Uplink access rules and manage privileged mailbox grants.", Privileged: true},
+		Description: "Change Email access rules and manage privileged mailbox grants.", Privileged: true},
 	{Name: PermProviderManage, Category: "Mail setup", Label: "Manage mail providers",
 		Description: "Configure provider connections, domains, sender addresses, suppressions, and Fort quotas.", Privileged: true},
 	{Name: PermMailboxManage, Category: "Mailboxes", Label: "Manage mailboxes",
@@ -66,7 +66,7 @@ var Capabilities = []Capability{
 	{Name: PermQuarantineManage, Category: "Quarantine", Label: "Manage quarantine",
 		Description: "Inspect, reprocess, release, or discard quarantined mail", Privileged: true, ExplicitOnly: true},
 	{Name: PermStorageReadTotals, Category: "Storage", Label: "View Fort storage totals",
-		Description: "View total Uplink storage used across the Fort.", Privileged: true},
+		Description: "View total Email storage used across the Fort.", Privileged: true},
 	{Name: PermStoragePrune, Category: "Storage", Label: "Clean up mail storage",
 		Description: "Remove retained messages and attachments to free storage.", Privileged: true, ByMailbox: true},
 	{Name: PermStorageReadReclaim, Category: "Storage", Label: "View shared storage estimates",

@@ -16,7 +16,7 @@ describe('the copy', () => {
     const others = Object.values(rest).filter((v) => typeof v === 'object');
     expect([...new Set([...all(COPY), ...all(SUBMISSION), ...others.flatMap(all)])].sort()).toEqual(
       [
-        ...['Uplink', 'Inbox', 'Sent', 'Drafts', 'Review', 'Archive', 'Trash', 'Quarantine', 'Settings', 'Compose', 'Search this mailbox', 'Mailbox'],
+        ...['Email', 'Inbox', 'Sent', 'Drafts', 'Review', 'Archive', 'Trash', 'Quarantine', 'Settings', 'Compose', 'Search this mailbox', 'Mailbox'],
         ...['Sensitive', 'Agent', 'No mailboxes available.', 'No messages here.', 'No matching messages.', 'No drafts yet.'],
         ...['No drafts waiting for review.', 'No quarantined messages.', 'Mark read', 'Mark unread', 'Star', 'Unstar', 'Move to trash', 'Move to inbox'],
         ...['Reply', 'Attachments', 'Download', 'Attachment removed', 'Opens outside WorkFort', 'Shown as plain text for safety.'],
@@ -46,7 +46,7 @@ describe('the copy', () => {
         // Agent sending
         ...['Agent sending', 'No agent sending rules yet. Agents only write drafts by default.', 'Allow agent sending', 'Sender', 'Sending limits'],
         ...['Approved addresses', 'Max per message', 'Authorized by', 'Revoked by', 'Only approved addresses (Recommended)', 'Any recipient'],
-        ...['Set sending limits (Recommended)', 'No Uplink limit'],
+        ...['Set sending limits (Recommended)', 'No sending limit'],
         ...['Unrestricted sending lets this agent email without review or limits. You can revoke it anytime.'],
         ...['One email address per line. Addresses are saved in lowercase.', 'Save rule', 'Revoke rule', 'Clear limit', 'Revoke agent sending'],
         ...['This agent will return to drafts only, and queued messages under this rule will not send.', 'Revoke', 'Revoked'],
@@ -59,7 +59,7 @@ describe('the copy', () => {
         // Quarantine
         ...['View', 'Release to mailbox', 'Release quarantined message', 'Message released.'],
         // #workfort-design#416
-        'Optional Uplink send cap. Leave blank for no Uplink limit.',
+        'Optional sending limit. Leave blank for no limit.',
         // #workfort-design#82
         ...['Bold', 'Italic', 'Underline', 'Bulleted list', 'Numbered list', 'Insert link', 'Link address', 'Clear formatting', 'Formatting'],
         // Rows of at most four controls

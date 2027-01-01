@@ -21,7 +21,7 @@ import {
 } from '@workfort/proto';
 
 export const COPY = {
-  app: 'Uplink',
+  app: 'Email',
   nav: {
     inbox: 'Inbox',
     sent: 'Sent',
@@ -150,7 +150,7 @@ export const COPY = {
   dailyLimit: 'Daily limit',
   monthlyLimit: 'Monthly limit',
   hourlyLimit: 'Hourly limit',
-  capHelp: 'Optional Uplink send cap. Leave blank for no Uplink limit.',
+  capHelp: 'Optional sending limit. Leave blank for no limit.',
   capabilities: 'Capabilities',
   domain: 'Domain',
   sendingProvider: 'Sending provider',
@@ -324,7 +324,7 @@ export const SEND_TO: Names<AgentSendRecipientMode> = {
 
 export const SEND_LIMIT: Names<AgentSendLimitMode> = {
   [AgentSendLimitMode.LIMITED]: 'Set sending limits (Recommended)',
-  [AgentSendLimitMode.UNLIMITED]: 'No Uplink limit',
+  [AgentSendLimitMode.UNLIMITED]: 'No sending limit',
 };
 
 export const AUTHORIZATION: Names<AgentSendAuthorizationState> = {
