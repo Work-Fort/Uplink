@@ -9,7 +9,6 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -72,7 +71,7 @@ func TestCloudModeZeroHostDisk(t *testing.T) {
 	before := snapshot(t, root)
 
 	d.start()
-	for path, want := range map[string]int{"/v1/health": 204, "/ui/health": 200} {
+	for path, want := range map[string]int{"/v1/health": 204, "/ui/health": 200, "/v1/files": 404} {
 		if res, err := d.request("GET", path, "", nil); err != nil || res.code != want {
 			t.Errorf("%s: %d, %v", path, res.code, err)
 		}
@@ -87,7 +86,7 @@ func TestCloudModeZeroHostDisk(t *testing.T) {
 
 	drafts := "/v1/mailboxes/" + id + "/drafts"
 	draft := d.as("writer", "201", "POST", drafts, obj{"sender_identity_id": sender, "to": []obj{{"address": "kim@example.org"}}, "subject": "Plans", "body_text": "Hello"})
-	d.attach(s3, "writer", drafts+"/"+draft["id"].(string), "1", strings.Repeat("synthetic file\n", 64<<10))
+	d.attach(s3.Server, "writer", drafts+"/"+draft["id"].(string), "1", strings.Repeat("synthetic file\n", 64<<10))
 	stored := len(s3.Keys())
 	if stored == 0 {
 		t.Error("the file isn't in the object store")
@@ -168,10 +167,30 @@ func diskWrites(t *testing.T, dir string) (out []string) {
 	return out
 }
 
-// No package of the daemon writes files, besides the one that opens SQLite.
+// blobfsOutside lists where f uses blobfs, besides the case of a switch for
+// storage-backend fs, which only who sets it gets.
+func blobfsOutside(files *token.FileSet, f *ast.File) (out []string, inside int) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CaseClause); ok && len(c.List) == 1 {
+			if s, ok := c.List[0].(*ast.SelectorExpr); ok && s.Sel.Name == "StorageFS" {
+				inside++
+				return false
+			}
+		}
+		if x, ok := n.(*ast.Ident); ok && x.Name == "blobfs" {
+			out = append(out, files.Position(x.Pos()).String())
+		}
+		return true
+	})
+	return out, inside
+}
+
+// No package of the daemon writes files, besides the one that opens SQLite and the
+// one for --storage-backend fs, which nothing else opens.
 func TestDaemonNoLocalDiskFallback(t *testing.T) {
 	const module, sqlite = "github.com/Work-Fort/Uplink/", "internal/infra/sqlstore"
-	f, err := parser.ParseFile(token.NewFileSet(), "daemon.go", nil, parser.ImportsOnly)
+	files := token.NewFileSet()
+	f, err := parser.ParseFile(files, "daemon.go", nil, 0)
 	must(t, err)
 	dirs := []string{"cmd/uplink"}
 	for _, i := range f.Imports {
@@ -186,9 +205,16 @@ func TestDaemonNoLocalDiskFallback(t *testing.T) {
 			t.Errorf("daemon.go doesn't import %s: change this test with it", dir)
 		}
 	}
+	outside, inside := blobfsOutside(files, f)
+	for _, at := range outside {
+		t.Errorf("%s: blobfs keeps files on the disk, and is only for storage-backend fs", at)
+	}
+	if inside != 1 {
+		t.Errorf("daemon.go has %d cases for storage-backend fs", inside)
+	}
 	for _, dir := range dirs {
-		if path.Base(dir) == "blobfs" {
-			t.Error("daemon.go imports blobfs, which keeps files on the disk")
+		if dir == "internal/infra/blobfs" {
+			continue
 		}
 		found := diskWrites(t, filepath.Join("..", "..", filepath.FromSlash(dir)))
 		if dir == sqlite {

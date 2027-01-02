@@ -32,6 +32,9 @@ const (
 	requestTimeout = time.Minute
 )
 
+// FilesPath is where Files is served.
+const FilesPath = "/v1/files"
+
 // API is what the listeners have in common.
 type API struct {
 	Health *app.Health
@@ -51,6 +54,9 @@ type API struct {
 	Preferences *app.Preferences
 	// Webhooks takes the events of providers.
 	Webhooks *app.Webhooks
+	// Files serves the signed links to files, when Uplink keeps them itself. Nil
+	// leaves that to the storage service.
+	Files http.Handler
 	// Stopping ends the open event streams. Nil never does.
 	Stopping <-chan struct{}
 
@@ -100,10 +106,17 @@ func (a *API) Server(addr string, cert func(*http.Request) (domain.Caller, error
 	s.storageRoutes()
 	s.preferencesRoutes()
 	s.webhookRoutes()
+	origins := http.NewCrossOriginProtection()
+	if s.Files != nil {
+		s.mux.Handle(FilesPath, s.Files)
+		// Apps upload from origins of their own. Only the signature counts here, and
+		// nothing that a browser adds by itself.
+		origins.AddInsecureBypassPattern(FilesPath)
+	}
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { refuse(w, r, domain.ErrNotFound) })
 	return &http.Server{
 		Addr:              addr,
-		Handler:           s.wrap(http.NewCrossOriginProtection().Handler(s.mux)),
+		Handler:           s.wrap(origins.Handler(s.mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       time.Minute,
 		WriteTimeout:      2 * time.Minute,
@@ -142,12 +155,13 @@ func (s *server) wrap(next http.Handler) http.Handler {
 		start, out := time.Now(), &statusWriter{ResponseWriter: w}
 		w.Header().Set("Cache-Control", noStore)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.URL.Path != streamPath { // which bounds its own steps
+		files := s.Files != nil && r.URL.Path == FilesPath // which bounds its own time and sizes
+		if r.URL.Path != streamPath && !files {            // the stream bounds its own steps
 			ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 			defer cancel()
 			r = r.WithContext(ctx)
 		}
-		if !strings.HasPrefix(r.URL.Path, webhookBase) { // which have limits of their own
+		if !strings.HasPrefix(r.URL.Path, webhookBase) && !files { // which have limits of their own
 			r.Body = http.MaxBytesReader(out, r.Body, s.MaxBody)
 		}
 		defer func() {

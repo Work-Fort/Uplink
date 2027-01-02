@@ -337,7 +337,17 @@ func (s *Store) metaOnce(ctx context.Context, key string, make func() (string, e
 
 // PageKey returns the key that signs page tokens, which is made the first time.
 func (s *Store) PageKey(ctx context.Context) ([]byte, error) {
-	text, err := s.metaOnce(ctx, "page_token_key", func() (string, error) {
+	return s.keyOnce(ctx, "page_token_key")
+}
+
+// FileLinkKey returns the key that signs the links to files that Uplink serves
+// itself, which is made the first time.
+func (s *Store) FileLinkKey(ctx context.Context) ([]byte, error) {
+	return s.keyOnce(ctx, "file_link_key")
+}
+
+func (s *Store) keyOnce(ctx context.Context, name string) ([]byte, error) {
+	text, err := s.metaOnce(ctx, name, func() (string, error) {
 		key := make([]byte, 32)
 		_, _ = rand.Read(key) // never fails
 		return hex.EncodeToString(key), nil
