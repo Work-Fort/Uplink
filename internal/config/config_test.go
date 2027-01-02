@@ -62,6 +62,15 @@ func TestRefusals(t *testing.T) {
 		"bootstrap-admin: \"agent:agt_1\"": {"--bootstrap-admin", "agent:agt_1"},
 		"s3-endpoint, s3-region":           {"--s3-endpoint", "https://s3.example"},
 		"s3-endpoint must be":              {"--s3-endpoint", "http://127.0.0.1", "--s3-region", "auto", "--s3-bucket", "b", "--s3-access-key-ref", "a", "--s3-secret-key-ref", "s"},
+		"s3-access-key-ref and s3-secret":  {"--storage-backend", "s3", "--s3-endpoint", "https://s3.example"},
+		"storage-backend s3 needs":         {"--storage-backend", "s3"},
+		"\"disk\" is not":                  {"--storage-backend", "disk"},
+		"need storage-backend fs or db":    {"--storage-dir", "/files"},
+		"storage-dir must be set":          {"--storage-backend", "fs", "--storage-public-url", "https://mail.example"},
+		"and only then":                    {"--storage-backend", "db", "--storage-dir", "/files", "--storage-public-url", "https://mail.example"},
+		"backend fs needs storage-public":  {"--storage-backend", "fs", "--storage-dir", "/files"},
+		"backend db needs storage-public":  {"--storage-backend", "db", "--storage-public-url", "http://127.0.0.1"},
+		"with storage-backend fs":          {"--storage-backend", "fs", "--storage-dir", "/files", "--storage-public-url", "https://mail.example", "--s3-endpoint", "https://s3.example", "--s3-region", "auto", "--s3-bucket", "b", "--s3-access-key-ref", "a", "--s3-secret-key-ref", "s"},
 		"allow-private-mail-cidrs: \"127.0.0.0/8\" must be within": {"--allow-private-mail-cidrs", "10.0.0.0/8,127.0.0.0/8"},
 		"allow-private-mail-cidrs: \"0.0.0.0/0\"":                  {"--allow-private-mail-cidrs", "0.0.0.0/0"},
 		"allow-private-mail-cidrs: \"10.0.0.1\"":                   {"--allow-private-mail-cidrs", "10.0.0.1"},
@@ -78,8 +87,25 @@ func TestS3(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("UPLINK_S3_BUCKET", "mail")
 	cfg, err := load(t, "--s3-endpoint", "https://s3.example", "--s3-region", "auto", "--s3-access-key-ref", "s3-id", "--s3-secret-key-ref", "s3-key", "--s3-path-style")
-	if want := (S3{Endpoint: "https://s3.example", Region: "auto", Bucket: "mail", AccessKey: "s3-id", SecretKey: "s3-key", PathStyle: true}); err != nil || cfg.S3 != want {
+	if want := (S3{Endpoint: "https://s3.example", Region: "auto", Bucket: "mail", AccessKey: "s3-id", SecretKey: "s3-key", PathStyle: true}); err != nil || cfg.S3 != want || cfg.Storage != (Storage{Backend: StorageS3}) {
 		t.Errorf("%+v, %v", cfg, err)
+	}
+}
+
+func TestStorage(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, c := range []struct {
+		args []string
+		want Storage
+	}{
+		{nil, Storage{}}, // never a directory that nobody asked for
+		{[]string{"--storage-backend", "db", "--storage-public-url", "https://mail.example/uplink/"}, Storage{Backend: StorageDB, PublicURL: "https://mail.example/uplink"}},
+		{[]string{"--storage-backend", "fs", "--storage-dir", "/files", "--storage-public-url", "https://mail.example"}, Storage{Backend: StorageFS, Dir: "/files", PublicURL: "https://mail.example"}},
+	} {
+		if cfg, err := load(t, c.args...); err != nil || cfg.Storage != c.want {
+			t.Errorf("%v: %+v, %v", c.args, cfg, err)
+		}
 	}
 }
 

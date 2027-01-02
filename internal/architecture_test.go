@@ -46,7 +46,9 @@ func broken(dir, imp string) string {
 	case dir == "internal/infra/httpapi": // drives the app instead of serving it
 		return only("internal/domain", "internal/app")
 	case strings.HasPrefix(dir, "internal/infra/"):
-		return only("internal/domain", "internal/infra/mailmime") // which reads and writes raw mail for the adapters
+		// mailmime reads and writes raw mail for the adapters, and bloblink signs links
+		// for the file storage that has none of its own.
+		return only("internal/domain", "internal/infra/mailmime", "internal/infra/bloblink")
 	case dir == "internal/client", dir == "internal/cli": // use a running Uplink over its API, and share only the contract with it
 		if dir == "internal/client" {
 			return only()

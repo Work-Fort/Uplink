@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,13 +40,14 @@ func (d *daemon) objectStore() *s3test.Server {
 	for name, value := range map[string]string{"s3-id": s3test.AccessKey, "s3-key": s3test.SecretKey} {
 		must(d.T, os.WriteFile(filepath.Join(d.cfg.SecretsDir, name), []byte(value), 0o600))
 	}
+	d.cfg.Storage.Backend = config.StorageS3
 	d.cfg.S3 = config.S3{Endpoint: s3.URL, Region: s3test.Region, Bucket: s3test.Bucket, AccessKey: "s3-id", SecretKey: "s3-key", PathStyle: true, CACertFile: s3.CACertFile}
 	return s3
 }
 
 // attach uploads a file to the draft at path, and downloads it again. It returns
 // the path of the file and the changed draft.
-func (d *daemon) attach(s3 *s3test.Server, sub, path, revision, data string) (file string, draft obj) {
+func (d *daemon) attach(storage *httptest.Server, sub, path, revision, data string) (file string, draft obj) {
 	d.Helper()
 	sum := sha256.Sum256([]byte(data))
 	intent := d.as(sub, "201", "POST", path+"/attachments/upload-intent", obj{"expected_revision": revision, "filename": "a.txt", "media_type": "text/plain",
@@ -55,18 +57,21 @@ func (d *daemon) attach(s3 *s3test.Server, sub, path, revision, data string) (fi
 	for k, v := range intent["required_headers"].(obj) {
 		req.Header.Set(k, v.(string))
 	}
-	res, err := s3.Client().Do(req)
+	// Apps have origins of their own.
+	req.Header.Set("Origin", "https://app.example")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	res, err := storage.Client().Do(req)
 	must(d.T, err)
 	must(d.T, res.Body.Close())
 	file = path + "/attachments/" + intent["attachment_id"].(string)
 	draft = d.as(sub, "200", "POST", file+"/finalize", obj{"expected_revision": revision})
 	link := d.as(sub, "200", "POST", file+"/download-link", nil)
-	res, err = s3.Client().Get(link["url"].(string))
+	res, err = storage.Client().Get(link["url"].(string))
 	must(d.T, err)
 	body, err := io.ReadAll(res.Body)
 	must(d.T, err)
 	must(d.T, res.Body.Close())
-	if string(body) != data || !strings.HasPrefix(link["url"].(string), s3.URL) || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
+	if string(body) != data || !strings.HasPrefix(link["url"].(string), storage.URL) || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
 		d.Errorf("%d %q", res.StatusCode, body)
 	}
 	return file, draft
@@ -102,7 +107,7 @@ func TestDraftFiles(t *testing.T) {
 			d.Error("a plain draft has HTML")
 		}
 
-		file, draft := d.attach(s3, "writer", path, "1", "synthetic file")
+		file, draft := d.attach(s3.Server, "writer", path, "1", "synthetic file")
 		if draft["revision"] != "2" || len(draft["attachments"].([]any)) != 1 {
 			d.Fatalf("%v", draft)
 		}

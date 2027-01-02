@@ -241,7 +241,7 @@ func TestProvenanceOfOldMail(t *testing.T) {
 			must(f.Deliver(ctx, domain.MessageContent{Subject: string(d)}, []domain.Delivery{{MailboxID: box.ID, Direction: d, Folder: domain.FolderInbox}}))(f)
 		}
 		db := f.raw()
-		undo := []string{`DROP TABLE user_preferences`, `DROP TABLE inbox_import_bindings`, `DROP TABLE inbox_import_audit`, `ALTER TABLE quarantine DROP COLUMN summary`,
+		undo := []string{`DROP TABLE blob_objects`, `DROP TABLE user_preferences`, `DROP TABLE inbox_import_bindings`, `DROP TABLE inbox_import_audit`, `ALTER TABLE quarantine DROP COLUMN summary`,
 			`ALTER TABLE drafts DROP COLUMN body_html`, `ALTER TABLE message_contents DROP COLUMN body_html`,
 			`DROP TABLE sender_importance`, `DROP INDEX deliveries_important`, `DROP INDEX deliveries_thread`, `DROP INDEX message_contents_message_id`,
 			`DROP INDEX submission_recipients_address`, `ALTER TABLE deliveries DROP COLUMN is_important`,

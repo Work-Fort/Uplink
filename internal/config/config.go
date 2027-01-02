@@ -64,7 +64,7 @@ type Hive struct {
 }
 
 // S3 configures where messages' files are, at Amazon S3, Cloudflare R2 or
-// another service with the same API. Without an endpoint there are no files.
+// another service with the same API.
 type S3 struct {
 	Endpoint   string
 	Region     string
@@ -73,6 +73,25 @@ type S3 struct {
 	SecretKey  string
 	PathStyle  bool
 	CACertFile string
+}
+
+// The places where messages' files can be.
+const (
+	StorageS3 = "s3"
+	StorageFS = "fs"
+	StorageDB = "db"
+)
+
+// Storage configures where messages' files are. Without a backend there are none.
+type Storage struct {
+	// Backend is StorageS3, StorageFS, StorageDB or "". Load sets it to StorageS3
+	// when only an S3 endpoint is given, and to nothing else by itself.
+	Backend string
+	// Dir has the files of StorageFS.
+	Dir string
+	// PublicURL is where clients reach Uplink, which serves the files of StorageFS
+	// and StorageDB itself. It has no slash at its end.
+	PublicURL string
 }
 
 // The ceilings that no setting goes beyond.
@@ -93,6 +112,7 @@ type Config struct {
 	MTLS            MTLS
 	OIDC            OIDC
 	Hive            Hive
+	Storage         Storage
 	S3              S3
 	BootstrapAdmins []domain.Caller
 	// PrivateMail are the private networks where a connection's mail server may be.
@@ -126,7 +146,10 @@ func AddFlags(flags *pflag.FlagSet) {
 	flags.String("hive-client-cert", "", "client certificate to sign in to Hive with (PEM)")
 	flags.String("hive-client-key", "", "key of --hive-client-cert (PEM)")
 	flags.Duration("hive-max-age", time.Minute, "how long the directories of Hive count as fresh; at most 5m")
-	flags.String("s3-endpoint", "", "https:// URL of the S3 or R2 API that keeps the files of messages; empty: no files")
+	flags.String("storage-backend", "", "where the files of messages are: s3, fs (a directory) or db (the database) (default s3 with --s3-endpoint, or else no files)")
+	flags.String("storage-dir", "", "directory for the files of --storage-backend fs")
+	flags.String("storage-public-url", "", "https:// URL where clients reach this Uplink, for the links to files; needed with fs and db")
+	flags.String("s3-endpoint", "", "https:// URL of the S3 or R2 API that keeps the files of messages")
 	flags.String("s3-region", "", "region of --s3-bucket; R2 has only auto")
 	flags.String("s3-bucket", "", "bucket for the files, which nothing else uses")
 	flags.String("s3-access-key-ref", "", "name of the secret in --secrets-dir that is the access key ID")
@@ -204,6 +227,14 @@ func Load(flags *pflag.FlagSet) (*Config, error) {
 		PathStyle:  v.GetBool("s3-path-style"),
 		CACertFile: v.GetString("s3-ca-cert"),
 	}
+	cfg.Storage = Storage{
+		Backend:   v.GetString("storage-backend"),
+		Dir:       v.GetString("storage-dir"),
+		PublicURL: strings.TrimRight(v.GetString("storage-public-url"), "/"),
+	}
+	if cfg.Storage.Backend == "" && cfg.S3.Endpoint != "" {
+		cfg.Storage.Backend = StorageS3
+	}
 	for _, s := range list(v, "bootstrap-admin") {
 		p, ok := domain.ParsePrincipal(s)
 		if !ok || p.Kind != domain.KindUser {
@@ -263,6 +294,9 @@ func (c *Config) validate() error {
 	if err := c.S3.validate(); err != nil {
 		return err
 	}
+	if err := c.Storage.validate(c.S3); err != nil {
+		return err
+	}
 	o := c.OIDC
 	if o.Issuer == "" {
 		if o.JWKSURL != "" || len(o.Audiences) > 0 || o.CACertFile != "" {
@@ -295,6 +329,35 @@ func (s S3) validate() error {
 	// Browsers get these URLs, so loopback is no exception.
 	if u, err := url.Parse(s.Endpoint); err != nil || u.Scheme != "https" || u.Host == "" {
 		return errors.New("s3-endpoint must be an https:// URL")
+	}
+	return nil
+}
+
+// validate refuses settings of a backend that isn't the chosen one, so that nobody
+// takes files to be where they are not.
+func (s Storage) validate(s3 S3) error {
+	switch s.Backend {
+	case "", StorageS3:
+		if s.Dir != "" || s.PublicURL != "" {
+			return errors.New("storage-dir and storage-public-url need storage-backend fs or db")
+		}
+		if s.Backend == StorageS3 && s3 == (S3{}) {
+			return errors.New("storage-backend s3 needs s3-endpoint")
+		}
+		return nil
+	case StorageFS, StorageDB:
+	default:
+		return fmt.Errorf("storage-backend %q is not s3, fs or db", s.Backend)
+	}
+	if s3 != (S3{}) {
+		return fmt.Errorf("the s3 settings can't be used with storage-backend %s", s.Backend)
+	}
+	if (s.Dir != "") != (s.Backend == StorageFS) {
+		return errors.New("storage-dir must be set with storage-backend fs, and only then")
+	}
+	// Browsers get these URLs, so loopback is no exception.
+	if u, err := url.Parse(s.PublicURL); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("storage-backend %s needs storage-public-url, an https:// URL without a user or query", s.Backend)
 	}
 	return nil
 }

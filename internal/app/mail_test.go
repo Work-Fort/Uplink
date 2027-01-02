@@ -21,6 +21,7 @@ import (
 	"github.com/Work-Fort/Uplink/internal/app"
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/blobfs"
+	"github.com/Work-Fort/Uplink/internal/infra/bloblink"
 	"github.com/Work-Fort/Uplink/internal/infra/dbtest"
 	"github.com/Work-Fort/Uplink/internal/infra/mailhtml"
 	"github.com/Work-Fort/Uplink/internal/infra/resendtest"
@@ -208,7 +209,9 @@ func newFort(t *testing.T, db string) *fort {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
 	t.Cleanup(server.Close)
 	f.client = server.Client()
-	f.objects, err = blobfs.New(t.TempDir(), server.URL, f.now)
+	links, err := bloblink.New(server.URL, []byte(strings.Repeat("k", 32)), f.now)
+	f.ok(err)
+	f.objects, err = blobfs.New(t.TempDir(), links)
 	f.ok(err)
 	t.Cleanup(func() { f.ok(f.objects.Close()) })
 	handler = f.objects.Handler()

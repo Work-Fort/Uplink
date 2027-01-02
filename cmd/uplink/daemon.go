@@ -17,6 +17,9 @@ import (
 	"github.com/Work-Fort/Uplink/internal/app"
 	"github.com/Work-Fort/Uplink/internal/config"
 	"github.com/Work-Fort/Uplink/internal/domain"
+	"github.com/Work-Fort/Uplink/internal/infra/blobdb"
+	"github.com/Work-Fort/Uplink/internal/infra/blobfs"
+	"github.com/Work-Fort/Uplink/internal/infra/bloblink"
 	"github.com/Work-Fort/Uplink/internal/infra/blobs3"
 	"github.com/Work-Fort/Uplink/internal/infra/cfworker"
 	"github.com/Work-Fort/Uplink/internal/infra/hive"
@@ -65,6 +68,13 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
+	// They close after the background work, which uses them.
+	secrets := secretfile.Resolver{Dir: cfg.SecretsDir}
+	files, err := openStorage(ctx, cfg, store, secrets)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, files.close()) }()
 	key, err := store.PageKey(ctx)
 	if err != nil {
 		return fmt.Errorf("page token key: %w", err)
@@ -106,11 +116,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	if err := policy.Bootstrap(ctx, cfg.BootstrapAdmins); err != nil {
 		return fmt.Errorf("save the first policy: %w", err)
 	}
-	secrets, adapters := secretfile.Resolver{Dir: cfg.SecretsDir}, providers(cfg)
-	objects, err := objectStore(ctx, cfg.S3, secrets)
-	if err != nil {
-		return err
-	}
+	adapters, objects := providers(cfg), files.objects
 	dispatcher := app.NewDispatcher(store, auth, adapters, secrets, objects, mailhtml.Reader{}, time.Now)
 	sweeper := app.NewSweeper(store, objects, time.Now)
 	inbound := app.NewInbound(app.InboundStores{Mailboxes: store, Deliveries: store, Routes: store, Quarantine: store, Requests: store, Garbage: store},
@@ -131,7 +137,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 		Inbound: inbound, Webhooks: webhooks,
 		Events:  app.NewEvents(store, store, auth, pages),
 		Storage: app.NewStorage(store, store, auth, pages, time.Now), Preferences: app.NewPreferences(store),
-		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes}
+		Files: files.handler, Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes}
 	servers, err := listeners(cfg, api)
 	if err != nil {
 		return err
@@ -144,12 +150,58 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 	return err
 }
 
-// objectStore returns nil when none is configured.
-func objectStore(ctx context.Context, c config.S3, secrets domain.SecretResolver) (domain.ObjectStore, error) {
-	if c.Endpoint == "" {
-		slog.Warn("no s3-endpoint is set, so messages can't have files")
-		return nil, nil
+// storage is where the files of messages are.
+type storage struct {
+	objects domain.ObjectStore // nil without any
+	handler http.Handler       // nil unless Uplink serves the files itself
+	close   func() error
+}
+
+// openStorage opens the backend that the settings name, and never another one.
+func openStorage(ctx context.Context, cfg *config.Config, store *sqlstore.Store, secrets domain.SecretResolver) (storage, error) {
+	nothing := func() error { return nil }
+	switch cfg.Storage.Backend {
+	case "":
+		slog.Warn("no storage-backend or s3-endpoint is set, so messages can't have files")
+		return storage{close: nothing}, nil
+	case config.StorageS3:
+		objects, err := bucket(ctx, cfg.S3, secrets)
+		if err != nil {
+			return storage{}, err
+		}
+		return storage{objects: objects, close: nothing}, nil
+	case config.StorageFS:
+		links, err := fileLinks(ctx, cfg.Storage, store)
+		if err != nil {
+			return storage{}, err
+		}
+		objects, err := blobfs.New(cfg.Storage.Dir, links)
+		if err != nil {
+			return storage{}, err
+		}
+		return storage{objects, objects.Handler(), objects.Close}, nil
+	case config.StorageDB:
+		links, err := fileLinks(ctx, cfg.Storage, store)
+		if err != nil {
+			return storage{}, err
+		}
+		objects := blobdb.New(store, links)
+		return storage{objects, objects.Handler(), nothing}, nil
 	}
+	return storage{}, fmt.Errorf("unknown storage-backend %q", cfg.Storage.Backend)
+}
+
+// fileLinks signs links with a key from the database, so that they outlive a
+// restart and are good at every Uplink that shares it.
+func fileLinks(ctx context.Context, c config.Storage, store *sqlstore.Store) (*bloblink.Links, error) {
+	key, err := store.FileLinkKey(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("file link key: %w", err)
+	}
+	return bloblink.New(c.PublicURL+httpapi.FilesPath, key, time.Now)
+}
+
+func bucket(ctx context.Context, c config.S3, secrets domain.SecretResolver) (*blobs3.Store, error) {
 	access, err := secrets.Resolve(ctx, c.AccessKey)
 	if err != nil {
 		return nil, fmt.Errorf("s3-access-key-ref: %w", err)

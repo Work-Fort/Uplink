@@ -31,18 +31,40 @@ Every flag of `uplink daemon --help` is also an environment variable
   Without it, or when its answers are stale, agents and team grants are refused.
 - **Secrets** (`--secrets-dir`): a directory with one file for each secret.
   A `credential_ref` is the name of a file, never the secret itself.
-- **Files** (`--s3-endpoint`, `--s3-region`, `--s3-bucket`, `--s3-access-key-ref`,
-  `--s3-secret-key-ref`): the S3 or R2 bucket for attachments and quarantined
-  mail. The two refs are names of secrets. Without them messages have no files.
+- **Files** (`--storage-backend`): where attachments and quarantined mail are, in a
+  bucket, a directory or the database. See [Files](#files). Without it messages have
+  no files.
 
 `--bootstrap-admin` gives the first people the right to administer Uplink. It is
 read once for each database. Their `uplink:policy:admin` covers every permission,
 also ones that later versions add, except those that a rule must name: reading
 sensitive mailboxes, sending, approving and authorizing mail, and the quarantine.
 
+### Files
+
+| `--storage-backend` | Files are in | Settings |
+| --- | --- | --- |
+| `s3` | an S3 or R2 bucket | `--s3-endpoint`, `--s3-region`, `--s3-bucket`, `--s3-access-key-ref`, `--s3-secret-key-ref` (the refs are names of secrets) |
+| `fs` | a directory | `--storage-dir`, `--storage-public-url` |
+| `db` | the database of Uplink | `--storage-public-url` |
+
+With `--s3-endpoint` the default is `s3`, and Uplink writes no files to its own disk.
+Nothing else is ever chosen by itself: settings of two backends together are refused.
+
+With `fs` and `db`, clients upload and download at `/v1/files` of Uplink, with signed
+links that expire. `--storage-public-url` is the `https://` URL where they reach Uplink,
+for example that of a reverse proxy, which must take bodies of 25 MiB. The key for the
+links is in the database.
+
+- Back up the directory of `fs` together with the database.
+- `db` needs no other backup, but makes the database as large as all files together.
+  It suits a small Fort.
+- Changing the backend doesn't move the files that are there. Links to them stop
+  working.
+
 ### The bucket
 
-Clients upload and download files with signed links that go straight to the
+With `s3`, clients upload and download files with signed links that go straight to the
 bucket, so set it up like this:
 
 - Nothing else uses it, and nothing in it is public.
@@ -317,7 +339,7 @@ uplink policy set --file policy.hujson
   `--help` names.
 - **Revisions:** changes apply to the current revision, unless `--revision` names
   the one that you looked at. Then a newer one is a conflict.
-- **Attachments** go directly to and from the bucket, without your sign-in. If its
+- **Attachments** go directly to and from the file storage, without your sign-in. If its
   certificate is from an authority of your own, name that with `--storage-ca-cert`.
 - **Formatted mail:** `--html` or `--html-file` gives a draft an HTML body. Uplink keeps
   only simple formatting and links (`http`, `https`, `mailto`), and sends it with a
