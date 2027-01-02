@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,13 +27,49 @@ import (
 func (d *daemon) withFiles() *s3test.Server {
 	d.Helper()
 	d.stop()
+	s3 := d.objectStore()
+	d.start()
+	return s3
+}
+
+// objectStore sets an object store for the next start.
+func (d *daemon) objectStore() *s3test.Server {
+	d.Helper()
 	s3 := s3test.New(d.T)
 	for name, value := range map[string]string{"s3-id": s3test.AccessKey, "s3-key": s3test.SecretKey} {
 		must(d.T, os.WriteFile(filepath.Join(d.cfg.SecretsDir, name), []byte(value), 0o600))
 	}
 	d.cfg.S3 = config.S3{Endpoint: s3.URL, Region: s3test.Region, Bucket: s3test.Bucket, AccessKey: "s3-id", SecretKey: "s3-key", PathStyle: true, CACertFile: s3.CACertFile}
-	d.start()
 	return s3
+}
+
+// attach uploads a file to the draft at path, and downloads it again. It returns
+// the path of the file and the changed draft.
+func (d *daemon) attach(s3 *s3test.Server, sub, path, revision, data string) (file string, draft obj) {
+	d.Helper()
+	sum := sha256.Sum256([]byte(data))
+	intent := d.as(sub, "201", "POST", path+"/attachments/upload-intent", obj{"expected_revision": revision, "filename": "a.txt", "media_type": "text/plain",
+		"size_bytes": strconv.Itoa(len(data)), "sha256": hex.EncodeToString(sum[:])})
+	req, err := http.NewRequest(http.MethodPut, intent["upload_url"].(string), strings.NewReader(data))
+	must(d.T, err)
+	for k, v := range intent["required_headers"].(obj) {
+		req.Header.Set(k, v.(string))
+	}
+	res, err := s3.Client().Do(req)
+	must(d.T, err)
+	must(d.T, res.Body.Close())
+	file = path + "/attachments/" + intent["attachment_id"].(string)
+	draft = d.as(sub, "200", "POST", file+"/finalize", obj{"expected_revision": revision})
+	link := d.as(sub, "200", "POST", file+"/download-link", nil)
+	res, err = s3.Client().Get(link["url"].(string))
+	must(d.T, err)
+	body, err := io.ReadAll(res.Body)
+	must(d.T, err)
+	must(d.T, res.Body.Close())
+	if string(body) != data || !strings.HasPrefix(link["url"].(string), s3.URL) || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
+		d.Errorf("%d %q", res.StatusCode, body)
+	}
+	return file, draft
 }
 
 // writable is a mailbox with a sender, for a user "writer".
@@ -65,30 +102,9 @@ func TestDraftFiles(t *testing.T) {
 			d.Error("a plain draft has HTML")
 		}
 
-		const data = "synthetic file"
-		sum := sha256.Sum256([]byte(data))
-		intent := d.as("writer", "201", "POST", path+"/attachments/upload-intent", obj{"expected_revision": "1", "filename": "a.txt", "media_type": "text/plain",
-			"size_bytes": "14", "sha256": hex.EncodeToString(sum[:])})
-		req, err := http.NewRequest(http.MethodPut, intent["upload_url"].(string), strings.NewReader(data))
-		must(d.T, err)
-		for k, v := range intent["required_headers"].(obj) {
-			req.Header.Set(k, v.(string))
-		}
-		res, err := s3.Client().Do(req)
-		must(d.T, err)
-		must(d.T, res.Body.Close())
-		file := path + "/attachments/" + intent["attachment_id"].(string)
-		if draft = d.as("writer", "200", "POST", file+"/finalize", obj{"expected_revision": "1"}); draft["revision"] != "2" || len(draft["attachments"].([]any)) != 1 {
+		file, draft := d.attach(s3, "writer", path, "1", "synthetic file")
+		if draft["revision"] != "2" || len(draft["attachments"].([]any)) != 1 {
 			d.Fatalf("%v", draft)
-		}
-		link := d.as("writer", "200", "POST", file+"/download-link", nil)
-		res, err = s3.Client().Get(link["url"].(string))
-		must(d.T, err)
-		body, err := io.ReadAll(res.Body)
-		must(d.T, err)
-		must(d.T, res.Body.Close())
-		if string(body) != data || !strings.HasPrefix(link["url"].(string), s3.URL) || !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
-			d.Errorf("%d %q", res.StatusCode, body)
 		}
 
 		usage := d.as("writer", "200", "GET", "/v1/storage/usage?bucket_kind=mailbox", nil)

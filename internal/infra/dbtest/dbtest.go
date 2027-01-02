@@ -25,11 +25,13 @@ func Each(t *testing.T, test func(t *testing.T, db string)) {
 	})
 	t.Run("postgres", func(t *testing.T) {
 		t.Parallel()
-		test(t, postgres(t))
+		test(t, Postgres(t))
 	})
 }
 
-func postgres(t *testing.T) string {
+// Postgres makes a new PostgreSQL database that ends with the test. Without
+// UPLINK_TEST_POSTGRES_DSN it skips the test.
+func Postgres(t *testing.T) string {
 	t.Helper()
 	server := os.Getenv("UPLINK_TEST_POSTGRES_DSN")
 	if server == "" {
