@@ -125,16 +125,22 @@ func each(t *testing.T, test func(d *daemon)) {
 	t.Helper()
 	t.Parallel()
 	dbtest.Each(t, func(t *testing.T, db string) {
-		i, secrets := newIssuer(t), t.TempDir()
-		for _, name := range []string{"mail-main", "mail-other"} {
-			must(t, os.WriteFile(filepath.Join(secrets, name), []byte("synthetic"), 0o600))
-		}
-		d := &daemon{T: t, oidc: i, client: &http.Client{Timeout: 30 * time.Second}, cfg: &config.Config{Addr: freeAddr(t), DB: db, SecretsDir: secrets,
-			MaxBodyBytes: 64 << 10, LogLevel: "error", OIDC: config.OIDC{Issuer: i.URL, Audiences: []string{audience}},
-			Hive: config.Hive{URL: newHive(t), MaxAge: time.Minute}, BootstrapAdmins: []domain.Caller{{Kind: domain.KindUser, ID: "admin"}}}}
+		d := newDaemon(t, db, t.TempDir())
 		d.start()
 		test(d)
 	})
+}
+
+// newDaemon has the settings of a daemon, and its secrets, but doesn't start it.
+func newDaemon(t *testing.T, db, secrets string) *daemon {
+	t.Helper()
+	i := newIssuer(t)
+	for _, name := range []string{"mail-main", "mail-other"} {
+		must(t, os.WriteFile(filepath.Join(secrets, name), []byte("synthetic"), 0o600))
+	}
+	return &daemon{T: t, oidc: i, client: &http.Client{Timeout: 30 * time.Second}, cfg: &config.Config{Addr: freeAddr(t), DB: db, SecretsDir: secrets,
+		MaxBodyBytes: 64 << 10, LogLevel: "error", OIDC: config.OIDC{Issuer: i.URL, Audiences: []string{audience}},
+		Hive: config.Hive{URL: newHive(t), MaxAge: time.Minute}, BootstrapAdmins: []domain.Caller{{Kind: domain.KindUser, ID: "admin"}}}}
 }
 
 func (d *daemon) start() {
