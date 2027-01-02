@@ -4,12 +4,14 @@ import { createContext, useContext } from 'solid-js';
 import type { Client } from './client';
 import type { Senders } from './drafts';
 import type { Live } from './live';
+import type { createFolds } from './priority';
 import type { Place } from './route';
 
 /** What every view works with. */
 export interface Desk {
   client: Client;
   live: Live;
+  folds: ReturnType<typeof createFolds>;
   go(place: Place): void;
   href(place: Place): string;
   toast(text: string): void;

@@ -3,6 +3,8 @@
 package main
 
 import (
+	"iter"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -80,6 +82,12 @@ var commandOf = map[string]string{
 	"POST /v1/policy/shared/rollback":                                               "policy rollback",
 }
 
+// uiOnly are the routes that only the web UI has a use for: what a person folded there.
+var uiOnly = map[string]bool{
+	"GET /v1/preferences": true,
+	"PUT /v1/preferences": true,
+}
+
 // A new route needs a command too, and an entry above.
 func TestEveryRouteHasACommand(t *testing.T) {
 	files, err := filepath.Glob("../../internal/infra/httpapi/*.go")
@@ -107,6 +115,9 @@ func TestEveryRouteHasACommand(t *testing.T) {
 				}
 			}
 			found[pattern] = true
+			if uiOnly[pattern] {
+				continue
+			}
 			command := commandOf[pattern]
 			if command == "" {
 				t.Errorf("%s has no command", pattern)
@@ -117,9 +128,11 @@ func TestEveryRouteHasACommand(t *testing.T) {
 			}
 		}
 	}
-	for pattern := range commandOf {
-		if !found[pattern] {
-			t.Errorf("there is no route %s", pattern)
+	for _, routes := range []iter.Seq[string]{maps.Keys(commandOf), maps.Keys(uiOnly)} {
+		for pattern := range routes {
+			if !found[pattern] {
+				t.Errorf("there is no route %s", pattern)
+			}
 		}
 	}
 }

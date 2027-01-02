@@ -27,7 +27,15 @@ let calls: { method: string; path: string; body: any }[];
 /** What a test answers instead of a fixture, by method and path: a body, a status, or what makes a body of the query. */
 let instead: Record<string, unknown>;
 
+/** What the service keeps for the person. */
+let kept: { folded_priority_sections?: string[] };
+function preferences(method: string, body: typeof kept) {
+  if (method === 'PUT') kept = body;
+  return kept;
+}
+
 beforeEach(() => {
+  kept = {};
   el = document.body.appendChild(document.createElement('div'));
   calls = [];
   instead = {};
@@ -37,7 +45,7 @@ beforeEach(() => {
     calls.push({ method, path, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
     const bare = path.split('?')[0]!;
     const known = declared.fixtures.find((f) => f.path === url) ?? declared.fixtures.find((f) => f.path === `/v1${bare}`);
-    const said = instead[`${method} ${bare}`];
+    const said = instead[`${method} ${bare}`] ?? (bare === '/preferences' ? preferences(method, calls.at(-1)!.body) : undefined);
     if (typeof said === 'function') return new Response(JSON.stringify(said(new URLSearchParams(path.split('?')[1]))));
     if (typeof said === 'number') return new Response(said === 204 ? null : JSON.stringify({ status: said, code: 'refused' }), { status: said });
     if (said) return new Response(JSON.stringify(said));
@@ -50,7 +58,6 @@ afterEach(() => {
   unmount(el);
   el.remove();
   vi.unstubAllGlobals();
-  localStorage.clear();
   window.history.replaceState(null, '', '/');
 });
 
@@ -329,10 +336,64 @@ it('priority inbox hides empty sections, and remembers which are folded', async 
   await open(`${BOX}/inbox`, '.up-section');
   expect(sections()).toEqual([['Important and unread1', true]]);
 
-  // What isn't ours, or a browser that keeps nothing, folds nothing.
-  localStorage.setItem('uplink.priority.folded', '{');
+  // All of them go along each time, and only when something changed.
+  const [IMPORTANT, STARRED, REST] = ['IMPORTANT', 'STARRED', 'REST'].map((s) => `PRIORITY_INBOX_SECTION_${s}`) as [string, string, string];
+  const puts = () => calls.filter((c) => c.method === 'PUT').map((c) => [c.path, c.body.folded_priority_sections ?? []]);
+  expect(puts()).toEqual([[IMPORTANT], [IMPORTANT, REST], [IMPORTANT], []].map((folded) => ['/preferences', folded]));
+
+  // What was folded on another device is folded here.
+  all = [mail('first', true), mail('last', false)];
+  kept = { folded_priority_sections: [REST, STARRED] };
   await open(`${BOX}/inbox`, '.up-section');
-  expect(sections()).toEqual([['Important and unread1', true]]);
+  expect(sections()).toEqual([['Important and unread1', true], ['Everything else1', false]]);
+  expect(puts()).toHaveLength(4);
+
+  // When the service doesn't say, nothing is folded, and it still folds here.
+  calls = [];
+  instead['GET /preferences'] = 503;
+  await open(`${BOX}/inbox`, '.up-section');
+  expect(sections()).toEqual([['Important and unread1', true], ['Everything else1', true]]);
+  await fold(0);
+  expect(sections()).toEqual([['Important and unread1', false], ['Everything else1', true]]);
+  // Nothing was saved over what isn't known.
+  expect(puts()).toEqual([]);
+
+  // Once it answers, what was folded here goes along with what was folded there.
+  delete instead['GET /preferences'];
+  await fold(0);
+  await fold(0);
+  expect(new Set(kept.folded_priority_sections)).toEqual(new Set([IMPORTANT, STARRED, REST]));
+  expect(sections()).toEqual([['Important and unread1', false], ['Everything else1', false]]);
+
+  // What can't be saved stays as it is here, and goes along with the next one.
+  instead['PUT /preferences'] = 503;
+  await fold(0);
+  expect(sections()).toEqual([['Important and unread1', true], ['Everything else1', false]]);
+  delete instead['PUT /preferences'];
+  await fold(1);
+  expect(kept.folded_priority_sections).toEqual([STARRED]);
+});
+
+it('saves what was folded last when it changes faster than it is saved', async () => {
+  const [one] = fixture('deliveries').deliveries;
+  instead[`GET ${BOX}/deliveries`] = (q: URLSearchParams) => (q.has('starred_only') || q.has('important_only') ? {} : { deliveries: [{ ...one, is_read: true, is_starred: false }] });
+  await open(`${BOX}/inbox`, '.up-section');
+  const answers: (() => void)[] = [];
+  const fetched = fetch;
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'PUT') await new Promise<void>((done) => answers.push(done));
+    return fetched(url, init);
+  });
+  for (let i = 0; i < 3; i++) {
+    el.querySelector<HTMLElement>('.up-section > void-collapsible-trigger')!.click();
+    await settle();
+  }
+  await open(`${BOX}/archive`, '.up-mail'); // also when it was left
+  expect(answers).toHaveLength(1);
+  answers[0]!();
+  await settle();
+  expect(kept.folded_priority_sections).toEqual(['PRIORITY_INBOX_SECTION_REST']);
+  for (const done of answers) done();
 });
 
 it('keeps the open message among the important ones until another is opened', async () => {

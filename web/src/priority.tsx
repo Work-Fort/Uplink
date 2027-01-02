@@ -2,7 +2,7 @@
 // The inbox in three parts: what is important and unread, what is starred, and the rest.
 import type { JSX } from '@solidjs/web';
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js';
-import { DeliveryFolder, MailboxEventKind as Kind, type DeliverySummary } from '@workfort/proto';
+import { DeliveryFolder, MailboxEventKind as Kind, PriorityInboxSection, type DeliverySummary } from '@workfort/proto';
 import type { Client } from './client';
 import { COPY } from './copy';
 import { on } from './events';
@@ -16,8 +16,8 @@ const FULL = 100;
 const DEEP = 500;
 /** How many rows of the rest are shown at first, and added each time. */
 const ROWS = 50;
-/** Where this browser keeps which parts are folded, for every mailbox. */
-const FOLDED = 'uplink.priority.folded';
+/** How long the list waits to hear which parts are folded, in milliseconds. */
+const PATIENCE = 5_000;
 
 interface Part {
   items: DeliverySummary[];
@@ -79,33 +79,76 @@ export function holdOpen(now: Priority, before: Priority | undefined, isOpen: (i
   return { important: { ...important, items }, starred: without(starred), rest: without(rest) };
 }
 
-function readFolded(): string[] {
-  try {
-    const kept: unknown = JSON.parse(localStorage.getItem(FOLDED) ?? '[]');
-    return Array.isArray(kept) ? kept.filter((name) => typeof name === 'string') : [];
-  } catch {
-    return []; // the browser keeps nothing, or it isn't ours
-  }
-}
+const SECTIONS = { important: PriorityInboxSection.IMPORTANT, starred: PriorityInboxSection.STARRED, rest: PriorityInboxSection.REST } as const;
 
-function keepFolded(name: keyof Priority, folded: boolean): void {
-  const others = readFolded().filter((n) => n !== name);
-  try {
-    localStorage.setItem(FOLDED, JSON.stringify(folded ? [...others, name] : others));
-  } catch {
-    // It is folded until the page is left.
-  }
+/**
+ * Which parts are folded, in every mailbox. The service keeps that for the person.
+ * What is folded here shows at once, also when it can't be saved.
+ */
+export function createFolds(client: Client) {
+  const [folded, setFolded] = createSignal<readonly PriorityInboxSection[] | undefined>(undefined, { ownedWrite: true });
+  let now: readonly PriorityInboxSection[] = [];
+  let known = false;
+  let loading = false;
+  let saving = false;
+  const unsaved = new Map<PriorityInboxSection, boolean>();
+
+  const show = (next: readonly PriorityInboxSection[]) => setFolded((now = next));
+  const read = async () => {
+    const kept = (await client.preferences(AbortSignal.timeout(PATIENCE))).foldedPrioritySections;
+    known = true;
+    show(Object.values(SECTIONS).filter((s) => unsaved.get(s) ?? kept.includes(s)));
+  };
+  // One request at a time, so that the last choice is the one that stays.
+  const save = async () => {
+    if (saving) return;
+    saving = true;
+    try {
+      while (unsaved.size > 0) {
+        if (!known) await read(); // or this would open what was folded elsewhere
+        const sent = [...unsaved];
+        await client.updatePreferences(now);
+        for (const [section, fold] of sent) if (unsaved.get(section) === fold) unsaved.delete(section);
+      }
+    } catch {
+      // It goes along with the next one.
+    } finally {
+      saving = false;
+    }
+  };
+  return {
+    /** Undefined until it is known, or can't be. */
+    folded,
+    async load() {
+      if (known || loading) return;
+      loading = true;
+      try {
+        await read();
+      } catch {
+        show(now);
+      } finally {
+        loading = false;
+      }
+    },
+    fold(section: PriorityInboxSection, fold: boolean) {
+      if (now.includes(section) === fold) return;
+      unsaved.set(section, fold);
+      show(fold ? [...now, section] : now.filter((s) => s !== section));
+      void save();
+    },
+  };
 }
 
 function Section(props: { name: keyof Priority; label: string; part: Part; shown?: number; children: (d: DeliverySummary) => JSX.Element; foot?: JSX.Element }) {
-  const name = untrack(() => props.name);
+  const { folds } = useDesk();
+  const section = untrack(() => SECTIONS[props.name]);
   return (
     <void-collapsible
       class="up-section"
-      prop:open={!readFolded().includes(name)}
+      prop:open={!folds.folded()?.includes(section)}
       ref={(el: HTMLElement) => {
-        on('void-open', () => keepFolded(name, false))(el);
-        on('void-close', () => keepFolded(name, true))(el);
+        on('void-open', () => folds.fold(section, false))(el);
+        on('void-close', () => folds.fold(section, true))(el);
       }}
     >
       <void-collapsible-trigger>
@@ -124,6 +167,7 @@ function Section(props: { name: keyof Priority; label: string; part: Part; shown
 
 export function PriorityList(props: { mailbox: string; q: string; children: (d: DeliverySummary) => JSX.Element }) {
   const desk = useDesk();
+  void desk.folds.load();
   const key = createMemo(() => JSON.stringify([props.mailbox, props.q]));
   // How far somebody went, which counts only for what they looked at.
   const start = { of: '', rows: ROWS };
@@ -141,6 +185,8 @@ export function PriorityList(props: { mailbox: string; q: string; children: (d: 
     const now = answer().data;
     return now && holdOpen(now, before, (id) => desk.isOpen('inbox', id));
   });
+  // Not before it is known what is folded, or it would fold under whoever reads it.
+  const ready = () => data() !== undefined && desk.folds.folded() !== undefined;
   const more = () => {
     const { rest } = data()!;
     const next = rows() + ROWS;
@@ -161,12 +207,12 @@ export function PriorityList(props: { mailbox: string; q: string; children: (d: 
           <Trouble answer={answer()} reload={reload} />
         </div>
       </Show>
-      <Show when={!data() && answer().loading}>
+      <Show when={!ready() && (data() || answer().loading)}>
         <div class="up-note">
           <Loading />
         </div>
       </Show>
-      <Show when={data()}>
+      <Show when={ready()}>
         <Show
           when={!none()}
           fallback={

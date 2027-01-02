@@ -9,6 +9,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,14 +18,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	uplinkv1 "github.com/Work-Fort/Proto/gen/go/workfort/uplink/v1"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/Work-Fort/Uplink/internal/client"
 	"github.com/Work-Fort/Uplink/internal/config"
 	"github.com/Work-Fort/Uplink/internal/domain"
 	"github.com/Work-Fort/Uplink/internal/infra/dbtest"
@@ -572,6 +578,73 @@ func TestRestart(t *testing.T) {
 		d.admin("200", "GET", "/v1/providers/"+id, nil)
 		if res, err := d.request("GET", "/v1/health", "", nil); err != nil || res.code != 204 {
 			d.Errorf("health: %d, %v", res.code, err)
+		}
+	})
+}
+
+// Every person has preferences of their own, without any permission. Agents have none.
+func TestPreferences(t *testing.T) {
+	each(t, func(d *daemon) {
+		const path = "/v1/preferences"
+		const important, starred, rest = "PRIORITY_INBOX_SECTION_IMPORTANT", "PRIORITY_INBOX_SECTION_STARRED", "PRIORITY_INBOX_SECTION_REST"
+		folded := func(got obj, want ...any) {
+			d.Helper()
+			if list, _ := got["folded_priority_sections"].([]any); !slices.Equal(list, want) {
+				d.Errorf("folded are %v, want %v", list, want)
+			}
+		}
+		if got := d.as("ann", "200", "GET", path, nil); len(got) != 0 {
+			d.Errorf("before the first time: %v", got)
+		}
+		saved := d.as("ann", "200", "PUT", path, obj{"folded_priority_sections": []string{rest, important, rest}})
+		folded(saved, rest, important)
+		if saved["updated_at"] == nil {
+			d.Error("there is no time")
+		}
+		if got := d.as("ann", "200", "GET", path, nil); !reflect.DeepEqual(got, saved) {
+			d.Errorf("%v, want %v", got, saved)
+		}
+
+		// What is refused changes nothing.
+		for _, wrong := range []any{"PRIORITY_INBOX_SECTION_UNSPECIFIED", 0, "PRIORITY_INBOX_SECTION_SPAM", 99} {
+			d.as("ann", "400 invalid_request", "PUT", path, obj{"folded_priority_sections": []any{starred, wrong}})
+		}
+		d.as("ann", "400 invalid_request", "PUT", path, obj{"user_id": "bo"})
+		d.as("ann", "400 invalid_request", "GET", path+"?user_id=bo", nil)
+		if res, err := d.request("GET", path, "", nil); err != nil || res.code != 401 {
+			d.Errorf("without signing in: %d, %v", res.code, err)
+		}
+
+		// Nobody sees or changes those of somebody else.
+		folded(d.as("bo", "200", "GET", path, nil))
+		folded(d.as("bo", "200", "PUT", path, obj{"folded_priority_sections": []string{starred}}), starred)
+		folded(d.as("ann", "200", "GET", path, nil), rest, important)
+		folded(d.as("bo", "200", "PUT", path, obj{}))
+		folded(d.as("bo", "200", "GET", path, nil))
+
+		box := d.admin("201", "POST", "/v1/mailboxes", obj{"name": "Agent", "mailbox_class": "MAILBOX_CLASS_AGENT", "assigned_agent_id": "agt_1"})["id"].(string)
+		policy := d.admin("200", "GET", "/v1/policy/shared", nil)["snapshot"].(obj)["policy"].(obj)
+		policy["rules"] = append(policy["rules"].([]any), obj{"principals": []string{"agent:agt_1"}, "grants": []obj{{"permission": "uplink:mailbox:read", "scope": obj{"mailbox": box}}}})
+		d.admin("200", "PUT", "/v1/policy/shared", obj{"draft": obj{"policy": policy}})
+		flags := d.agent(box).flags // which restarts the daemon
+		folded(d.as("ann", "200", "GET", path, nil), rest, important)
+		value := func(flag string) string { return flags[slices.Index(flags, flag)+1] }
+		agent, err := client.New(client.Config{URL: "https://" + d.cfg.MTLS.Addr, CACertFile: value("--ca-cert"), CertFile: value("--client-cert"), KeyFile: value("--client-key")})
+		must(d.T, err)
+		_, reads := agent.Preferences(d.Context())
+		_, writes := agent.UpdatePreferences(d.Context(), &uplinkv1.UpdateUserPreferencesRequest{})
+		for _, err := range []error{reads, writes} {
+			var refused *client.APIError
+			if !errors.As(err, &refused) || refused.Status != 403 || refused.Problem.GetCode() != "permission_denied" {
+				d.Errorf("an agent got %v", err)
+			}
+		}
+		person, err := client.New(client.Config{URL: "http://" + d.cfg.Addr, Token: d.token("ann")})
+		must(d.T, err)
+		got, err := person.UpdatePreferences(d.Context(), &uplinkv1.UpdateUserPreferencesRequest{FoldedPrioritySections: []uplinkv1.PriorityInboxSection{uplinkv1.PriorityInboxSection_PRIORITY_INBOX_SECTION_STARRED}})
+		must(d.T, err)
+		if again, err := person.Preferences(d.Context()); err != nil || !proto.Equal(got, again) || len(again.FoldedPrioritySections) != 1 {
+			d.Errorf("%v and %v, %v", got, again, err)
 		}
 	})
 }

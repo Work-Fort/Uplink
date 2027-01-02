@@ -48,6 +48,7 @@ import {
   SenderIdentitySchema,
   SetInboxImportRequestSchema,
   UplinkSubmissionSchema as SubmissionSchema,
+  UplinkUserPreferencesSchema as UserPreferencesSchema,
   SubmissionStateSchema,
   SubmitDraftRequestSchema,
   SuppressionEntrySchema,
@@ -59,6 +60,7 @@ import {
   UpdateMailboxRequestSchema,
   UpdateProviderConnectionRequestSchema,
   UpdateSenderIdentityRequestSchema,
+  UpdateUserPreferencesRequestSchema,
   VerifyDomainRequestSchema,
   type AgentSendAuthorization,
   type AttachmentDownloadLink,
@@ -69,6 +71,7 @@ import {
   type DraftStatus,
   type Mailbox,
   type MailDirection,
+  type PriorityInboxSection,
   type ProviderConnection,
   type QuarantinedItem,
   type SenderIdentity,
@@ -182,8 +185,9 @@ export function createClient(apiBase: string) {
     input: In,
     body: MessageInitShape<In>,
     output: Out,
+    signal?: AbortSignal,
   ): Promise<MessageShape<Out>> {
-    return read(output, await call(method, path, toWireJson(input, create(input, body))));
+    return read(output, await call(method, path, toWireJson(input, create(input, body)), signal));
   }
   const id = encodeURIComponent;
   const query = (path: string, values: Record<string, string | undefined>) => {
@@ -207,6 +211,12 @@ export function createClient(apiBase: string) {
 
   return {
     base,
+
+    // What the person who is signed in set for their own view.
+    preferences: (signal?: AbortSignal) => ask(UserPreferencesSchema, '/preferences', signal),
+    /** Replaces what was folded before. */
+    updatePreferences: (folded: readonly PriorityInboxSection[], signal?: AbortSignal) =>
+      tell('PUT', '/preferences', UpdateUserPreferencesRequestSchema, { foldedPrioritySections: [...folded] }, UserPreferencesSchema, signal),
 
     // Mailboxes.
     mailboxes: async (p: PageRequest, signal?: AbortSignal): Promise<Page<Mailbox>> => {

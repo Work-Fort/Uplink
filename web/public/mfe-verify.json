@@ -2,6 +2,10 @@
   "version": 1,
   "fixtures": [
     {
+      "path": "/v1/preferences",
+      "file": "preferences.json"
+    },
+    {
       "path": "/v1/mailboxes",
       "file": "mailboxes.json"
     },

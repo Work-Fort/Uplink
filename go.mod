@@ -3,7 +3,7 @@ module github.com/Work-Fort/Uplink
 go 1.27.5
 
 require (
-	github.com/Work-Fort/Proto v0.203.0
+	github.com/Work-Fort/Proto v0.216.0
 	github.com/aws/aws-sdk-go-v2 v1.51.5
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.6
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.83.5
