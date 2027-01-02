@@ -14,15 +14,15 @@
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
     "@solidjs/web": "^2.0.6",
-    "@voidable/ui": "0.95.0",
+    "@voidable/ui": "0.97.1",
     "@workfort/proto": "0.216.0",
     "solid-js": "^2.0.6"
   },
   "devDependencies": {
     "@module-federation/vite": "^1.26.3",
     "@solidjs/vite-plugin": "^3.0.1",
-    "@voidable/cli": "0.95.0",
-    "@voidable/theme": "0.95.0",
+    "@voidable/cli": "0.97.1",
+    "@voidable/theme": "0.97.1",
     "jsdom": "^31.3.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
