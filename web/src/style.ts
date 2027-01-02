@@ -22,13 +22,13 @@ const CSS = `
 .up-nav > void-button { width: 100%; }
 .up-boxes { display: flex; flex-direction: column; gap: 2px; }
 .uplink :is(.up-nav, .up-panel) void-nav-links { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 2px; }
-.uplink :is(.up-nav, .up-panel) void-nav-links > a { display: flex; flex: none; align-items: center; gap: var(--void-space-3); height: 2.125rem; padding: 0 var(--void-space-2); border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); text-decoration: none; }
+.uplink :is(.up-nav, .up-panel) void-nav-links > a { display: flex; flex: none; align-items: center; gap: var(--void-space-3); height: 2.125rem; padding: 0 var(--void-space-2); color: var(--void-color-text-secondary); text-decoration: none; }
 .uplink :is(.up-nav, .up-panel) void-nav-links > a:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
 .uplink :is(.up-nav, .up-panel) void-nav-links > a[aria-current] { color: var(--void-color-text); font-weight: var(--void-weight-medium); }
 .uplink .up-nav .up-folders > a[aria-current], .uplink .up-nav .up-utilities > a[aria-current] { background: var(--void-color-bg-active); }
 /* A row like those above it, which opens the others. Its name is under theirs, where they have an avatar. */
 .uplink .up-others, .uplink .up-others > void-popover-trigger { display: block; width: 100%; }
-.uplink .up-others-row { display: flex; justify-content: flex-start; gap: var(--void-space-3); width: 100%; height: 2.125rem; margin: 0; padding: 0 var(--void-space-2) 0 calc(var(--void-space-2) + 1.75rem + var(--void-space-3)); border: 0; border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); font-weight: var(--void-weight-normal); text-align: start; }
+.uplink .up-others-row { display: flex; justify-content: flex-start; gap: var(--void-space-3); width: 100%; height: 2.125rem; margin: 0; padding: 0 var(--void-space-2) 0 calc(var(--void-space-2) + 1.75rem + var(--void-space-3)); border: 0; border-radius: var(--void-radius-md); color: var(--void-color-text-secondary); font-size: max(var(--void-type-body-size), var(--void-touch-row-text)); font-weight: var(--void-weight-normal); text-align: start; }
 .uplink .up-others-row:hover { background: var(--void-color-bg-hover); color: var(--void-color-text); }
 .uplink .up-others[open] .up-others-row { background: var(--void-color-bg-active); color: var(--void-color-text); }
 .uplink .up-others > void-popover-content { width: 18.75rem; padding: var(--void-space-2); }
