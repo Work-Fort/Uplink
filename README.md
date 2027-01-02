@@ -253,8 +253,8 @@ one with `uplink:mailbox:read_sensitive`. A message over a limit can't be releas
 The contract is `workfort.uplink.v1` in
 [Work-Fort/Proto](https://github.com/Work-Fort/Proto): connections, domains,
 sender identities, suppressions, mailboxes, deliveries, drafts, submissions,
-send authorizations, quarantine, events (also as a WebSocket at
-`/v1/events/stream`) and the webhooks of providers under `/v1/`.
+send authorizations, quarantine, each person's own preferences, events (also as a
+WebSocket at `/v1/events/stream`) and the webhooks of providers under `/v1/`.
 `GET /v1/storage/usage` is `workfort.common.v1`. Permissions are
 `workfort.policy.v1` at `/v1/policy/shared`, and `GET /ui/health` is the
 service's manifest.

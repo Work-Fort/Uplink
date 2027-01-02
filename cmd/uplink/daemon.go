@@ -130,7 +130,7 @@ func runDaemon(ctx context.Context, cfg *config.Config) (err error) {
 		Imports: app.NewInboxImports(app.InboxImportStores{Providers: store, Mailboxes: store, Imports: store}, auth, adapters, secrets, pages),
 		Inbound: inbound, Webhooks: webhooks,
 		Events:  app.NewEvents(store, store, auth, pages),
-		Storage: app.NewStorage(store, store, auth, pages, time.Now),
+		Storage: app.NewStorage(store, store, auth, pages, time.Now), Preferences: app.NewPreferences(store),
 		Version: Version, UI: web.Files(), MaxBody: cfg.MaxBodyBytes}
 	servers, err := listeners(cfg, api)
 	if err != nil {

@@ -47,6 +47,8 @@ type API struct {
 	Imports *app.InboxImports
 	Events  *app.Events
 	Storage *app.Storage
+	// Preferences has people set their own view.
+	Preferences *app.Preferences
 	// Webhooks takes the events of providers.
 	Webhooks *app.Webhooks
 	// Stopping ends the open event streams. Nil never does.
@@ -96,6 +98,7 @@ func (a *API) Server(addr string, cert func(*http.Request) (domain.Caller, error
 	s.authorizationRoutes()
 	s.eventRoutes()
 	s.storageRoutes()
+	s.preferencesRoutes()
 	s.webhookRoutes()
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { refuse(w, r, domain.ErrNotFound) })
 	return &http.Server{

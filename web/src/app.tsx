@@ -11,6 +11,7 @@ import { createLive } from './live';
 import { Folder, FOLDERS, Reader, SentFolder, type FolderView } from './mail';
 import { readable } from './mailboxes';
 import { DeskContext, type Desk } from './nav';
+import { createFolds } from './priority';
 import { Quarantine, Quarantined } from './quarantine';
 import { createQuery } from './query';
 import { NEW, parsePlace, place, placeHref, TABS, VIEWS, type Place, type Tab, type View } from './route';
@@ -68,6 +69,7 @@ export function App(props: { client: Client; fort?: string; route?: string }) {
   const desk: Desk = {
     client,
     live,
+    folds: createFolds(client),
     href: (to) => placeHref(props.fort, to),
     go(next) {
       show(next);
